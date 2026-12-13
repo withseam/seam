@@ -81,15 +81,32 @@ live runtime, where transaction-level isolation is impossible. The classic
 alternatives (rollback-wrapped tests, per-test databases, subset semantics)
 each give up the thing this engine exists for.
 
-## 3. Fixtures are self-certifying
+## 3. Fixtures reuse verified contracts
 
 The same definition that inserts a fixture (`setupManifest`) is verified as an
 expectation (`verifyManifest`) after the real UI/API flow that produces it.
 When a test chain verifies manifest _N_ and a later test starts from a fixture
-of manifest _N_, the inserted state is not an author's guess — it is a state
-_proven reachable by the real application_ as recently as that chain last
-passed. Hand-maintained datasets drift from the application; these cannot,
-structurally.
+of manifest _N_, the fixture is generated from a **contract that a real run of
+the application satisfied**, as recently as that chain last passed. It is not
+an author's guess about what the app writes, and the contract cannot drift
+from the application without a verification failing.
+
+What this does **not** guarantee is that every concrete state the manifest
+can produce is reachable by the application. Two properties must be kept
+apart:
+
+1. **Contract reuse (guaranteed).** The constraints the fixture is generated
+   from (literals, rules, refs, declared rows and scopes) were satisfied by a
+   real run of the earlier scenario.
+2. **Reachability of every concrete state (not guaranteed).** Setup _samples_
+   a concrete point from each rule's set (a token, an email, a timestamp, an
+   integer), and undeclared columns take database defaults (see the fidelity
+   gaps below). The app produced _some_ member of each set, not necessarily
+   the sampled one, and it may never produce particular combinations of them.
+
+Tighter manifests (more literals, narrower rules, more declared columns)
+shrink the gap between the two. They never close it for values the app
+generates itself.
 
 Vocabulary:
 
@@ -116,6 +133,29 @@ Known fidelity gaps (inherent, documented rather than solved):
   computes them;
 - app sessions and in-memory state are not reproduced;
 - state not modeled as a store is not reproduced.
+
+## Guarantee scope
+
+`passed: true` means: every declared entry that was verified was located
+and its declared cells satisfied their literals and rules. In detail:
+
+- **Completeness:** within a declared relation scope, the live rows are exactly
+  the declared entries (§2). Knowing a row's primary key does not shrink its
+  scope, and binding is injective across a verification.
+- **Absence:** not expressible yet. Rows that must not exist cannot be
+  declared (#8).
+- **Isolation:** Seam does not isolate runs. Isolation comes from the operating
+  conventions in §2 (unique generated scope keys), not from the engine.
+- **Attributability:** assumed, not verified. Writes outside declared stores,
+  resources and scopes are invisible (#9).
+- **Observation scope:** only declared stores, resources and scopes are read.
+  `depth: "delta"` skips inherited entries (§6), and test-window stores skip
+  inherited entries.
+- **Observations:** not yet provenance-safe. A failed entry still returns its
+  declared values, and an ambiguous identity is emitted as `null` (#22, #23).
+  Do not pass the observations of a failed verification on as a precondition.
+- **Reachability:** fixtures reuse verified contracts; sampled concrete states
+  are not guaranteed reachable (§3).
 
 ## 4. Test windows are per step
 

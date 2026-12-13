@@ -12,9 +12,11 @@ definition is used in two directions:
 - **verification** — check that the real application produced exactly that
   state (`verifyManifest`) after a UI/API flow ran.
 
-Because the fixture a later test starts from is the same manifest an
-earlier test verified, fixtures cannot silently drift from what the app
-really writes ([DESIGN.md](./DESIGN.md) §3).
+Because the fixture a later test starts from is generated from the same
+manifest an earlier test verified, the contract it is built from cannot
+silently drift from what the app really writes. That does not make every
+concrete sampled value reachable by the app: setup picks one member of each
+rule's set ([DESIGN.md](./DESIGN.md) §3 and "Guarantee scope").
 
 Manifests cover MySQL tables through [Drizzle](https://orm.drizzle.team/)
 schemas (statically typed) and non-DB state through pluggable stores
