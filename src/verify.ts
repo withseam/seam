@@ -49,12 +49,7 @@ import {
   visitManifestCell,
   type ManifestCellPath,
 } from "./cell-walk.js"
-import {
-  dbEntryIdentity,
-  isConcretePk,
-  stableScopeKey,
-  UNBOUND_STORE_ASSIGNED,
-} from "./identity.js"
+import { dbEntryIdentity, isConcretePk, UNBOUND_STORE_ASSIGNED } from "./identity.js"
 import {
   fail,
   formatFailures,
@@ -638,7 +633,6 @@ export async function verifyManifest(
     // fail to resolve here are skipped WITHOUT recording a failure: they are
     // not marked processed, so each reaches its own loop iteration later,
     // where the same resolution error is caught and reported. --------------
-    const scopeKey = stableScopeKey(identity.scope)
     const scopeGroup: Array<{ entry: ManifestEntry; resolved: ResolvedEntryExpectation }> = [
       { entry, resolved },
     ]
@@ -674,9 +668,10 @@ export async function verifyManifest(
         reservedPrimaryKeys.push(candidateIdentity.value)
         continue
       }
-      // Entries earlier in the order already formed their own groups.
+      // Every scope-located entry of this table that resolves now is verified
+      // together: overlapping scopes must be matched jointly (see
+      // dbVerifyRowsByScope); disjoint scopes are still matched separately.
       if (j < i || candidateIdentity.kind !== "scope") continue
-      if (stableScopeKey(candidateIdentity.scope) !== scopeKey) continue
       scopeGroup.push({ entry: candidate, resolved: candidateResolved })
     }
 

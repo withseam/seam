@@ -247,3 +247,71 @@ describe("injective identity binding (#21)", () => {
     expect(observed).toMatchObject({ known: 100, scoped: 101 })
   })
 })
+
+describe("partially overlapping relation scopes", () => {
+  beforeEach(() => {
+    registerTestDatabases()
+    // parent_id = 7 holds two rows; owner_id = 9 holds only one of them.
+    liveChildren(
+      { id: 100, parent_id: 7, owner_id: 9, status: 1 },
+      { id: 101, parent_id: 7, owner_id: 8, status: 2 },
+    )
+  })
+
+  const overlapping = (order: string) =>
+    defineManifest((m) => {
+      const base = m
+        .dbTable("parent", "primary", "parents", { id: 7 })
+        .dbTable("owner", "primary", "owners", { id: 9 })
+      const ownerEntry = {
+        id: rule.autoIncrement(),
+        parent_id: 7,
+        status: 1,
+      }
+      const parentEntry = { id: rule.autoIncrement(), owner_id: 8, status: 2 }
+      return order === "owner-first"
+        ? base
+            .dbTable("byOwner", "primary", "children", ({ ref }) => ({
+              ...ownerEntry,
+              owner_id: ref("owner", "id"),
+            }))
+            .dbTable("byParent", "primary", "children", ({ ref }) => ({
+              ...parentEntry,
+              parent_id: ref("parent", "id"),
+            }))
+        : base
+            .dbTable("byParent", "primary", "children", ({ ref }) => ({
+              ...parentEntry,
+              parent_id: ref("parent", "id"),
+            }))
+            .dbTable("byOwner", "primary", "children", ({ ref }) => ({
+              ...ownerEntry,
+              owner_id: ref("owner", "id"),
+            }))
+    })
+
+  test.each([
+    ["the owner-scoped entry first", "owner-first"],
+    ["the parent-scoped entry first", "parent-first"],
+  ])("the verdict does not depend on entry order (%s)", async (_, order) => {
+    const result = await verifyManifest(overlapping(order), [], {})
+
+    // Setup would create exactly these two rows, so verification must pass.
+    expect(result.details).toBeUndefined()
+    expect(result.passed).toBe(true)
+    const observed = Object.fromEntries(result.observations.map((e) => [e.key, e.columns.id]))
+    expect(observed).toMatchObject({ byOwner: 100, byParent: 101 })
+  })
+
+  test.each(["owner-first", "parent-first"])(
+    "an undeclared row in the overlapping scopes fails in either order (%s)",
+    async (order) => {
+      mocks.live.children!.push({ id: 102, parent_id: 7, owner_id: 5, status: 2 })
+
+      const result = await verifyManifest(overlapping(order), [], {})
+
+      expect(result.passed).toBe(false)
+      if (!result.passed) expect(result.failures[0]?.kind).toBe("scope_count")
+    },
+  )
+})

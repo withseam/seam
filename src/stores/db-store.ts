@@ -194,6 +194,8 @@ export interface DbRelationOptions {
   /** Rows in the scope that belong to entries outside the group being verified. */
   excludePrimaryKeys?: ReadonlyArray<unknown>
   storeAssigned?: StoreAssignedColumns
+  /** Scope description for messages when several overlapping scopes are matched together. */
+  scopeText?: string
 }
 
 export interface DbScopedExpectedRow extends ExpectedRow {
@@ -323,7 +325,8 @@ export function matchRowsWithinScope(
   const matches: DbMatchedRow[] = []
   const unbound: string[] = []
   const pk = meta.primaryKey
-  const scopeLabel = `${address} where ${formatScope(scope)}`
+  const scopeText = relationOptions.scopeText ?? formatScope(scope)
+  const scopeLabel = `${address} where ${scopeText}`
   const excludedPrimaryKeys = new Set(
     (relationOptions.excludePrimaryKeys ?? []).map((value) => String(value)),
   )
@@ -418,7 +421,7 @@ export function matchRowsWithinScope(
     failures.push(
       fail(
         `${address}[${rows[expectedIndex].key}]`,
-        `no actual row matched in scope ${formatScope(scope)}` +
+        `no actual row matched in scope ${scopeText}` +
           (candidateSummaries ? ` (${candidateSummaries})` : ""),
         { kind: "scope_unpairable", actual: candidateRows },
       ),
@@ -447,10 +450,11 @@ export function matchRowsWithinScope(
   const remainingExpected = new Set(rows.map((_, i) => i))
   const remainingActual = new Set(candidateRows.map((_, i) => i))
   const bind = (expectedIndex: number, actualIndex: number) => {
+    const row = rows[expectedIndex]
     matches.push({
-      key: rows[expectedIndex].key,
+      key: row.key,
       actual: candidateRows[actualIndex],
-      scope,
+      scope: "scope" in row ? (row as DbScopedExpectedRow).scope : scope,
     })
     remainingExpected.delete(expectedIndex)
     remainingActual.delete(actualIndex)
@@ -552,17 +556,57 @@ export async function dbVerifyRowsByScope(
     }
   }
 
+  const pk = meta.primaryKey
+  const excluded = new Set((relationOptions.excludePrimaryKeys ?? []).map(String))
+  const scoped = []
   for (const group of groups.values()) {
-    verified += group.rows.length
     const actualRows = await selectRowsWhere(client, meta, group.scope)
+    const candidatePks = actualRows.map((row) => String(row[pk])).filter((id) => !excluded.has(id))
+    scoped.push({ ...group, actualRows, candidatePks })
+  }
+
+  // Scopes that share a candidate row are matched together: their union of
+  // rows must pair one-to-one with their union of entries, so a row that lies
+  // in several scopes is assigned once and the verdict does not depend on
+  // which scope is processed first. Disjoint scopes stay separate.
+  const component = scoped.map((_, index) => index)
+  const root = (index: number): number =>
+    component[index] === index ? index : (component[index] = root(component[index]))
+  const ownerOfRow = new Map<string, number>()
+  scoped.forEach((group, index) => {
+    for (const id of group.candidatePks) {
+      const other = ownerOfRow.get(id)
+      if (other === undefined) ownerOfRow.set(id, index)
+      else component[root(index)] = root(other)
+    }
+  })
+  const components = new Map<number, typeof scoped>()
+  scoped.forEach((group, index) => {
+    const key = root(index)
+    components.set(key, [...(components.get(key) ?? []), group])
+  })
+
+  for (const members of components.values()) {
+    const componentRows = members.flatMap((group) => group.rows)
+    const unionRows = [
+      ...new Map(
+        members.flatMap((group) => group.actualRows).map((row) => [String(row[pk]), row]),
+      ).values(),
+    ]
+    verified += componentRows.length
     const matched = matchRowsWithinScope(
       address,
-      group.scope,
-      group.rows,
-      actualRows,
+      members[0].scope,
+      componentRows,
+      unionRows,
       meta,
       options,
-      relationOptions,
+      members.length > 1
+        ? {
+            ...relationOptions,
+            scopeText: members.map((group) => `(${formatScope(group.scope)})`).join(" or "),
+          }
+        : relationOptions,
     )
     failures.push(...matched.failures)
     matches.push(...matched.matches)
@@ -570,7 +614,6 @@ export async function dbVerifyRowsByScope(
     paired.push(...(matched.paired ?? []))
   }
 
-  const pk = meta.primaryKey
   const traces: LocateTrace[] = matches.map((match) => ({
     entry: match.key,
     address,

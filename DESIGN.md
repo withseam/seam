@@ -46,6 +46,11 @@ Two invariants keep the count meaningful:
   the same live row, even when their scopes overlap or one of them is located
   by primary key: setup creates one row per entry, so verification requires
   one row per entry (`identity_conflict` otherwise).
+- **Overlapping scopes are matched jointly.** When one live row lies in
+  several declared scopes, those scopes form one group: their union of rows
+  must pair one-to-one with their union of entries. A row declared by any
+  entry is accounted for, so the verdict does not depend on which scope is
+  processed first. Disjoint scopes are still counted separately.
 
 The engine cannot guarantee the precondition this needs — that every row in
 the scope is attributable to (precondition + the step under verification). The
