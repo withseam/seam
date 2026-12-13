@@ -56,6 +56,7 @@ vi.mock("../table-meta.js", () => ({
 import { registerTestDatabases } from "./fixtures/database.js"
 import { compareCell } from "../compare.js"
 import { Observations } from "../observe.js"
+import { prepareEntriesForVerification } from "../normalize.js"
 import { isManifestMarker } from "../types.js"
 import { defineManifest, extendManifest, rule, verifyManifest } from "../index.js"
 import type { ManifestEntries } from "../index.js"
@@ -106,6 +107,36 @@ describe("markers are identified by brand, never by shape (#24)", () => {
     })
   })
 
+  test("verification works on a snapshot of rule options, not the definition's markers", () => {
+    const token = rule.token({ pattern: "^a+$" })
+    const definition = defineManifest((m) =>
+      m.dbTable("doc", "primary", "docs", { id: 1, status: token }),
+    )
+
+    const [entry] = prepareEntriesForVerification(definition, new Observations())
+    const snapshot = entry!.columns.status as typeof token
+    ;(token.options as { pattern?: string }).pattern = "^b+$"
+
+    expect(snapshot).not.toBe(token)
+    expect(isManifestMarker(snapshot)).toBe(true)
+    expect(snapshot.options?.pattern).toBe("^a+$")
+  })
+
+  test("an unbranded deferred_ref-shaped value in an expected row is compared as data", async () => {
+    mocks.live.docs = [
+      { id: 1, status: 1, payload: { kind: "deferred_ref", key: "x", column: "y" } },
+    ]
+    const manifest = defineManifest((m) =>
+      m.dbTable("doc", "primary", "docs", {
+        id: 1,
+        status: 1,
+        payload: { kind: "deferred_ref", key: "x", column: "z" },
+      }),
+    )
+
+    expect((await verifyManifest(manifest, [], {})).passed).toBe(false)
+  })
+
   test("builder-created markers keep their identity", () => {
     expect(isManifestMarker(rule.token())).toBe(true)
     expect(isManifestMarker(rule.autoIncrement())).toBe(true)
@@ -114,3 +145,20 @@ describe("markers are identified by brand, never by shape (#24)", () => {
     expect(isManifestMarker(JSON.parse(JSON.stringify(rule.autoIncrement())))).toBe(false)
   })
 })
+
+// Type-only conformance cases must never execute as runtime fixtures.
+// eslint-disable-next-line no-constant-condition
+if (false) {
+  defineManifest((m) =>
+    m.table("author", "authors", {
+      // @ts-expect-error a hand-written marker literal is not a rule in a typed column
+      email: { kind: "generated_token", options: { setupValue: "x" } },
+    }),
+  )
+  // Builder-created markers type-check without casts.
+  defineManifest((m) => m.table("author", "authors", { email: rule.token({ setupValue: "x" }) }))
+  // In a column that accepts arbitrary JSON, the same object is plain data.
+  defineManifest((m) =>
+    m.table("article", "articles", { payload: { kind: "generated_token", options: {} } }),
+  )
+}

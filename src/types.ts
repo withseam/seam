@@ -35,29 +35,39 @@ type RegisteredSchema = Register extends { schema: infer S } ? S : {}
 /** Manifest-local database name (see `registerDatabase`). */
 export type DatabaseName = string
 
-export type AutoIncrementMarker = {
+declare const markerBrandType: unique symbol
+
+/**
+ * Type-level twin of the runtime marker brand (see `brandMarker`). Required
+ * on every marker type, so only builder-created markers type-check as rules;
+ * a hand-written `{ kind: ... }` object is data (valid only where the column
+ * accepts arbitrary JSON).
+ */
+export type MarkerBrand = { readonly [markerBrandType]: true }
+
+export type AutoIncrementMarker = MarkerBrand & {
   readonly kind: "auto_increment"
 }
 
-export type GeneratedEmailMarker = {
+export type GeneratedEmailMarker = MarkerBrand & {
   readonly kind: "generated_email"
   readonly prefix: string
   readonly domain: string
 }
 
-export type GeneratedDateOffsetMarker = {
+export type GeneratedDateOffsetMarker = MarkerBrand & {
   readonly kind: "generated_date_offset"
   readonly days: number
   readonly timezone?: "local" | "utc"
 }
 
-export type GeneratedDateTimeOffsetMarker = {
+export type GeneratedDateTimeOffsetMarker = MarkerBrand & {
   readonly kind: "generated_datetime_offset"
   readonly days: number
   readonly time: string
 }
 
-export type GeneratedTokenMarker = {
+export type GeneratedTokenMarker = MarkerBrand & {
   readonly kind: "generated_token"
   readonly options?: {
     generator?: "uuid"
@@ -68,7 +78,7 @@ export type GeneratedTokenMarker = {
   }
 }
 
-export type GeneratedIntegerMarker = {
+export type GeneratedIntegerMarker = MarkerBrand & {
   readonly kind: "generated_integer"
   readonly options?: {
     min?: number
@@ -76,7 +86,7 @@ export type GeneratedIntegerMarker = {
   }
 }
 
-export type GeneratedTimestampMarker = {
+export type GeneratedTimestampMarker = MarkerBrand & {
   readonly kind: "generated_timestamp"
   /** Symmetric padding: subtract from window start and add to window end (see `./rules.ts`). */
   readonly leewayMs?: number
@@ -98,7 +108,7 @@ export type GeneratedTimestampMarker = {
  * `.table(key, ...)`; `column` is the SQL column name of the target row's
  * table.
  */
-export type RefMarker = {
+export type RefMarker = MarkerBrand & {
   readonly kind: "ref"
   readonly key: string
   readonly column: string
@@ -109,13 +119,13 @@ export type RefMarker = {
  * their generated IDs are known. The owner column must be nullable, and the
  * target entry must contain an immediate `ref` back to the owner entry.
  */
-export type DeferredRefMarker = {
+export type DeferredRefMarker = MarkerBrand & {
   readonly kind: "deferred_ref"
   readonly key: string
   readonly column: string
 }
 
-export type ObjectFromEntriesMarker = {
+export type ObjectFromEntriesMarker = MarkerBrand & {
   readonly kind: "object_from_entries"
   readonly entries: ReadonlyArray<readonly [ManifestCell, ManifestCell]>
 }
@@ -423,9 +433,9 @@ export type StrictRow<T extends AnyMySqlTable, R> = {
 const MARKER_BRAND: unique symbol = Symbol.for("drizzle-seam.marker") as never
 
 /** Stamp a marker object built by Seam itself (builders and internal transforms). */
-export function brandMarker<M extends ManifestMarker>(marker: M): M {
+export function brandMarker<M extends ManifestMarker>(marker: Omit<M, typeof markerBrandType>): M {
   Object.defineProperty(marker, MARKER_BRAND, { value: true, enumerable: false })
-  return marker
+  return marker as M
 }
 
 export function isManifestMarker(value: unknown): value is ManifestMarker {

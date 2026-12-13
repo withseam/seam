@@ -29,7 +29,7 @@ import type {
   ManifestRow,
   Expectation,
 } from "./types.js"
-import { isManifestMarker } from "./types.js"
+import { brandMarker, isManifestMarker } from "./types.js"
 import { indexByKey, entryGroupKey } from "./merge.js"
 import {
   isDeterministicValueRule,
@@ -105,10 +105,14 @@ function cloneEntries(entries: ReadonlyArray<ManifestEntry>): ManifestEntry[] {
     store: e.store,
     database: e.database,
     address: e.address,
-    // structuredClone would drop the markers' brand; copy data, keep markers.
-    columns: mapManifestCell(e.columns, () => ({ keep: true }), {
-      objectFromEntries: "keep",
-    }) as ManifestEntry["columns"],
+    // A deep, independent snapshot: verification must not share mutable rule
+    // options with the definition. structuredClone alone would drop the
+    // markers' brand, so markers are copied and re-branded.
+    columns: mapManifestCell(
+      e.columns,
+      (marker) => ({ value: brandMarker(structuredClone(marker)) }),
+      { objectFromEntries: "keep" },
+    ) as ManifestEntry["columns"],
   }))
 }
 
