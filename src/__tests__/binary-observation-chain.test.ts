@@ -142,4 +142,19 @@ describe("binary values across setup → verify → observations → verify (#25
     const stored = mocks.live.blobs![0]!.seen_at
     expect(stored instanceof Date && stored.getTime() === at.getTime()).toBe(true)
   })
+
+  test("a captured observation snapshot verified as a manifest keeps its binary values", async () => {
+    const precondition = await setupManifest(draft)
+    mocks.live.blobs![0]!.status = 2
+    const step1 = await verifyManifest(states.approved, precondition, { depth: "full" })
+    expect(step1.passed).toBe(true)
+
+    // Verifying the observations themselves (cloned internally) must not turn
+    // the BinaryValue into a plain object.
+    const replay = await verifyManifest({ entries: step1.observations }, step1.observations, {
+      depth: "full",
+    })
+    expect(replay.details).toBeUndefined()
+    expect(replay.passed).toBe(true)
+  })
 })
