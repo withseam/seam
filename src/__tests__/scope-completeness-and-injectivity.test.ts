@@ -23,7 +23,7 @@ const mocks = vi.hoisted(() => {
   return {
     live,
     metas: new Map([
-      ["parents", table("parents", [column("id", true)])],
+      ["parents", table("parents", [column("id", true), column("code"), column("root_id")])],
       ["owners", table("owners", [column("id", true)])],
       [
         "children",
@@ -314,4 +314,85 @@ describe("partially overlapping relation scopes", () => {
       if (!result.passed) expect(result.failures[0]?.kind).toBe("scope_count")
     },
   )
+})
+
+describe("reference resolution timing and delta depth", () => {
+  beforeEach(() => registerTestDatabases())
+
+  test("a batched entry never resolves a ref through a stale value of a pending entry", async () => {
+    // b's scope column refs p.code; the state changes p.code from 1 to 2.
+    const base = defineManifest((m) =>
+      m
+        .dbTable("root", "primary", "parents", { id: 1, code: 0, root_id: 0 })
+        .dbTable("a", "primary", "children", ({ ref }) => ({
+          id: rule.autoIncrement(),
+          parent_id: ref("root", "id"),
+          owner_id: 9,
+          status: 1,
+        }))
+        // Depends on root, so it is verified in the same wave as `a`, after it.
+        .dbTable("p", "primary", "parents", ({ ref }) => ({
+          id: 2,
+          code: 1,
+          root_id: ref("root", "id"),
+        }))
+        .dbTable("b", "primary", "children", ({ ref }) => ({
+          id: rule.autoIncrement(),
+          parent_id: ref("p", "code"),
+          owner_id: 9,
+          status: 1,
+        })),
+    )
+    const changed = extendManifest(base, (m) => m.state("codeChanged", { p: { code: 2 } }))
+    const precondition: ManifestEntries = [
+      { key: "root", address: "parents", columns: { id: 1, code: 0, root_id: 0 } },
+      { key: "p", address: "parents", columns: { id: 2, code: 1, root_id: 1 } },
+    ]
+    mocks.live.parents = [
+      { id: 1, code: 0, root_id: 0 },
+      { id: 2, code: 2, root_id: 1 },
+    ]
+    mocks.live.children = [
+      { id: 100, parent_id: 1, owner_id: 9, status: 1 },
+      // Stale link: still points at the old code.
+      { id: 101, parent_id: 1, owner_id: 9, status: 1 },
+    ]
+
+    const result = await verifyManifest(changed.codeChanged, precondition, { depth: "full" })
+
+    expect(result.passed).toBe(false)
+  })
+
+  test("under depth: delta, an inherited entry with an unknown row cannot be occupied by a new entry", async () => {
+    const base = defineManifest((m) =>
+      m
+        .dbTable("parent", "primary", "parents", { id: 7 })
+        .dbTable("old", "primary", "children", ({ ref }) => ({
+          id: rule.autoIncrement(),
+          parent_id: ref("parent", "id"),
+          owner_id: 9,
+          status: 1,
+        })),
+    )
+    const added = extendManifest(base, (m) =>
+      m.state("added").dbTable("fresh", "primary", "children", ({ ref }) => ({
+        id: rule.autoIncrement(),
+        parent_id: ref("parent", "id"),
+        owner_id: 9,
+        status: 1,
+      })),
+    )
+    // The precondition does not know `old`'s row (e.g. its step was set up
+    // without observing it), so its row is not excluded by primary key.
+    const precondition: ManifestEntries = [
+      { key: "parent", address: "parents", columns: { id: 7 } },
+    ]
+    mocks.live.parents = [{ id: 7 }]
+    // Only one child exists: `fresh` must not pass by occupying `old`'s row.
+    mocks.live.children = [{ id: 100, parent_id: 7, owner_id: 9, status: 1 }]
+
+    const result = await verifyManifest(added.added, precondition, { depth: "delta" })
+
+    expect(result.passed).toBe(false)
+  })
 })

@@ -113,6 +113,36 @@ export interface ManifestVerificationOptions extends VerificationOptions {
 }
 
 /**
+ * Under `depth: "delta"`, inherited DB entries are skipped and their rows are
+ * kept out of the delta's scopes by primary key. An inherited entry whose row
+ * is unknown (no concrete or observed primary key) cannot be kept out that
+ * way: a delta entry could occupy its row. Such entries are verified too.
+ */
+async function inheritedEntriesWithUnknownRows(
+  entries: ReadonlyArray<ManifestEntry>,
+  deltaEntries: ReadonlyArray<ManifestEntry>,
+  observations: Observations,
+): Promise<ManifestEntry[]> {
+  const deltaKeys = new Set(deltaEntries.map((entry) => entry.key))
+  const touchedAddresses = new Set(deltaEntries.filter(isDbEntry).map(entryGroupKey))
+  const escalated: ManifestEntry[] = []
+  for (const entry of entries) {
+    if (deltaKeys.has(entry.key) || !isDbEntry(entry)) continue
+    const address = entryGroupKey(entry)
+    if (!touchedAddresses.has(address)) continue
+    const primaryKey = await dbPrimaryKeyForAddress(address)
+    if (!primaryKey) continue
+    const declared = entry.columns[primaryKey]
+    const observed = observations.value(entry.key, primaryKey)
+    const known = isManifestMarker(declared)
+      ? observed.found && isConcretePk(observed.value)
+      : isConcretePk(declared)
+    if (!known) escalated.push(entry)
+  }
+  return escalated
+}
+
+/**
  * A store-assigned primary key observed earlier (setup or a previous step)
  * identifies the row; the entry's current-layer business rules still compare
  * against their authored expectations.
@@ -471,6 +501,10 @@ export async function verifyManifest(
   if (options.depth === "delta") {
     if (deltaKeys !== undefined) {
       entriesToVerify = entries.filter((entry) => deltaKeys.has(entry.key))
+      entriesToVerify = [
+        ...entriesToVerify,
+        ...(await inheritedEntriesWithUnknownRows(entries, entriesToVerify, observations)),
+      ]
       if (entriesToVerify.length === 0) {
         return {
           passed: true,
@@ -507,6 +541,7 @@ export async function verifyManifest(
   }
 
   const orderedEntries = verificationOrder(entriesToVerify)
+  const pendingKeys = new Set(orderedEntries.map((entry) => entry.key))
   const traces: LocateTrace[] = []
   const failures: VerificationFailure[] = []
   const verifiedRows: Array<{ entry: ManifestEntry; row: ExpectedRow }> = []
@@ -645,6 +680,15 @@ export async function verifyManifest(
       if (j === i || processed.has(candidate.key)) continue
       if (!isDbEntry(candidate)) continue
       if (entryGroupKey(candidate) !== resolved.address) continue
+      // A candidate whose ref() target is still pending in this run would
+      // resolve through a stale precondition value: it waits for its own turn
+      // (after the target), both as a group member and as a reservation.
+      const waitsForTarget = Object.values(candidate.columns).some((value) =>
+        [...collectManifestRefKeys(value)].some(
+          (key) => key !== candidate.key && pendingKeys.has(key) && !processed.has(key),
+        ),
+      )
+      if (waitsForTarget) continue
 
       let candidateResolved: ResolvedEntryExpectation
       try {

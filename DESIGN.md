@@ -51,6 +51,12 @@ Two invariants keep the count meaningful:
   must pair one-to-one with their union of entries. A row declared by any
   entry is accounted for, so the verdict does not depend on which scope is
   processed first. Disjoint scopes are still counted separately.
+- **References resolve before batching.** An entry whose `ref()` target is
+  verified later in the same run waits for its own turn instead of joining an
+  earlier batch, so it never resolves through a stale precondition value.
+  Limit: such an entry is matched in a later batch, and an earlier batch
+  cannot know which of its scope rows the later entry will claim. That case
+  can fail as a count mismatch; it cannot pass falsely.
 
 The engine cannot guarantee the precondition this needs — that every row in
 the scope is attributable to (precondition + the step under verification). The
@@ -143,7 +149,10 @@ step. `verifyManifest(..., { depth })` supports:
   `definition.layers` with no extra authoring. Inherited entries were
   verified by the previous step and their realized values flow in
   through the precondition; they still template the observed-entries
-  output, but are neither located nor compared.
+  output, but are neither located nor compared. Exception: an inherited DB
+  entry whose row is unknown (no concrete or observed primary key) in a table
+  the delta touches is verified too, because its row could otherwise be
+  occupied by a delta entry.
 
 A recommended runner policy is "boundary-full": delta on intermediate
 steps, full on the last verified step of a flow. Trade-off: a regression on
