@@ -12,7 +12,7 @@ import type {
   DeferredRefMarker,
   RefMarker,
 } from "./types.js"
-import { isManifestMarker } from "./types.js"
+import { brandMarker, isManifestMarker } from "./types.js"
 import { prepareSamples, resolveManifestForInsert, type Samples } from "./normalize.js"
 import { indexByKey } from "./merge.js"
 import { DB_STORE_KIND, entryStoreKind, getStore } from "./stores/index.js"
@@ -55,7 +55,7 @@ function resolveRefValue(marker: RefMarker, byKey: Map<string, ManifestEntry>): 
 
 function resolveEntryAddress(address: string, byKey: Map<string, ManifestEntry>): string {
   return resolveAddress(address, (key, column) =>
-    resolveRefValue({ kind: "ref", key, column }, byKey),
+    resolveRefValue(brandMarker({ kind: "ref", key, column }), byKey),
   )
 }
 
@@ -184,7 +184,10 @@ async function insertPreconditionData(
 
     const updates: Record<string, unknown> = {}
     for (const [column, marker] of deferredColumns) {
-      const value = resolveRefValue({ kind: "ref", key: marker.key, column: marker.column }, byKey)
+      const value = resolveRefValue(
+        brandMarker({ kind: "ref", key: marker.key, column: marker.column }),
+        byKey,
+      )
       if (value === undefined || value === null || isManifestMarker(value)) {
         throw new Error(
           `[precondition] unresolved deferredRef("${marker.key}", "${marker.column}") at "${entry.key}.${column}"`,

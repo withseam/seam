@@ -339,7 +339,9 @@ window). Which markers survive normalization is derived from
   `rule.timestamp({ leewayMs })`), a reference (`ref(key, column)`,
   `deferredRef(key, column)`), a store-assigned id (`rule.autoIncrement()`), or
   a structural composition (nested JSON, `rule.objectFromEntries()`). Nested JSON
-  accepts markers at any depth.
+  accepts markers at any depth. Markers are identified by a brand that only
+  the builders stamp, never by shape: JSON that merely looks like a marker
+  (written in a manifest, returned by a store or observed) is always data.
   - `deferredRef(...)` is a DB-only nullable back-reference. The referenced
     entry must contain a direct `ref(...)` back to the owner. Setup omits
     the column during INSERT and updates it after both generated IDs are

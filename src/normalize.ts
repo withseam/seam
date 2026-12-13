@@ -105,7 +105,10 @@ function cloneEntries(entries: ReadonlyArray<ManifestEntry>): ManifestEntry[] {
     store: e.store,
     database: e.database,
     address: e.address,
-    columns: structuredClone(e.columns),
+    // structuredClone would drop the markers' brand; copy data, keep markers.
+    columns: mapManifestCell(e.columns, () => ({ keep: true }), {
+      objectFromEntries: "keep",
+    }) as ManifestEntry["columns"],
   }))
 }
 

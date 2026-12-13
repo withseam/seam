@@ -413,9 +413,25 @@ export type StrictRow<T extends AnyMySqlTable, R> = {
   [Col in keyof R]: Col extends keyof RowInput<T> ? R[Col] : never
 }
 
+/**
+ * Markers are identified by an unforgeable brand, never by shape: only the
+ * builders (`rule.*`, `ref()`, `deferredRef()`) stamp it. Values read from a
+ * store, observations and literal JSON in a manifest are always data, even
+ * when they carry a `kind` that names a marker. The brand is non-enumerable,
+ * so it does not show up in JSON, logs or deep-equality checks.
+ */
+const MARKER_BRAND: unique symbol = Symbol.for("drizzle-seam.marker") as never
+
+/** Stamp a marker object built by Seam itself (builders and internal transforms). */
+export function brandMarker<M extends ManifestMarker>(marker: M): M {
+  Object.defineProperty(marker, MARKER_BRAND, { value: true, enumerable: false })
+  return marker
+}
+
 export function isManifestMarker(value: unknown): value is ManifestMarker {
   if (value === null || typeof value !== "object") return false
   if (Array.isArray(value)) return false
+  if ((value as { [MARKER_BRAND]?: true })[MARKER_BRAND] !== true) return false
   const k = (value as { kind?: string }).kind
   return (
     k === "auto_increment" ||
