@@ -6,6 +6,7 @@ import { verifyExpectation } from "../verify.js"
 import { setupManifest } from "../setup.js"
 
 import { MAILPIT_API, MAILPIT_SMTP_HOST, MAILPIT_SMTP_PORT } from "./fixtures/stores.js"
+import { integrationAvailable } from "./fixtures/integration.js"
 
 async function mailpitApiAvailable(): Promise<boolean> {
   try {
@@ -37,7 +38,10 @@ function smtpAvailable(): Promise<boolean> {
   })
 }
 
-const available = (await mailpitApiAvailable()) && (await smtpAvailable())
+const available = integrationAvailable(
+  "MailPit",
+  (await mailpitApiAvailable()) && (await smtpAvailable()),
+)
 
 describe.skipIf(!available)("mailpit store adapter (against MailPit)", () => {
   test("setup sends mail and verification finds exactly one matching message in the test window", async () => {

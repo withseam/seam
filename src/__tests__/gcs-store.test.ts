@@ -4,6 +4,7 @@ import { verifyExpectation } from "../verify.js"
 import { setupManifest } from "../setup.js"
 
 import { GCS_BASE } from "./fixtures/stores.js"
+import { integrationAvailable } from "./fixtures/integration.js"
 const TEST_BUCKET = "drizzle-seam-gcs-store-test"
 
 // 1×1 black PNG.
@@ -27,7 +28,7 @@ async function ensureTestBucket(): Promise<void> {
   })
 }
 
-const available = await fakeGcsAvailable()
+const available = integrationAvailable("fake-gcs-server", await fakeGcsAvailable())
 if (available) await ensureTestBucket()
 
 const verificationOptions = {
