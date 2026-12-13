@@ -146,6 +146,49 @@ async function inheritedEntriesWithUnknownRows(
 }
 
 /**
+ * Observations must be facts (#32, Phase 1):
+ * - an entry with any failed verification step is not an observation, so a
+ *   failed result cannot be passed on silently as the next precondition (#23);
+ * - an entry whose identity stayed ambiguous is emitted without its
+ *   store-assigned columns, never with a concrete or `null` value (#22).
+ */
+function observableEntries(
+  realized: ManifestEntries,
+  entries: ReadonlyArray<ManifestEntry>,
+  failedKeys: ReadonlySet<string>,
+  ambiguousIdentities: ReadonlySet<string>,
+  verifiedKeys: ReadonlySet<string>,
+  observations: Observations,
+): ManifestEntries {
+  const byKey = indexByKey(entries)
+  return realized
+    .filter((entry) => !failedKeys.has(entry.key))
+    .flatMap((entry) => {
+      if (verifiedKeys.has(entry.key)) return [entry]
+      // Not verified in this run (e.g. inherited under depth: "delta"): carry
+      // forward only what the precondition supplied, never the declared
+      // expectation, so an entry that failed earlier stays absent.
+      const columns = Object.fromEntries(
+        Object.entries(entry.columns).filter(
+          ([column]) => observations.value(entry.key, column).found,
+        ),
+      )
+      return Object.keys(columns).length > 0 ? [{ ...entry, columns }] : []
+    })
+    .map((entry) => {
+      if (!ambiguousIdentities.has(entry.key)) return entry
+      const declared = byKey.get(entry.key)?.columns ?? {}
+      const columns = Object.fromEntries(
+        Object.entries(entry.columns).filter(([column]) => {
+          const cell = declared[column]
+          return !(isManifestMarker(cell) && cell.kind === "auto_increment")
+        }),
+      )
+      return { ...entry, columns }
+    })
+}
+
+/**
  * A store-assigned primary key observed earlier (setup or a previous step)
  * identifies the row; the entry's current-layer business rules still compare
  * against their authored expectations.
@@ -516,7 +559,14 @@ export async function verifyManifest(
           passed: true,
           details: "delta contains no entries",
           expectation: {},
-          observations: observations.toEntries(entries),
+          observations: observableEntries(
+            observations.toEntries(entries),
+            entries,
+            new Set(),
+            new Set(),
+            new Set(),
+            observations,
+          ),
         }
       }
     }
@@ -557,225 +607,238 @@ export async function verifyManifest(
   // a later ref() to one of them fails with an explicit ambiguity error.
   const ambiguousIdentities = new Set<string>()
   const claims: RowClaims = new Map()
+  // Entries with any failed verification step (#23).
+  const failedKeys = new Set<string>()
   let verifiedCount = 0
 
   for (let i = 0; i < orderedEntries.length; i++) {
     const entry = orderedEntries[i]
     if (processed.has(entry.key)) continue
-
-    let resolved: ResolvedEntryExpectation
+    // A failure in this iteration taints every entry it handled (the whole
+    // group for a relation scope): failed entries are not observations.
+    const failuresBefore = failures.length
+    const processedBefore = processed.size
     try {
-      resolved = resolveEntryExpectation(entry, observations, definition, ambiguousIdentities)
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      const kind: VerificationFailureKind = message.includes("identity is ambiguous")
-        ? "ambiguous_identity"
-        : "unresolved"
-      failures.push(fail(`${entryGroupKey(entry)}[${entry.key}]`, message, { kind }))
-      processed.add(entry.key)
-      continue
-    }
+      let resolved: ResolvedEntryExpectation
+      try {
+        resolved = resolveEntryExpectation(entry, observations, definition, ambiguousIdentities)
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        const kind: VerificationFailureKind = message.includes("identity is ambiguous")
+          ? "ambiguous_identity"
+          : "unresolved"
+        failures.push(fail(`${entryGroupKey(entry)}[${entry.key}]`, message, { kind }))
+        processed.add(entry.key)
+        continue
+      }
 
-    // --- locate + membership: non-DB stores own both via verify. ----
-    const storeKind = entryStoreKind(entry)
-    if (storeKind !== DB_STORE_KIND) {
-      if (resolved.hasUnboundStoreAssigned) {
+      // --- locate + membership: non-DB stores own both via verify. ----
+      const storeKind = entryStoreKind(entry)
+      if (storeKind !== DB_STORE_KIND) {
+        if (resolved.hasUnboundStoreAssigned) {
+          failures.push(
+            fail(
+              `${resolved.address}[${entry.key}]`,
+              "non-DB store verification cannot bind rule.autoIncrement() values",
+              { kind: "unlocatable" },
+            ),
+          )
+          processed.add(entry.key)
+          verifiedRows.push({ entry, row: resolved.row })
+          continue
+        }
+
+        const { address } = parseGroupKey(entryGroupKey(entry))
+        const store = getStore(storeKind)
+        const result = await store.verify(address, [resolved.row], options)
+        failures.push(...result.failures)
+        collectTraces(traces, result.traces)
+        verifiedCount += result.verified
+        processed.add(entry.key)
+        verifiedRows.push({ entry, row: resolved.row })
+        continue
+      }
+
+      // --- locate: decide the DB row's identity. -----------------------------
+      const primaryKey = await dbPrimaryKeyForAddress(resolved.address)
+      if (!primaryKey) {
         failures.push(
-          fail(
-            `${resolved.address}[${entry.key}]`,
-            "non-DB store verification cannot bind rule.autoIncrement() values",
-            { kind: "unlocatable" },
-          ),
+          fail(`${resolved.address}[${entry.key}]`, "schema metadata not found", {
+            kind: "schema",
+          }),
         )
         processed.add(entry.key)
         verifiedRows.push({ entry, row: resolved.row })
         continue
       }
 
-      const { address } = parseGroupKey(entryGroupKey(entry))
-      const store = getStore(storeKind)
-      const result = await store.verify(address, [resolved.row], options)
+      pinObservedPrimaryKey(entry, resolved, primaryKey, observations)
+
+      const identity = dbEntryIdentity(
+        resolved.row,
+        resolved.scope,
+        primaryKey,
+        resolved.hasUnboundStoreAssigned,
+      )
+
+      if (identity.kind === "unlocatable") {
+        failures.push(
+          fail(`${resolved.address}[${entry.key}]`, identity.reason, {
+            kind: "unlocatable",
+            hint: "declare a direct ref() column so the row can be located by relation scope",
+          }),
+        )
+        processed.add(entry.key)
+        verifiedRows.push({ entry, row: resolved.row })
+        continue
+      }
+
+      if (identity.kind === "pk") {
+        const result = await dbVerifyRowsByPk(
+          resolved.address,
+          [resolved.row],
+          options,
+          new Map([[entry.key, resolved.storeAssigned]]),
+        )
+        failures.push(...result.failures)
+        verifiedCount += result.verified
+        for (const match of result.matches) {
+          const owner = claimOwner(claims, resolved.address, match.actual[primaryKey])
+          if (owner !== undefined && owner !== `entry "${entry.key}"`) {
+            failures.push(
+              fail(
+                `${resolved.address}[${entry.key}]`,
+                `row ${primaryKey}=${formatValue(match.actual[primaryKey])} is already bound to ${owner}`,
+                {
+                  kind: "identity_conflict",
+                  hint: "each entry must correspond to its own row; setup would create one row per entry",
+                },
+              ),
+            )
+            continue
+          }
+          claimRow(claims, resolved.address, match.actual[primaryKey], `entry "${entry.key}"`)
+          observations.observeRow(match.key, match.actual)
+        }
+        processed.add(entry.key)
+        verifiedRows.push({ entry, row: resolved.row })
+        continue
+      }
+
+      // --- locate by relation scope: batch same-scope rows so the one-to-one
+      // matching sees the whole expected set at once. Lookahead candidates that
+      // fail to resolve here are skipped WITHOUT recording a failure: they are
+      // not marked processed, so each reaches its own loop iteration later,
+      // where the same resolution error is caught and reported. --------------
+      const scopeGroup: Array<{ entry: ManifestEntry; resolved: ResolvedEntryExpectation }> = [
+        { entry, resolved },
+      ]
+      // Rows another not-yet-verified entry will bind by primary key: they are
+      // declared, so they must not count toward this scope (order independence).
+      const reservedPrimaryKeys: unknown[] = []
+
+      for (let j = 0; j < orderedEntries.length; j++) {
+        const candidate = orderedEntries[j]
+        if (j === i || processed.has(candidate.key)) continue
+        if (!isDbEntry(candidate)) continue
+        if (entryGroupKey(candidate) !== resolved.address) continue
+        // A candidate whose ref() target is still pending in this run would
+        // resolve through a stale precondition value: it waits for its own turn
+        // (after the target), both as a group member and as a reservation.
+        const waitsForTarget = Object.values(candidate.columns).some((value) =>
+          [...collectManifestRefKeys(value)].some(
+            (key) => key !== candidate.key && pendingKeys.has(key) && !processed.has(key),
+          ),
+        )
+        if (waitsForTarget) continue
+
+        let candidateResolved: ResolvedEntryExpectation
+        try {
+          candidateResolved = resolveEntryExpectation(
+            candidate,
+            observations,
+            definition,
+            ambiguousIdentities,
+          )
+        } catch {
+          continue
+        }
+        pinObservedPrimaryKey(candidate, candidateResolved, primaryKey, observations)
+        const candidateIdentity = dbEntryIdentity(
+          candidateResolved.row,
+          candidateResolved.scope,
+          primaryKey,
+          candidateResolved.hasUnboundStoreAssigned,
+        )
+        if (candidateIdentity.kind === "pk") {
+          reservedPrimaryKeys.push(candidateIdentity.value)
+          continue
+        }
+        // Every scope-located entry of this table that resolves now is verified
+        // together: overlapping scopes must be matched jointly (see
+        // dbVerifyRowsByScope); disjoint scopes are still matched separately.
+        if (j < i || candidateIdentity.kind !== "scope") continue
+        scopeGroup.push({ entry: candidate, resolved: candidateResolved })
+      }
+
+      const scopedRows: DbScopedExpectedRow[] = scopeGroup.map(({ resolved: r }) => ({
+        ...r.row,
+        scope: r.scope,
+      }))
+      const groupKeys = new Set(scopeGroup.map(({ entry: e }) => e.key))
+      const result = await dbVerifyRowsByScope(resolved.address, scopedRows, options, {
+        storeAssigned: new Map(
+          scopeGroup.map(({ entry: e, resolved: r }) => [e.key, r.storeAssigned]),
+        ),
+        // Scope rows that belong to entries outside this group: realized by the
+        // precondition for entries not verified here (e.g. inherited ones under
+        // depth: "delta"), already bound in this run, or reserved by a pending
+        // primary-key entry. Group members' own rows always count.
+        excludePrimaryKeys: [
+          ...precondition
+            .filter(
+              (preconditionEntry) =>
+                isDbEntry(preconditionEntry) &&
+                entryGroupKey(preconditionEntry) === resolved.address &&
+                !groupKeys.has(preconditionEntry.key),
+            )
+            .map((preconditionEntry) => preconditionEntry.columns[primaryKey])
+            .filter(isConcretePk),
+          ...(claims.get(resolved.address)?.keys() ?? []),
+          ...reservedPrimaryKeys,
+        ],
+      })
       failures.push(...result.failures)
       collectTraces(traces, result.traces)
       verifiedCount += result.verified
-      processed.add(entry.key)
-      verifiedRows.push({ entry, row: resolved.row })
-      continue
-    }
 
-    // --- locate: decide the DB row's identity. -----------------------------
-    const primaryKey = await dbPrimaryKeyForAddress(resolved.address)
-    if (!primaryKey) {
-      failures.push(
-        fail(`${resolved.address}[${entry.key}]`, "schema metadata not found", {
-          kind: "schema",
-        }),
-      )
-      processed.add(entry.key)
-      verifiedRows.push({ entry, row: resolved.row })
-      continue
-    }
-
-    pinObservedPrimaryKey(entry, resolved, primaryKey, observations)
-
-    const identity = dbEntryIdentity(
-      resolved.row,
-      resolved.scope,
-      primaryKey,
-      resolved.hasUnboundStoreAssigned,
-    )
-
-    if (identity.kind === "unlocatable") {
-      failures.push(
-        fail(`${resolved.address}[${entry.key}]`, identity.reason, {
-          kind: "unlocatable",
-          hint: "declare a direct ref() column so the row can be located by relation scope",
-        }),
-      )
-      processed.add(entry.key)
-      verifiedRows.push({ entry, row: resolved.row })
-      continue
-    }
-
-    if (identity.kind === "pk") {
-      const result = await dbVerifyRowsByPk(
-        resolved.address,
-        [resolved.row],
-        options,
-        new Map([[entry.key, resolved.storeAssigned]]),
-      )
-      failures.push(...result.failures)
-      verifiedCount += result.verified
-      for (const match of result.matches) {
-        const owner = claimOwner(claims, resolved.address, match.actual[primaryKey])
-        if (owner !== undefined && owner !== `entry "${entry.key}"`) {
-          failures.push(
-            fail(
-              `${resolved.address}[${entry.key}]`,
-              `row ${primaryKey}=${formatValue(match.actual[primaryKey])} is already bound to ${owner}`,
-              {
-                kind: "identity_conflict",
-                hint: "each entry must correspond to its own row; setup would create one row per entry",
-              },
-            ),
-          )
-          continue
-        }
-        claimRow(claims, resolved.address, match.actual[primaryKey], `entry "${entry.key}"`)
-        observations.observeRow(match.key, match.actual)
-      }
-      processed.add(entry.key)
-      verifiedRows.push({ entry, row: resolved.row })
-      continue
-    }
-
-    // --- locate by relation scope: batch same-scope rows so the one-to-one
-    // matching sees the whole expected set at once. Lookahead candidates that
-    // fail to resolve here are skipped WITHOUT recording a failure: they are
-    // not marked processed, so each reaches its own loop iteration later,
-    // where the same resolution error is caught and reported. --------------
-    const scopeGroup: Array<{ entry: ManifestEntry; resolved: ResolvedEntryExpectation }> = [
-      { entry, resolved },
-    ]
-    // Rows another not-yet-verified entry will bind by primary key: they are
-    // declared, so they must not count toward this scope (order independence).
-    const reservedPrimaryKeys: unknown[] = []
-
-    for (let j = 0; j < orderedEntries.length; j++) {
-      const candidate = orderedEntries[j]
-      if (j === i || processed.has(candidate.key)) continue
-      if (!isDbEntry(candidate)) continue
-      if (entryGroupKey(candidate) !== resolved.address) continue
-      // A candidate whose ref() target is still pending in this run would
-      // resolve through a stale precondition value: it waits for its own turn
-      // (after the target), both as a group member and as a reservation.
-      const waitsForTarget = Object.values(candidate.columns).some((value) =>
-        [...collectManifestRefKeys(value)].some(
-          (key) => key !== candidate.key && pendingKeys.has(key) && !processed.has(key),
-        ),
-      )
-      if (waitsForTarget) continue
-
-      let candidateResolved: ResolvedEntryExpectation
-      try {
-        candidateResolved = resolveEntryExpectation(
-          candidate,
-          observations,
-          definition,
-          ambiguousIdentities,
+      const unboundOwner = `entries ${[...groupKeys].map((key) => `"${key}"`).join(", ")}`
+      for (const pk of result.paired ?? []) {
+        const bound = result.matches.find(
+          (match) => String(match.actual[primaryKey]) === String(pk),
         )
-      } catch {
-        continue
+        claimRow(claims, resolved.address, pk, bound ? `entry "${bound.key}"` : unboundOwner)
       }
-      pinObservedPrimaryKey(candidate, candidateResolved, primaryKey, observations)
-      const candidateIdentity = dbEntryIdentity(
-        candidateResolved.row,
-        candidateResolved.scope,
-        primaryKey,
-        candidateResolved.hasUnboundStoreAssigned,
-      )
-      if (candidateIdentity.kind === "pk") {
-        reservedPrimaryKeys.push(candidateIdentity.value)
-        continue
+
+      for (const match of result.matches) {
+        observations.observeRow(match.key, match.actual)
+        const matched = scopeGroup.find((row) => row.entry.key === match.key)
+        if (matched) {
+          matched.resolved.row.columns[primaryKey] = match.actual[primaryKey]
+        }
       }
-      // Every scope-located entry of this table that resolves now is verified
-      // together: overlapping scopes must be matched jointly (see
-      // dbVerifyRowsByScope); disjoint scopes are still matched separately.
-      if (j < i || candidateIdentity.kind !== "scope") continue
-      scopeGroup.push({ entry: candidate, resolved: candidateResolved })
-    }
-
-    const scopedRows: DbScopedExpectedRow[] = scopeGroup.map(({ resolved: r }) => ({
-      ...r.row,
-      scope: r.scope,
-    }))
-    const groupKeys = new Set(scopeGroup.map(({ entry: e }) => e.key))
-    const result = await dbVerifyRowsByScope(resolved.address, scopedRows, options, {
-      storeAssigned: new Map(
-        scopeGroup.map(({ entry: e, resolved: r }) => [e.key, r.storeAssigned]),
-      ),
-      // Scope rows that belong to entries outside this group: realized by the
-      // precondition for entries not verified here (e.g. inherited ones under
-      // depth: "delta"), already bound in this run, or reserved by a pending
-      // primary-key entry. Group members' own rows always count.
-      excludePrimaryKeys: [
-        ...precondition
-          .filter(
-            (preconditionEntry) =>
-              isDbEntry(preconditionEntry) &&
-              entryGroupKey(preconditionEntry) === resolved.address &&
-              !groupKeys.has(preconditionEntry.key),
-          )
-          .map((preconditionEntry) => preconditionEntry.columns[primaryKey])
-          .filter(isConcretePk),
-        ...(claims.get(resolved.address)?.keys() ?? []),
-        ...reservedPrimaryKeys,
-      ],
-    })
-    failures.push(...result.failures)
-    collectTraces(traces, result.traces)
-    verifiedCount += result.verified
-
-    const unboundOwner = `entries ${[...groupKeys].map((key) => `"${key}"`).join(", ")}`
-    for (const pk of result.paired ?? []) {
-      const bound = result.matches.find((match) => String(match.actual[primaryKey]) === String(pk))
-      claimRow(claims, resolved.address, pk, bound ? `entry "${bound.key}"` : unboundOwner)
-    }
-
-    for (const match of result.matches) {
-      observations.observeRow(match.key, match.actual)
-      const matched = scopeGroup.find((row) => row.entry.key === match.key)
-      if (matched) {
-        matched.resolved.row.columns[primaryKey] = match.actual[primaryKey]
+      for (const key of result.unbound ?? []) {
+        ambiguousIdentities.add(key)
       }
-    }
-    for (const key of result.unbound ?? []) {
-      ambiguousIdentities.add(key)
-    }
 
-    for (const row of scopeGroup) {
-      processed.add(row.entry.key)
-      verifiedRows.push({ entry: row.entry, row: row.resolved.row })
+      for (const row of scopeGroup) {
+        processed.add(row.entry.key)
+        verifiedRows.push({ entry: row.entry, row: row.resolved.row })
+      }
+    } finally {
+      if (failures.length > failuresBefore) {
+        for (const key of [...processed].slice(processedBefore)) failedKeys.add(key)
+      }
     }
   }
 
@@ -785,74 +848,85 @@ export async function verifyManifest(
       (item): item is [string, DeferredRefMarker] => isDeferredRefMarker(item[1]),
     )
     if (deferredColumns.length === 0) continue
-
-    const address = entryGroupKey(entry)
-    const primaryKey = await dbPrimaryKeyForAddress(address)
-    if (!primaryKey) {
-      failures.push(
-        fail(`${address}[${entry.key}]`, "schema metadata not found for deferredRef", {
-          kind: "schema",
-        }),
-      )
-      continue
-    }
-
-    const ownerPrimaryKey = observations.value(entry.key, primaryKey)
-    if (!ownerPrimaryKey.found || !isConcretePk(ownerPrimaryKey.value)) {
-      failures.push(
-        fail(
-          `${address}[${entry.key}]`,
-          ambiguousIdentities.has(entry.key)
-            ? `owner identity is ambiguous (indistinguishable rows in its relation scope); ` +
-                `add a distinguishing column before verifying deferredRef`
-            : `owner primary key "${primaryKey}" was not bound before deferredRef verification`,
-          { kind: ambiguousIdentities.has(entry.key) ? "ambiguous_identity" : "unresolved" },
-        ),
-      )
-      continue
-    }
-
-    const expectedColumns: Record<string, unknown> = {}
-    let resolvable = true
-    for (const [column, marker] of deferredColumns) {
-      const target = observations.value(marker.key, marker.column)
-      if (!target.found || target.value === undefined || target.value === null) {
+    const deferredFailuresBefore = failures.length
+    try {
+      const address = entryGroupKey(entry)
+      const primaryKey = await dbPrimaryKeyForAddress(address)
+      if (!primaryKey) {
         failures.push(
-          fail(
-            `${address}[${entry.key}].${column}`,
-            ambiguousIdentities.has(marker.key)
-              ? `deferredRef("${marker.key}", "${marker.column}") target identity is ambiguous ` +
-                  `(indistinguishable rows in its relation scope)`
-              : `deferredRef("${marker.key}", "${marker.column}") target was not bound`,
-            { kind: ambiguousIdentities.has(marker.key) ? "ambiguous_identity" : "unresolved" },
-          ),
+          fail(`${address}[${entry.key}]`, "schema metadata not found for deferredRef", {
+            kind: "schema",
+          }),
         )
-        resolvable = false
         continue
       }
-      expectedColumns[column] = target.value
-    }
-    if (!resolvable) continue
 
-    const result = await dbVerifyDeferredColumns(
-      address,
-      entry.key,
-      ownerPrimaryKey.value,
-      expectedColumns,
-      options,
-    )
-    failures.push(...result.failures)
-    verifiedCount += result.verified
+      const ownerPrimaryKey = observations.value(entry.key, primaryKey)
+      if (!ownerPrimaryKey.found || !isConcretePk(ownerPrimaryKey.value)) {
+        failures.push(
+          fail(
+            `${address}[${entry.key}]`,
+            ambiguousIdentities.has(entry.key)
+              ? `owner identity is ambiguous (indistinguishable rows in its relation scope); ` +
+                  `add a distinguishing column before verifying deferredRef`
+              : `owner primary key "${primaryKey}" was not bound before deferredRef verification`,
+            { kind: ambiguousIdentities.has(entry.key) ? "ambiguous_identity" : "unresolved" },
+          ),
+        )
+        continue
+      }
 
-    const verifiedRow = verifiedRows.find((row) => row.entry.key === entry.key)
-    if (verifiedRow) {
-      Object.assign(verifiedRow.row.columns, expectedColumns)
+      const expectedColumns: Record<string, unknown> = {}
+      let resolvable = true
+      for (const [column, marker] of deferredColumns) {
+        const target = observations.value(marker.key, marker.column)
+        if (!target.found || target.value === undefined || target.value === null) {
+          failures.push(
+            fail(
+              `${address}[${entry.key}].${column}`,
+              ambiguousIdentities.has(marker.key)
+                ? `deferredRef("${marker.key}", "${marker.column}") target identity is ambiguous ` +
+                    `(indistinguishable rows in its relation scope)`
+                : `deferredRef("${marker.key}", "${marker.column}") target was not bound`,
+              { kind: ambiguousIdentities.has(marker.key) ? "ambiguous_identity" : "unresolved" },
+            ),
+          )
+          resolvable = false
+          continue
+        }
+        expectedColumns[column] = target.value
+      }
+      if (!resolvable) continue
+
+      const result = await dbVerifyDeferredColumns(
+        address,
+        entry.key,
+        ownerPrimaryKey.value,
+        expectedColumns,
+        options,
+      )
+      failures.push(...result.failures)
+      verifiedCount += result.verified
+
+      const verifiedRow = verifiedRows.find((row) => row.entry.key === entry.key)
+      if (verifiedRow) {
+        Object.assign(verifiedRow.row.columns, expectedColumns)
+      }
+    } finally {
+      if (failures.length > deferredFailuresBefore) failedKeys.add(entry.key)
     }
   }
 
   const expectation = expectationFromRows(verifiedRows)
   const rowsByKey = new Map(verifiedRows.map(({ row }) => [row.key, row.columns]))
-  const realizedObservations = observations.toEntries(entries, rowsByKey)
+  const realizedObservations = observableEntries(
+    observations.toEntries(entries, rowsByKey),
+    entries,
+    failedKeys,
+    ambiguousIdentities,
+    new Set(verifiedRows.map(({ entry }) => entry.key)),
+    observations,
+  )
   const verdict = toVerificationVerdict(failures, traces, verifiedCount)
 
   return { ...verdict, expectation, observations: realizedObservations }

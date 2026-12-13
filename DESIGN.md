@@ -169,12 +169,12 @@ and its declared cells satisfied their literals and rules. In detail:
 - **Observation scope:** only declared stores, resources and scopes are read.
   `depth: "delta"` skips inherited entries (§6), and test-window stores skip
   inherited entries.
-- **Observations:** not yet provenance-safe. A failed entry still returns its
-  declared values, and an ambiguous identity is emitted as `null` even when
-  verification passes (#22, #23). Do not pass the observations of a failed
-  verification on as a precondition. When a passing verification reports an
-  ambiguous identity, add a distinguishing column before reusing its
-  observations.
+- **Observations:** an entry with any failed verification step is excluded,
+  and an ambiguous identity is emitted without its store-assigned columns
+  (never as `null`), so a later `ref()` to either fails explicitly. Markers
+  never come from observed data (#24). Passed entries of non-DB stores still
+  fall back to their verified expectations for columns the store did not
+  publish (#33); full per-column provenance is #32.
 - **Reachability:** fixtures reuse verified contracts; sampled concrete states
   are not guaranteed reachable (§3).
 
