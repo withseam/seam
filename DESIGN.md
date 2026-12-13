@@ -72,9 +72,17 @@ operating conventions manufacture that attributability:
 - **Writes must be persisted by verification time** — row presence has no leeway
   window; asynchronous persistence must be awaited by the step itself.
 
-The regime **fails closed**: when a convention is violated verification turns
-red (count mismatch, ambiguity) — it never turns silently green. Correctness
-does not depend on the conventions; operability does.
+Within a declared scope, violating a convention turns verification red
+(count mismatch, ambiguity, identity conflict); it does not pass silently.
+Outside declared scopes the engine sees nothing, so some violations stay
+green:
+
+- writes into undeclared tables, stores or scopes are invisible (#9);
+- a pre-existing row from another run that happens to match an expected row
+  in a scope whose keys were not freshly generated can satisfy that row.
+
+The conventions are therefore part of what `passed: true` means, not only
+what keeps runs operable. See "Guarantee scope" below.
 
 This is the intrinsic price of asserting through the UI against a shared
 live runtime, where transaction-level isolation is impossible. The classic
@@ -141,7 +149,10 @@ and its declared cells satisfied their literals and rules. In detail:
 
 - **Completeness:** within a declared relation scope, the live rows are exactly
   the declared entries (§2). Knowing a row's primary key does not shrink its
-  scope, and binding is injective across a verification.
+  scope, binding is injective across a verification, and overlapping scopes
+  are matched jointly. Limit: an entry whose scope depends on a value verified
+  later in the run is matched in a later batch, so that case can fail as a
+  count mismatch, but it cannot pass falsely (§2).
 - **Absence:** not expressible yet. Rows that must not exist cannot be
   declared (#8).
 - **Isolation:** Seam does not isolate runs. Isolation comes from the operating
