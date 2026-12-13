@@ -29,7 +29,7 @@ import type {
   ManifestRow,
   Expectation,
 } from "./types.js"
-import { brandMarker, isManifestMarker } from "./types.js"
+import { BinaryValue, brandMarker, isManifestMarker } from "./types.js"
 import { indexByKey, entryGroupKey } from "./merge.js"
 import {
   isDeterministicValueRule,
@@ -108,12 +108,31 @@ function cloneEntries(entries: ReadonlyArray<ManifestEntry>): ManifestEntry[] {
     // A deep, independent snapshot: verification must not share mutable rule
     // options with the definition. structuredClone alone would drop the
     // markers' brand, so markers are copied and re-branded.
-    columns: mapManifestCell(
-      e.columns,
-      (marker) => ({ value: brandMarker(structuredClone(marker)) }),
-      { objectFromEntries: "keep" },
+    columns: copyMutableLeaves(
+      mapManifestCell(e.columns, (marker) => ({ value: brandMarker(structuredClone(marker)) }), {
+        objectFromEntries: "keep",
+      }),
     ) as ManifestEntry["columns"],
   }))
+}
+
+/**
+ * Leaves that are mutable JS objects (Date, bytes) are copied too, so values
+ * returned by setup or verification never alias the definition. Markers were
+ * already copied (and keep their brand); they are left as they are.
+ */
+function copyMutableLeaves(cell: unknown): unknown {
+  if (cell instanceof Date) return new Date(cell.getTime())
+  if (Buffer.isBuffer(cell)) return Buffer.from(cell)
+  if (cell instanceof Uint8Array) return new Uint8Array(cell)
+  if (cell instanceof BinaryValue) return new BinaryValue(cell.base64)
+  if (Array.isArray(cell)) return cell.map(copyMutableLeaves)
+  if (cell !== null && typeof cell === "object" && !isManifestMarker(cell)) {
+    return Object.fromEntries(
+      Object.entries(cell).map(([key, value]) => [key, copyMutableLeaves(value)]),
+    )
+  }
+  return cell
 }
 
 function cloneEntriesWithObservedAddresses(

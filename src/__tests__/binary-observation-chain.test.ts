@@ -157,4 +157,21 @@ describe("binary values across setup → verify → observations → verify (#25
     expect(replay.details).toBeUndefined()
     expect(replay.passed).toBe(true)
   })
+
+  test("setup results do not alias the definition's mutable values", async () => {
+    const digest = Buffer.from([0xde, 0xad, 0xbe, 0xef, 0xff])
+    const manifest = defineManifest((m) =>
+      m.dbTable("blob", "primary", "blobs", {
+        id: rule.autoIncrement(),
+        status: 1,
+        digest: digest as never,
+      }),
+    )
+
+    const realized = await setupManifest(manifest)
+    ;(realized[0]!.columns.digest as unknown as Buffer)[0] = 0x00
+
+    expect(digest[0]).toBe(0xde)
+    expect((manifest.entries[0]!.columns.digest as unknown as Buffer)[0]).toBe(0xde)
+  })
 })
