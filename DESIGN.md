@@ -110,7 +110,9 @@ apart:
    not re-checked at this seam: they were verified at an earlier one, and a
    change to them since then (for example a deleted parent) is not detected.
    Verify with `depth: "full"` at a flow boundary to extend the guarantee to
-   every entry.
+   every persistent-store entry. Inherited entries of test-window stores
+   (MailPit) are skipped even then: an event is verified once, in the step
+   that produced it.
 2. **Reachability of every concrete state (not guaranteed).** Setup _samples_
    a concrete point from each rule's set (a token, an email, a timestamp, an
    integer), and undeclared columns take database defaults (see the fidelity
