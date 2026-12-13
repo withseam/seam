@@ -10,7 +10,7 @@
 import type { ResultSetHeader, RowDataPacket } from "mysql2"
 import { unique } from "remeda"
 import { getDbClient, type DbClient } from "../database.js"
-import { getTableMeta, type TableMeta } from "../table-meta.js"
+import { getTableMeta, type ColumnMeta, type TableMeta } from "../table-meta.js"
 import type { ManifestEntry, ExpectedRow } from "../types.js"
 import { entryDatabase, parseDbAddress, entryGroupKey } from "../merge.js"
 import {
@@ -124,12 +124,39 @@ async function selectRowsWhere(
   return rawRows as Record<string, unknown>[]
 }
 
+/**
+ * Columns per entry key whose declared rule is store-assigned
+ * (`rule.autoIncrement()`) and still unbound. `verifyManifest` knows them
+ * exactly; the lower-level `verifyExpectation` path only sees the normalized
+ * `null`, so it falls back to treating `null` on an auto-increment column as
+ * store-assigned.
+ */
+export type StoreAssignedColumns = ReadonlyMap<string, ReadonlySet<string>>
+
+/**
+ * Auto-managed columns (auto-increment, generated, `onUpdate`, SQL default)
+ * are skipped only when the author did not declare them: a declared
+ * expectation is an oracle and is always compared. A store-assigned value
+ * (`rule.autoIncrement()`) is not an expectation and stays uncompared.
+ */
+function isDeclaredExpectation(
+  row: ExpectedRow,
+  col: string,
+  colMeta: ColumnMeta,
+  storeAssigned: StoreAssignedColumns | undefined,
+): boolean {
+  if (!(col in row.columns)) return false
+  if (storeAssigned) return !storeAssigned.get(row.key)?.has(col)
+  return !(colMeta.isAutoIncrement && row.columns[col] === null)
+}
+
 function expectedRowFailures(
   address: string,
   row: ExpectedRow,
   actual: Record<string, unknown>,
   meta: TableMeta,
   options: VerificationOptions,
+  storeAssigned?: StoreAssignedColumns,
 ): VerificationFailure[] {
   const pk = meta.primaryKey
   const label = `${address}[${row.key}]`
@@ -141,7 +168,13 @@ function expectedRowFailures(
     if (col === pk) continue
     if (isDeferredRefValue(expected[col])) continue
     const colMeta = meta.columns.get(col)
-    if (colMeta && shouldSkipColumn(colMeta)) continue
+    if (
+      colMeta &&
+      shouldSkipColumn(colMeta) &&
+      !isDeclaredExpectation(row, col, colMeta, storeAssigned)
+    ) {
+      continue
+    }
 
     const actualValue = parseJsonColumnValue(actual[col], colMeta)
     failures.push(
@@ -154,6 +187,11 @@ function expectedRowFailures(
   }
 
   return failures
+}
+
+export interface DbRelationOptions {
+  excludePrimaryKeys?: ReadonlyArray<unknown>
+  storeAssigned?: StoreAssignedColumns
 }
 
 export interface DbScopedExpectedRow extends ExpectedRow {
@@ -193,6 +231,7 @@ export async function dbVerifyRowsByPk(
   address: string,
   rows: ReadonlyArray<ExpectedRow>,
   options: VerificationOptions,
+  storeAssigned?: StoreAssignedColumns,
 ): Promise<DbVerificationResult> {
   const failures: VerificationFailure[] = []
   const matches: DbMatchedRow[] = []
@@ -238,7 +277,7 @@ export async function dbVerifyRowsByPk(
     }
 
     const actual = dbRows[0]
-    failures.push(...expectedRowFailures(address, row, actual, meta, options))
+    failures.push(...expectedRowFailures(address, row, actual, meta, options, storeAssigned))
     matches.push({ key: row.key, actual })
   }
 
@@ -268,7 +307,7 @@ export function matchRowsWithinScope(
   actualRows: ReadonlyArray<Record<string, unknown>>,
   meta: TableMeta,
   options: VerificationOptions,
-  relationOptions: { excludePrimaryKeys?: ReadonlyArray<unknown> } = {},
+  relationOptions: DbRelationOptions = {},
 ): { failures: VerificationFailure[]; matches: DbMatchedRow[]; unbound: string[] } {
   const failures: VerificationFailure[] = []
   const matches: DbMatchedRow[] = []
@@ -307,7 +346,9 @@ export function matchRowsWithinScope(
   }
 
   const matrix = rows.map((row) =>
-    candidateRows.map((actual) => expectedRowFailures(address, row, actual, meta, options)),
+    candidateRows.map((actual) =>
+      expectedRowFailures(address, row, actual, meta, options, relationOptions.storeAssigned),
+    ),
   )
 
   // Compatibility adjacency: edge (e, a) when the full-row comparison of
@@ -446,7 +487,7 @@ export async function dbVerifyRowsByScope(
   address: string,
   rows: ReadonlyArray<DbScopedExpectedRow>,
   options: VerificationOptions,
-  relationOptions: { excludePrimaryKeys?: ReadonlyArray<unknown> } = {},
+  relationOptions: DbRelationOptions = {},
 ): Promise<DbVerificationResult> {
   const failures: VerificationFailure[] = []
   const matches: DbMatchedRow[] = []
