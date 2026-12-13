@@ -157,10 +157,24 @@ function observableEntries(
   entries: ReadonlyArray<ManifestEntry>,
   failedKeys: ReadonlySet<string>,
   ambiguousIdentities: ReadonlySet<string>,
+  verifiedKeys: ReadonlySet<string>,
+  observations: Observations,
 ): ManifestEntries {
   const byKey = indexByKey(entries)
   return realized
     .filter((entry) => !failedKeys.has(entry.key))
+    .flatMap((entry) => {
+      if (verifiedKeys.has(entry.key)) return [entry]
+      // Not verified in this run (e.g. inherited under depth: "delta"): carry
+      // forward only what the precondition supplied, never the declared
+      // expectation, so an entry that failed earlier stays absent.
+      const columns = Object.fromEntries(
+        Object.entries(entry.columns).filter(
+          ([column]) => observations.value(entry.key, column).found,
+        ),
+      )
+      return Object.keys(columns).length > 0 ? [{ ...entry, columns }] : []
+    })
     .map((entry) => {
       if (!ambiguousIdentities.has(entry.key)) return entry
       const declared = byKey.get(entry.key)?.columns ?? {}
@@ -545,7 +559,14 @@ export async function verifyManifest(
           passed: true,
           details: "delta contains no entries",
           expectation: {},
-          observations: observations.toEntries(entries),
+          observations: observableEntries(
+            observations.toEntries(entries),
+            entries,
+            new Set(),
+            new Set(),
+            new Set(),
+            observations,
+          ),
         }
       }
     }
@@ -903,6 +924,8 @@ export async function verifyManifest(
     entries,
     failedKeys,
     ambiguousIdentities,
+    new Set(verifiedRows.map(({ entry }) => entry.key)),
+    observations,
   )
   const verdict = toVerificationVerdict(failures, traces, verifiedCount)
 

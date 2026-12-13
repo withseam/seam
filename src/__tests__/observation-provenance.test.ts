@@ -103,6 +103,9 @@ describe("observations are facts (#32 Phase 1)", () => {
     mocks.live.r_grandchild = [{ id: 900, child_id: null, note: "hello" }]
     const step2 = await verifyManifest(states.noted, step1.observations, { depth: "delta" })
     expect(step2.passed).toBe(false)
+    // The ambiguous child is unknown in the next run (#32 tracks carrying the
+    // ambiguity itself across runs).
+    if (!step2.passed) expect(step2.failures.map((f) => f.kind)).toContain("unresolved")
   })
 
   test("a failed entry is not an observation (#23)", async () => {
@@ -150,5 +153,30 @@ describe("observations are facts (#32 Phase 1)", () => {
 
     expect(step2.passed).toBe(false)
     if (!step2.passed) expect(step2.failures.map((f) => f.kind)).toContain("unresolved")
+  })
+
+  test("a failed entry stays absent through an unrelated delta step", async () => {
+    const draft = defineManifest((m) =>
+      m
+        .dbTable("parent", "primary", "r_parent", { id: 7 })
+        .dbTable("child", "primary", "r_child", { id: 55, parent_id: 7, status: 3 }),
+    )
+    const states = extendManifest(draft, (m) =>
+      m.state("noted").dbTable("grandchild", "primary", "r_grandchild", ({ ref }) => ({
+        id: rule.autoIncrement(),
+        child_id: ref("parent", "id"),
+        note: "unrelated",
+      })),
+    )
+    mocks.live.r_parent = [{ id: 7 }]
+    mocks.live.r_child = [] // child is missing: step 1 fails for it
+    const step1 = await verifyManifest(draft, [], {})
+    expect(step1.observations.map((entry) => entry.key)).not.toContain("child")
+
+    mocks.live.r_grandchild = [{ id: 900, child_id: 7, note: "unrelated" }]
+    const step2 = await verifyManifest(states.noted, step1.observations, { depth: "delta" })
+
+    expect(step2.passed).toBe(true)
+    expect(step2.observations.map((entry) => entry.key)).not.toContain("child")
   })
 })
