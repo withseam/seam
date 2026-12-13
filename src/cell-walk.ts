@@ -1,5 +1,5 @@
 import type { ManifestCell, ManifestMarker, DeferredRefMarker, RefMarker } from "./types.js"
-import { brandMarker, isManifestMarker } from "./types.js"
+import { BinaryValue, brandMarker, isManifestMarker } from "./types.js"
 
 export type ManifestCellPath = ReadonlyArray<string | number>
 
@@ -62,7 +62,7 @@ export function mapManifestCell(
   options: { objectFromEntries: "keep" | "fold" },
   path: ManifestCellPath = [],
 ): unknown {
-  if (cell instanceof Date || Buffer.isBuffer(cell)) return cell
+  if (cell instanceof Date || cell instanceof Uint8Array || cell instanceof BinaryValue) return cell
 
   if (Array.isArray(cell)) {
     return cell.map((child, index) => mapManifestCell(child, transform, options, [...path, index]))

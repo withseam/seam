@@ -12,7 +12,7 @@ import type {
   DeferredRefMarker,
   RefMarker,
 } from "./types.js"
-import { brandMarker, isManifestMarker } from "./types.js"
+import { BinaryValue, brandMarker, isManifestMarker } from "./types.js"
 import { prepareSamples, resolveManifestForInsert, type Samples } from "./normalize.js"
 import { indexByKey } from "./merge.js"
 import { DB_STORE_KIND, entryStoreKind, getStore } from "./stores/index.js"
@@ -60,6 +60,11 @@ function resolveEntryAddress(address: string, byKey: Map<string, ManifestEntry>)
 }
 
 function materializeCell(cell: ManifestCell, byKey: Map<string, ManifestEntry>): unknown {
+  // Leaf values that are objects in JS must not be copied key by key: a Date
+  // would become {} and a Buffer an index map. A lossless binary value is
+  // turned back into its bytes.
+  if (cell instanceof BinaryValue) return Buffer.from(cell.base64, "base64")
+  if ((cell as unknown) instanceof Date || (cell as unknown) instanceof Uint8Array) return cell
   if (Array.isArray(cell)) {
     return cell.map((c) => materializeCell(c, byKey))
   }
