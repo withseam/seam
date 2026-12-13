@@ -8,7 +8,9 @@ const store: StoreAdapter = {
   kind: "unresolved-ref-memstore",
   async insert(entry: ManifestEntry, resolvedColumns: Record<string, unknown>) {
     inserted.push({ key: entry.key, columns: resolvedColumns })
-    // Returns no store-assigned values: a rule.autoIncrement() stays unknown.
+    // A store value that merely looks like a marker is data (#24).
+    if (entry.key === "shaped") return { meta: { kind: "generated_token", options: {} } }
+    // Otherwise no store-assigned values: a rule.autoIncrement() stays unknown.
     return {}
   },
   async verify() {
@@ -77,6 +79,26 @@ describe("setupManifest never drops an unresolvable ref() (#29)", () => {
     expect(inserted.find((row) => row.key === "b")?.columns).toEqual({
       a_path: "x",
       payload: { target: "x" },
+    })
+  })
+
+  test("a marker-shaped value returned by a store resolves through ref() as data", async () => {
+    const manifest = defineManifest((m) =>
+      m
+        .resource("shaped", "unresolved-ref-memstore", "objects", {
+          path: "x",
+          // Store-assigned: the store returns a marker-shaped object for it.
+          meta: rule.autoIncrement(),
+        })
+        .resource("b", "unresolved-ref-memstore", "objects", ({ ref }) => ({
+          copied: ref("shaped", "meta"),
+        })),
+    )
+
+    await setupManifest(manifest)
+
+    expect(inserted.find((row) => row.key === "b")?.columns).toEqual({
+      copied: { kind: "generated_token", options: {} },
     })
   })
 })
