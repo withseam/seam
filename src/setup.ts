@@ -59,14 +59,18 @@ function resolveEntryAddress(address: string, byKey: Map<string, ManifestEntry>)
   )
 }
 
-function materializeCell(cell: ManifestCell, byKey: Map<string, ManifestEntry>): unknown {
+function materializeCell(
+  cell: ManifestCell,
+  byKey: Map<string, ManifestEntry>,
+  path: string,
+): unknown {
   // Leaf values that are objects in JS must not be copied key by key: a Date
   // would become {} and a Buffer an index map. A lossless binary value is
   // turned back into its bytes.
   if (cell instanceof BinaryValue) return Buffer.from(cell.base64, "base64")
   if ((cell as unknown) instanceof Date || (cell as unknown) instanceof Uint8Array) return cell
   if (Array.isArray(cell)) {
-    return cell.map((c) => materializeCell(c, byKey))
+    return cell.map((c, index) => materializeCell(c, byKey, `${path}[${index}]`))
   }
   if (cell !== null && typeof cell === "object" && isManifestMarker(cell)) {
     switch (cell.kind) {
@@ -80,15 +84,25 @@ function materializeCell(cell: ManifestCell, byKey: Map<string, ManifestEntry>):
         // Insert-phase sampling: the token's point is picked here so
         // `setupValue` and store patch-back compose (see ./rules.ts).
         return sampleValueRule(cell)
-      case "ref":
-        return resolveRefValue(cell, byKey)
+      case "ref": {
+        // A ref must never silently drop its column (or JSON key): the fixture
+        // would differ from the declared state.
+        const value = resolveRefValue(cell, byKey)
+        if (value === undefined || isManifestMarker(value as ManifestCell)) {
+          throw new Error(
+            `[precondition] unresolved ref("${cell.key}", "${cell.column}") at "${path}": ` +
+              `the target column is neither declared with a value nor returned by its store`,
+          )
+        }
+        return value
+      }
       case "deferred_ref":
         return undefined
       case "object_from_entries":
         return Object.fromEntries(
-          cell.entries.map(([key, value]) => [
-            String(materializeCell(key, byKey)),
-            materializeCell(value, byKey),
+          cell.entries.map(([key, value], index) => [
+            String(materializeCell(key, byKey, `${path}.entries[${index}].key`)),
+            materializeCell(value, byKey, `${path}.entries[${index}].value`),
           ]),
         )
       default:
@@ -97,7 +111,10 @@ function materializeCell(cell: ManifestCell, byKey: Map<string, ManifestEntry>):
   }
   if (cell !== null && typeof cell === "object") {
     return Object.fromEntries(
-      Object.entries(cell).map(([key, value]) => [key, materializeCell(value, byKey)]),
+      Object.entries(cell).map(([key, value]) => [
+        key,
+        materializeCell(value, byKey, `${path}.${key}`),
+      ]),
     )
   }
   return cell
@@ -116,7 +133,7 @@ function resolveEntryColumns(
   const resolved: Record<string, unknown> = {}
 
   for (const [columnName, raw] of Object.entries(entry.columns)) {
-    const value = materializeCell(raw, byKey)
+    const value = materializeCell(raw, byKey, `${entry.key}.${columnName}`)
     if (value === undefined) continue
     resolved[columnName] = value
   }
