@@ -27,6 +27,7 @@ import type {
   StoreVerificationResult,
 } from "./registry.js"
 import { DB_STORE_KIND } from "./registry.js"
+import { isConcretePk } from "../identity.js"
 
 function quoteIdentifier(input: string): string {
   if (!/^[A-Za-z0-9_]+$/.test(input)) {
@@ -190,6 +191,7 @@ function expectedRowFailures(
 }
 
 export interface DbRelationOptions {
+  /** Rows in the scope that belong to entries outside the group being verified. */
   excludePrimaryKeys?: ReadonlyArray<unknown>
   storeAssigned?: StoreAssignedColumns
 }
@@ -208,6 +210,8 @@ export interface DbVerificationResult extends StoreVerificationResult {
   matches: DbMatchedRow[]
   /** Entry keys whose state verified but whose identity stayed ambiguous. */
   unbound?: string[]
+  /** Primary keys of scope rows that paired one-to-one with the declared entries. */
+  paired?: unknown[]
 }
 
 async function dbVerificationContext(address: string): Promise<{
@@ -308,7 +312,13 @@ export function matchRowsWithinScope(
   meta: TableMeta,
   options: VerificationOptions,
   relationOptions: DbRelationOptions = {},
-): { failures: VerificationFailure[]; matches: DbMatchedRow[]; unbound: string[] } {
+): {
+  failures: VerificationFailure[]
+  matches: DbMatchedRow[]
+  unbound: string[]
+  /** Primary keys of every scope row, once the whole scope paired one-to-one. */
+  paired?: unknown[]
+} {
   const failures: VerificationFailure[] = []
   const matches: DbMatchedRow[] = []
   const unbound: string[] = []
@@ -345,10 +355,22 @@ export function matchRowsWithinScope(
     return { failures, matches, unbound }
   }
 
+  // A known primary key pins the entry to that row; it still takes part in
+  // the scope's count and one-to-one matching.
   const matrix = rows.map((row) =>
-    candidateRows.map((actual) =>
-      expectedRowFailures(address, row, actual, meta, options, relationOptions.storeAssigned),
-    ),
+    candidateRows.map((actual) => {
+      const knownPk = row.columns[pk]
+      if (isConcretePk(knownPk) && String(knownPk) !== String(actual[pk])) {
+        return [
+          fail(
+            `${address}[${row.key}].${pk}`,
+            `expected ${formatValue(knownPk)}, got ${formatValue(actual[pk])}`,
+            { kind: "cell_mismatch", expected: knownPk, actual: actual[pk] },
+          ),
+        ]
+      }
+      return expectedRowFailures(address, row, actual, meta, options, relationOptions.storeAssigned)
+    }),
   )
 
   // Compatibility adjacency: edge (e, a) when the full-row comparison of
@@ -440,8 +462,9 @@ export function matchRowsWithinScope(
     }
   }
 
+  const paired = candidateRows.map((row) => row[pk])
   if (remainingExpected.size === 0) {
-    return { failures, matches, unbound }
+    return { failures, matches, unbound, paired }
   }
 
   // The remainder is genuinely ambiguous (every vertex keeps >= 2 options).
@@ -480,7 +503,7 @@ export function matchRowsWithinScope(
   for (const e of remainingExpected) {
     unbound.push(rows[e].key)
   }
-  return { failures, matches, unbound }
+  return { failures, matches, unbound, paired }
 }
 
 export async function dbVerifyRowsByScope(
@@ -492,6 +515,7 @@ export async function dbVerifyRowsByScope(
   const failures: VerificationFailure[] = []
   const matches: DbMatchedRow[] = []
   const unbound: string[] = []
+  const paired: unknown[] = []
   let verified = 0
 
   const { meta, client } = await dbVerificationContext(address)
@@ -529,6 +553,7 @@ export async function dbVerifyRowsByScope(
     failures.push(...matched.failures)
     matches.push(...matched.matches)
     unbound.push(...matched.unbound)
+    paired.push(...(matched.paired ?? []))
   }
 
   const pk = meta.primaryKey
@@ -541,7 +566,14 @@ export async function dbVerifyRowsByScope(
     ...(match.scope ? { scope: match.scope } : {}),
   }))
 
-  return { failures, verified, matches, traces, ...(unbound.length > 0 ? { unbound } : {}) }
+  return {
+    failures,
+    verified,
+    matches,
+    traces,
+    paired,
+    ...(unbound.length > 0 ? { unbound } : {}),
+  }
 }
 
 async function dbInsert(

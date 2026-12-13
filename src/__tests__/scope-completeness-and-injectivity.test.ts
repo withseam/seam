@@ -1,0 +1,237 @@
+import { beforeEach, describe, expect, test, vi } from "vitest"
+
+// In-memory MySQL stand-in: answers `SELECT ... FROM \`t\` WHERE \`c\` = ? AND ...`.
+const mocks = vi.hoisted(() => {
+  const column = (name: string, auto = false) => ({
+    name,
+    dataType: "int",
+    hasDefault: auto,
+    defaultValue: undefined,
+    defaultIsSql: false,
+    hasOnUpdate: false,
+    isAutoIncrement: auto,
+    isGenerated: false,
+    notNull: true,
+  })
+  const table = (tableName: string, columns: ReturnType<typeof column>[]) => ({
+    database: "primary" as const,
+    tableName,
+    primaryKey: "id",
+    columns: new Map(columns.map((value) => [value.name, value])),
+  })
+  const live: Record<string, Record<string, unknown>[]> = {}
+  return {
+    live,
+    metas: new Map([
+      ["parents", table("parents", [column("id", true)])],
+      ["owners", table("owners", [column("id", true)])],
+      [
+        "children",
+        table("children", [
+          column("id", true),
+          column("parent_id"),
+          column("owner_id"),
+          column("status"),
+        ]),
+      ],
+    ]),
+    execute: vi.fn(async (sql: string, params: unknown[]) => {
+      const tableName = sql.match(/FROM `([a-z_]+)`/)![1]
+      const where = [...sql.matchAll(/`([a-z_]+)` = \?/g)].map((m) => m[1])
+      const rows = (live[tableName] ?? []).filter((row) =>
+        where.every((col, i) => String(row[col]) === String(params[i])),
+      )
+      return [rows, []]
+    }),
+  }
+})
+
+vi.mock("../database.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../database.js")>()),
+  getDbClient: () => ({ name: "primary", pool: { execute: mocks.execute } }),
+}))
+vi.mock("../table-meta.js", () => ({
+  getTableMetaSync: (t: string) => mocks.metas.get(t),
+  getTableMeta: async (t: string) => mocks.metas.get(t),
+  clearTableMetaCache: () => {},
+}))
+
+import { registerTestDatabases } from "./fixtures/database.js"
+import { defineManifest, extendManifest, rule, verifyManifest } from "../index.js"
+import type { ManifestEntries } from "../index.js"
+
+const withOneChild = defineManifest((m) =>
+  m
+    .dbTable("parent", "primary", "parents", { id: 7 })
+    .dbTable("child", "primary", "children", ({ ref }) => ({
+      id: rule.autoIncrement(),
+      parent_id: ref("parent", "id"),
+      owner_id: 9,
+      status: 1,
+    })),
+)
+const states = extendManifest(withOneChild, (m) =>
+  m
+    .state("childApproved", { child: { status: 2 } })
+    .state("secondChild")
+    .dbTable("second", "primary", "children", ({ ref }) => ({
+      id: rule.autoIncrement(),
+      parent_id: ref("parent", "id"),
+      owner_id: 9,
+      status: 1,
+    })),
+)
+
+/** Step 1 verified `child` and observed its PK (100). */
+const afterStep1: ManifestEntries = [
+  { key: "parent", address: "parents", columns: { id: 7 } },
+  { key: "child", address: "children", columns: { id: 100, parent_id: 7, owner_id: 9, status: 1 } },
+]
+
+function liveChildren(...rows: Array<Record<string, unknown>>) {
+  mocks.live.parents = [{ id: 7 }, { id: 8 }]
+  mocks.live.owners = [{ id: 9 }]
+  mocks.live.children = rows
+}
+
+describe("relation-scope completeness after identity binding (#20)", () => {
+  beforeEach(() => registerTestDatabases())
+
+  test.each(["full", "delta"] as const)(
+    "an extra child created in the next step fails (depth: %s)",
+    async (depth) => {
+      liveChildren(
+        { id: 100, parent_id: 7, owner_id: 9, status: 2 },
+        { id: 101, parent_id: 7, owner_id: 9, status: 2 },
+      )
+
+      const result = await verifyManifest(states.childApproved, afterStep1, { depth })
+
+      expect(result.passed).toBe(false)
+      if (!result.passed) expect(result.failures[0]?.kind).toBe("scope_count")
+    },
+  )
+
+  test("the observed child passes when it is the only row in its scope", async () => {
+    liveChildren({ id: 100, parent_id: 7, owner_id: 9, status: 2 })
+
+    const result = await verifyManifest(states.childApproved, afterStep1, { depth: "full" })
+
+    expect(result.passed).toBe(true)
+  })
+
+  test("a missing previously observed child fails", async () => {
+    liveChildren({ id: 101, parent_id: 7, owner_id: 9, status: 2 })
+
+    const result = await verifyManifest(states.childApproved, afterStep1, { depth: "full" })
+
+    expect(result.passed).toBe(false)
+  })
+
+  test("a child moved to a different parent fails", async () => {
+    liveChildren({ id: 100, parent_id: 8, owner_id: 9, status: 2 })
+
+    const result = await verifyManifest(states.childApproved, afterStep1, { depth: "full" })
+
+    expect(result.passed).toBe(false)
+  })
+
+  test.each(["full", "delta"] as const)(
+    "a new child declared by the later state passes and binds the other row (depth: %s)",
+    async (depth) => {
+      liveChildren(
+        { id: 101, parent_id: 7, owner_id: 9, status: 1 },
+        { id: 100, parent_id: 7, owner_id: 9, status: 1 },
+      )
+
+      const result = await verifyManifest(states.secondChild, afterStep1, { depth })
+
+      expect(result.passed).toBe(true)
+      const observed = Object.fromEntries(result.observations.map((e) => [e.key, e.columns.id]))
+      expect(observed).toMatchObject({ child: 100, second: 101 })
+    },
+  )
+})
+
+describe("injective identity binding (#21)", () => {
+  beforeEach(() => {
+    registerTestDatabases()
+    // Only ONE child row exists; setupManifest would create two rows for these manifests.
+    liveChildren({ id: 100, parent_id: 7, owner_id: 9, status: 1 })
+  })
+
+  test("entries scoped by different ref columns cannot both bind one row", async () => {
+    const manifest = defineManifest((m) =>
+      m
+        .dbTable("parent", "primary", "parents", { id: 7 })
+        .dbTable("owner", "primary", "owners", { id: 9 })
+        .dbTable("byParent", "primary", "children", ({ ref }) => ({
+          id: rule.autoIncrement(),
+          parent_id: ref("parent", "id"),
+          owner_id: 9,
+          status: 1,
+        }))
+        .dbTable("byOwner", "primary", "children", ({ ref }) => ({
+          id: rule.autoIncrement(),
+          owner_id: ref("owner", "id"),
+          parent_id: 7,
+          status: 1,
+        })),
+    )
+
+    expect((await verifyManifest(manifest, [], {})).passed).toBe(false)
+  })
+
+  test.each([
+    ["the PK entry first", ["known", "scoped"]],
+    ["the scope entry first", ["scoped", "known"]],
+  ])("a concrete-PK entry and a scope entry cannot both bind one row (%s)", async (_, order) => {
+    const known = { id: 100, parent_id: 7, owner_id: 9, status: 1 }
+    const manifest = defineManifest((m) => {
+      const withParent = m.dbTable("parent", "primary", "parents", { id: 7 })
+      return order[0] === "known"
+        ? withParent
+            .dbTable("known", "primary", "children", known)
+            .dbTable("scoped", "primary", "children", ({ ref }) => ({
+              id: rule.autoIncrement(),
+              parent_id: ref("parent", "id"),
+              owner_id: 9,
+              status: 1,
+            }))
+        : withParent
+            .dbTable("scoped", "primary", "children", ({ ref }) => ({
+              id: rule.autoIncrement(),
+              parent_id: ref("parent", "id"),
+              owner_id: 9,
+              status: 1,
+            }))
+            .dbTable("known", "primary", "children", known)
+    })
+
+    expect((await verifyManifest(manifest, [], {})).passed).toBe(false)
+  })
+
+  test("a concrete-PK entry and a scope entry pass with two genuine rows", async () => {
+    liveChildren(
+      { id: 100, parent_id: 7, owner_id: 9, status: 1 },
+      { id: 101, parent_id: 7, owner_id: 9, status: 1 },
+    )
+    const manifest = defineManifest((m) =>
+      m
+        .dbTable("parent", "primary", "parents", { id: 7 })
+        .dbTable("scoped", "primary", "children", ({ ref }) => ({
+          id: rule.autoIncrement(),
+          parent_id: ref("parent", "id"),
+          owner_id: 9,
+          status: 1,
+        }))
+        .dbTable("known", "primary", "children", { id: 100, parent_id: 7, owner_id: 9, status: 1 }),
+    )
+
+    const result = await verifyManifest(manifest, [], {})
+
+    expect(result.passed).toBe(true)
+    const observed = Object.fromEntries(result.observations.map((e) => [e.key, e.columns.id]))
+    expect(observed).toMatchObject({ known: 100, scoped: 101 })
+  })
+})

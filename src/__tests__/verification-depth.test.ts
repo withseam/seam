@@ -145,10 +145,16 @@ describe("verification depth", () => {
         { ...verificationOptions, depth: "full" },
       )
       expect(result.passed).toBe(passed)
+      // The row is checked within its relation scope (completeness, #20); the
+      // returned primary key pins which scope row is this entry.
       expect(
         mocks.execute.mock.calls.find(([sql]) => String(sql).includes("FROM `depth_child`")),
-      ).toEqual([expect.stringContaining("WHERE `id` = ?"), [100]])
-      if (!passed) expect(result.details).toContain("status")
+      ).toEqual([expect.stringContaining("WHERE `parent_id` = ?"), [7]])
+      if (passed) {
+        expect(result.observations.find((entry) => entry.key === "child")?.columns.id).toBe(100)
+      } else {
+        expect(result.details).toContain("status")
+      }
     },
   )
 

@@ -5,14 +5,15 @@
  * live row corresponds to an entry. That identity question is separate from
  * value comparison and every store answers it with one of three strategies:
  *
- * - **pk**      — the entry's primary key collapsed to a concrete point
- *                 (declared literal, ref, or an observation from setup), so
- *                 the row is fetched directly.
- * - **scope**   — the primary key is store-assigned and unobserved
- *                 (`rule.autoIncrement()` on a row the app creates); the entry's
- *                 direct `ref()` columns form a relation scope, and the row
- *                 set inside that scope is matched one-to-one against the
- *                 expected rows (ambiguity is a failure, never a guess).
+ * - **pk**      — the entry has no relation scope and its primary key
+ *                 collapsed to a concrete point (declared literal, ref, or an
+ *                 observation), so the row is fetched directly.
+ * - **scope**   — the entry's direct `ref()` columns form a relation scope.
+ *                 The row set inside that scope is matched one-to-one against
+ *                 the expected rows (ambiguity is a failure, never a guess),
+ *                 and the scope's row count must equal the declared entries.
+ *                 A known primary key does not shrink the scope: it only
+ *                 constrains which row the entry may match.
  * - **address** — non-DB stores locate by the entry's store address (a GCS
  *                 object name, the Mailpit test-window match); their
  *                 `verify` owns the strategy.
@@ -45,16 +46,18 @@ export function dbEntryIdentity(
   hasUnboundStoreAssigned: boolean,
 ): EntryIdentity {
   const pkValue = row.columns[primaryKey]
+  const hasScope = Object.keys(scope).length > 0
 
   if (isConcretePk(pkValue)) {
-    return { kind: "pk", column: primaryKey, value: pkValue }
+    // Completeness of a declared scope must survive learning the PK.
+    return hasScope ? { kind: "scope", scope } : { kind: "pk", column: primaryKey, value: pkValue }
   }
 
   if (pkValue === null && !hasUnboundStoreAssigned) {
     return { kind: "unlocatable", reason: `pk "${primaryKey}" is null` }
   }
 
-  if (Object.keys(scope).length === 0) {
+  if (!hasScope) {
     return {
       kind: "unlocatable",
       reason: `pk "${primaryKey}" is not known and no direct ref() column is available for relation-scope verification`,

@@ -37,6 +37,16 @@ declared state a _complete_ contract at the row-set level (duplicate-INSERT bugs
 are detectable) and what keeps identity binding sound (a foreign row could
 otherwise capture a binding).
 
+Two invariants keep the count meaningful:
+
+- **A known primary key does not shrink a scope.** Once a row's PK has been
+  observed, later verifications still count and match the whole scope; the PK
+  only pins which scope row the entry is.
+- **Binding is injective across a verification.** Distinct entries never bind
+  the same live row, even when their scopes overlap or one of them is located
+  by primary key: setup creates one row per entry, so verification requires
+  one row per entry (`identity_conflict` otherwise).
+
 The engine cannot guarantee the precondition this needs — that every row in
 the scope is attributable to (precondition + the step under verification). The
 operating conventions manufacture that attributability:

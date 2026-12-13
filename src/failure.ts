@@ -25,6 +25,8 @@ export type VerificationFailureKind =
   | "unresolved"
   /** An identity was needed but stayed ambiguous (indistinguishable rows). */
   | "ambiguous_identity"
+  /** A live row is already bound to a different entry in this verification. */
+  | "identity_conflict"
   /** The entry's live row cannot be located (no PK, no scope columns). */
   | "unlocatable"
   /** Table/schema metadata was unavailable. */

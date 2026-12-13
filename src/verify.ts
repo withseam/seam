@@ -58,6 +58,7 @@ import {
 import {
   fail,
   formatFailures,
+  formatValue,
   type VerificationFailure,
   type VerificationFailureKind,
 } from "./failure.js"
@@ -114,6 +115,41 @@ export type VerificationDepth = "full" | "delta"
 
 export interface ManifestVerificationOptions extends VerificationOptions {
   depth?: VerificationDepth
+}
+
+/**
+ * A store-assigned primary key observed earlier (setup or a previous step)
+ * identifies the row; the entry's current-layer business rules still compare
+ * against their authored expectations.
+ */
+function pinObservedPrimaryKey(
+  entry: ManifestEntry,
+  resolved: ResolvedEntryExpectation,
+  primaryKey: string,
+  observations: Observations,
+): void {
+  const primaryRule = entry.columns[primaryKey]
+  const observed = observations.value(entry.key, primaryKey)
+  if (isManifestMarker(primaryRule) && primaryRule.kind === "auto_increment" && observed.found) {
+    resolved.row.columns[primaryKey] = observed.value
+  }
+}
+
+/**
+ * Live rows bound during one verification, per address: primary key → owner.
+ * Distinct entries must never bind the same row (setup creates one row per
+ * entry), so binding is injective across the whole run, not per scope.
+ */
+type RowClaims = Map<string, Map<string, string>>
+
+function claimOwner(claims: RowClaims, address: string, pk: unknown): string | undefined {
+  return claims.get(address)?.get(String(pk))
+}
+
+function claimRow(claims: RowClaims, address: string, pk: unknown, owner: string): void {
+  let byPk = claims.get(address)
+  if (!byPk) claims.set(address, (byPk = new Map()))
+  byPk.set(String(pk), owner)
 }
 
 type ResolvedEntryExpectation = {
@@ -484,6 +520,7 @@ export async function verifyManifest(
   // (indistinguishable rows in a relation scope). They carry no observation;
   // a later ref() to one of them fails with an explicit ambiguity error.
   const ambiguousIdentities = new Set<string>()
+  const claims: RowClaims = new Map()
   let verifiedCount = 0
 
   for (let i = 0; i < orderedEntries.length; i++) {
@@ -543,17 +580,7 @@ export async function verifyManifest(
       continue
     }
 
-    // Returned identity selects the row; current-layer business rules still
-    // compare against their authored expectations.
-    const primaryRule = entry.columns[primaryKey]
-    const observedPrimaryKey = observations.value(entry.key, primaryKey)
-    if (
-      isManifestMarker(primaryRule) &&
-      primaryRule.kind === "auto_increment" &&
-      observedPrimaryKey.found
-    ) {
-      resolved.row.columns[primaryKey] = observedPrimaryKey.value
-    }
+    pinObservedPrimaryKey(entry, resolved, primaryKey, observations)
 
     const identity = dbEntryIdentity(
       resolved.row,
@@ -584,6 +611,21 @@ export async function verifyManifest(
       failures.push(...result.failures)
       verifiedCount += result.verified
       for (const match of result.matches) {
+        const owner = claimOwner(claims, resolved.address, match.actual[primaryKey])
+        if (owner !== undefined && owner !== `entry "${entry.key}"`) {
+          failures.push(
+            fail(
+              `${resolved.address}[${entry.key}]`,
+              `row ${primaryKey}=${formatValue(match.actual[primaryKey])} is already bound to ${owner}`,
+              {
+                kind: "identity_conflict",
+                hint: "each entry must correspond to its own row; setup would create one row per entry",
+              },
+            ),
+          )
+          continue
+        }
+        claimRow(claims, resolved.address, match.actual[primaryKey], `entry "${entry.key}"`)
         observations.observeRow(match.key, match.actual)
       }
       processed.add(entry.key)
@@ -600,10 +642,13 @@ export async function verifyManifest(
     const scopeGroup: Array<{ entry: ManifestEntry; resolved: ResolvedEntryExpectation }> = [
       { entry, resolved },
     ]
+    // Rows another not-yet-verified entry will bind by primary key: they are
+    // declared, so they must not count toward this scope (order independence).
+    const reservedPrimaryKeys: unknown[] = []
 
-    for (let j = i + 1; j < orderedEntries.length; j++) {
+    for (let j = 0; j < orderedEntries.length; j++) {
       const candidate = orderedEntries[j]
-      if (processed.has(candidate.key)) continue
+      if (j === i || processed.has(candidate.key)) continue
       if (!isDbEntry(candidate)) continue
       if (entryGroupKey(candidate) !== resolved.address) continue
 
@@ -618,16 +663,20 @@ export async function verifyManifest(
       } catch {
         continue
       }
-      const candidatePk = candidateResolved.row.columns[primaryKey]
-      if (isConcretePk(candidatePk)) continue
-      if (
-        candidatePk === null &&
-        !candidateResolved.hasUnboundStoreAssigned &&
-        primaryKey in candidateResolved.row.columns
-      ) {
+      pinObservedPrimaryKey(candidate, candidateResolved, primaryKey, observations)
+      const candidateIdentity = dbEntryIdentity(
+        candidateResolved.row,
+        candidateResolved.scope,
+        primaryKey,
+        candidateResolved.hasUnboundStoreAssigned,
+      )
+      if (candidateIdentity.kind === "pk") {
+        reservedPrimaryKeys.push(candidateIdentity.value)
         continue
       }
-      if (stableScopeKey(candidateResolved.scope) !== scopeKey) continue
+      // Entries earlier in the order already formed their own groups.
+      if (j < i || candidateIdentity.kind !== "scope") continue
+      if (stableScopeKey(candidateIdentity.scope) !== scopeKey) continue
       scopeGroup.push({ entry: candidate, resolved: candidateResolved })
     }
 
@@ -635,23 +684,38 @@ export async function verifyManifest(
       ...r.row,
       scope: r.scope,
     }))
+    const groupKeys = new Set(scopeGroup.map(({ entry: e }) => e.key))
     const result = await dbVerifyRowsByScope(resolved.address, scopedRows, options, {
       storeAssigned: new Map(
         scopeGroup.map(({ entry: e, resolved: r }) => [e.key, r.storeAssigned]),
       ),
-      // Rows already realized by the precondition must not be re-matched
-      // as the app-created rows this step expects.
-      excludePrimaryKeys: precondition
-        .filter(
-          (preconditionEntry) =>
-            isDbEntry(preconditionEntry) && entryGroupKey(preconditionEntry) === resolved.address,
-        )
-        .map((preconditionEntry) => preconditionEntry.columns[primaryKey])
-        .filter(isConcretePk),
+      // Scope rows that belong to entries outside this group: realized by the
+      // precondition for entries not verified here (e.g. inherited ones under
+      // depth: "delta"), already bound in this run, or reserved by a pending
+      // primary-key entry. Group members' own rows always count.
+      excludePrimaryKeys: [
+        ...precondition
+          .filter(
+            (preconditionEntry) =>
+              isDbEntry(preconditionEntry) &&
+              entryGroupKey(preconditionEntry) === resolved.address &&
+              !groupKeys.has(preconditionEntry.key),
+          )
+          .map((preconditionEntry) => preconditionEntry.columns[primaryKey])
+          .filter(isConcretePk),
+        ...(claims.get(resolved.address)?.keys() ?? []),
+        ...reservedPrimaryKeys,
+      ],
     })
     failures.push(...result.failures)
     collectTraces(traces, result.traces)
     verifiedCount += result.verified
+
+    const unboundOwner = `entries ${[...groupKeys].map((key) => `"${key}"`).join(", ")}`
+    for (const pk of result.paired ?? []) {
+      const bound = result.matches.find((match) => String(match.actual[primaryKey]) === String(pk))
+      claimRow(claims, resolved.address, pk, bound ? `entry "${bound.key}"` : unboundOwner)
+    }
 
     for (const match of result.matches) {
       observations.observeRow(match.key, match.actual)
