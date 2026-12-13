@@ -154,6 +154,15 @@ describe("declared expectations on auto-managed columns (#7)", () => {
     expect((await verifyManifest(manifest, [], {})).passed).toBe(false)
   })
 
+  test("a literal null on a non-PK auto-increment column is compared", async () => {
+    mocks.live.tickets = [{ code: "T-1", seq: 42 }]
+    const manifest = defineManifest((m) =>
+      m.dbTable("ticket", "primary", "tickets", { code: "T-1", seq: null }),
+    )
+
+    expect((await verifyManifest(manifest, [], {})).passed).toBe(false)
+  })
+
   test("rule.autoIncrement() on a non-PK auto-increment column stays store-assigned", async () => {
     mocks.live.tickets = [{ code: "T-1", seq: 42 }]
     const manifest = defineManifest((m) =>

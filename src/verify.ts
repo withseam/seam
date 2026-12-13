@@ -122,6 +122,8 @@ type ResolvedEntryExpectation = {
   row: ExpectedRow
   scope: Record<string, unknown>
   hasUnboundStoreAssigned: boolean
+  /** Columns whose store-assigned value (`rule.autoIncrement()`) is still unbound. */
+  storeAssigned: Set<string>
 }
 
 function isRefMarker(value: unknown): value is RefMarker {
@@ -298,6 +300,7 @@ function resolveEntryExpectation(
   const columns: Record<string, unknown> = {}
   const scope: Record<string, unknown> = {}
   let hasUnboundStoreAssigned = false
+  const storeAssigned = new Set<string>()
 
   for (const [column, value] of Object.entries(entry.columns)) {
     const refined = refineCell(definition, observations, entry.key, column, value)
@@ -307,6 +310,7 @@ function resolveEntryExpectation(
     ])
     if (resolved === UNBOUND_STORE_ASSIGNED) {
       hasUnboundStoreAssigned = true
+      storeAssigned.add(column)
       columns[column] = null
     } else {
       columns[column] = resolved
@@ -324,6 +328,7 @@ function resolveEntryExpectation(
     row: { key: entry.key, columns },
     scope,
     hasUnboundStoreAssigned,
+    storeAssigned,
   }
 }
 
@@ -570,7 +575,12 @@ export async function verifyManifest(
     }
 
     if (identity.kind === "pk") {
-      const result = await dbVerifyRowsByPk(resolved.address, [resolved.row], options)
+      const result = await dbVerifyRowsByPk(
+        resolved.address,
+        [resolved.row],
+        options,
+        new Map([[entry.key, resolved.storeAssigned]]),
+      )
       failures.push(...result.failures)
       verifiedCount += result.verified
       for (const match of result.matches) {
@@ -626,6 +636,9 @@ export async function verifyManifest(
       scope: r.scope,
     }))
     const result = await dbVerifyRowsByScope(resolved.address, scopedRows, options, {
+      storeAssigned: new Map(
+        scopeGroup.map(({ entry: e, resolved: r }) => [e.key, r.storeAssigned]),
+      ),
       // Rows already realized by the precondition must not be re-matched
       // as the app-created rows this step expects.
       excludePrimaryKeys: precondition
