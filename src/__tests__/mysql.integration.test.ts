@@ -15,7 +15,7 @@ import { integrationAvailable } from "./fixtures/integration.js"
 
 // e.g. SEAM_TEST_MYSQL_URL=mysql://root@127.0.0.1:3306/drizzle_seam_test
 const url = process.env.SEAM_TEST_MYSQL_URL
-integrationAvailable("MySQL (SEAM_TEST_MYSQL_URL)", url !== undefined)
+integrationAvailable("MySQL (SEAM_TEST_MYSQL_URL)", Boolean(url))
 
 describe.skipIf(!url)("MySQL integration", () => {
   let pool: mysql.Pool
