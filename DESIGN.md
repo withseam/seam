@@ -37,6 +37,27 @@ declared state a _complete_ contract at the row-set level (duplicate-INSERT bugs
 are detectable) and what keeps identity binding sound (a foreign row could
 otherwise capture a binding).
 
+Two invariants keep the count meaningful:
+
+- **A known primary key does not shrink a scope.** Once a row's PK has been
+  observed, later verifications still count and match the whole scope; the PK
+  only pins which scope row the entry is.
+- **Binding is injective across a verification.** Distinct entries never bind
+  the same live row, even when their scopes overlap or one of them is located
+  by primary key: setup creates one row per entry, so verification requires
+  one row per entry (`identity_conflict` otherwise).
+- **Overlapping scopes are matched jointly.** When one live row lies in
+  several declared scopes, those scopes form one group: their union of rows
+  must pair one-to-one with their union of entries. A row declared by any
+  entry is accounted for, so the verdict does not depend on which scope is
+  processed first. Disjoint scopes are still counted separately.
+- **References resolve before batching.** An entry whose `ref()` target is
+  verified later in the same run waits for its own turn instead of joining an
+  earlier batch, so it never resolves through a stale precondition value.
+  Limit: such an entry is matched in a later batch, and an earlier batch
+  cannot know which of its scope rows the later entry will claim. That case
+  can fail as a count mismatch; it cannot pass falsely.
+
 The engine cannot guarantee the precondition this needs — that every row in
 the scope is attributable to (precondition + the step under verification). The
 operating conventions manufacture that attributability:
@@ -128,7 +149,10 @@ step. `verifyManifest(..., { depth })` supports:
   `definition.layers` with no extra authoring. Inherited entries were
   verified by the previous step and their realized values flow in
   through the precondition; they still template the observed-entries
-  output, but are neither located nor compared.
+  output, but are neither located nor compared. Exception: an inherited DB
+  entry whose row is unknown (no concrete or observed primary key) in a table
+  the delta touches is verified too, because its row could otherwise be
+  occupied by a delta entry.
 
 A recommended runner policy is "boundary-full": delta on intermediate
 steps, full on the last verified step of a flow. Trade-off: a regression on

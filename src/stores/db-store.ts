@@ -27,6 +27,7 @@ import type {
   StoreVerificationResult,
 } from "./registry.js"
 import { DB_STORE_KIND } from "./registry.js"
+import { isConcretePk } from "../identity.js"
 
 function quoteIdentifier(input: string): string {
   if (!/^[A-Za-z0-9_]+$/.test(input)) {
@@ -190,8 +191,11 @@ function expectedRowFailures(
 }
 
 export interface DbRelationOptions {
+  /** Rows in the scope that belong to entries outside the group being verified. */
   excludePrimaryKeys?: ReadonlyArray<unknown>
   storeAssigned?: StoreAssignedColumns
+  /** Scope description for messages when several overlapping scopes are matched together. */
+  scopeText?: string
 }
 
 export interface DbScopedExpectedRow extends ExpectedRow {
@@ -208,6 +212,8 @@ export interface DbVerificationResult extends StoreVerificationResult {
   matches: DbMatchedRow[]
   /** Entry keys whose state verified but whose identity stayed ambiguous. */
   unbound?: string[]
+  /** Primary keys of scope rows that paired one-to-one with the declared entries. */
+  paired?: unknown[]
 }
 
 async function dbVerificationContext(address: string): Promise<{
@@ -308,12 +314,19 @@ export function matchRowsWithinScope(
   meta: TableMeta,
   options: VerificationOptions,
   relationOptions: DbRelationOptions = {},
-): { failures: VerificationFailure[]; matches: DbMatchedRow[]; unbound: string[] } {
+): {
+  failures: VerificationFailure[]
+  matches: DbMatchedRow[]
+  unbound: string[]
+  /** Primary keys of every scope row, once the whole scope paired one-to-one. */
+  paired?: unknown[]
+} {
   const failures: VerificationFailure[] = []
   const matches: DbMatchedRow[] = []
   const unbound: string[] = []
   const pk = meta.primaryKey
-  const scopeLabel = `${address} where ${formatScope(scope)}`
+  const scopeText = relationOptions.scopeText ?? formatScope(scope)
+  const scopeLabel = `${address} where ${scopeText}`
   const excludedPrimaryKeys = new Set(
     (relationOptions.excludePrimaryKeys ?? []).map((value) => String(value)),
   )
@@ -345,10 +358,22 @@ export function matchRowsWithinScope(
     return { failures, matches, unbound }
   }
 
+  // A known primary key pins the entry to that row; it still takes part in
+  // the scope's count and one-to-one matching.
   const matrix = rows.map((row) =>
-    candidateRows.map((actual) =>
-      expectedRowFailures(address, row, actual, meta, options, relationOptions.storeAssigned),
-    ),
+    candidateRows.map((actual) => {
+      const knownPk = row.columns[pk]
+      if (isConcretePk(knownPk) && String(knownPk) !== String(actual[pk])) {
+        return [
+          fail(
+            `${address}[${row.key}].${pk}`,
+            `expected ${formatValue(knownPk)}, got ${formatValue(actual[pk])}`,
+            { kind: "cell_mismatch", expected: knownPk, actual: actual[pk] },
+          ),
+        ]
+      }
+      return expectedRowFailures(address, row, actual, meta, options, relationOptions.storeAssigned)
+    }),
   )
 
   // Compatibility adjacency: edge (e, a) when the full-row comparison of
@@ -368,9 +393,22 @@ export function matchRowsWithinScope(
 
   // Zero-degree vertices fail with the informative per-row diagnostics.
   let degreeFailure = false
+  // Actual rows already explained by a pinned entry's cell failures.
+  const explainedActual = new Set<number>()
   for (let expectedIndex = 0; expectedIndex < rows.length; expectedIndex++) {
     if (adjExpected[expectedIndex].length > 0) continue
     degreeFailure = true
+    // An entry pinned by a known primary key has exactly one possible row:
+    // report that row's cell failures directly instead of "no row matched".
+    const knownPk = rows[expectedIndex].columns[pk]
+    const pinnedIndex = isConcretePk(knownPk)
+      ? candidateRows.findIndex((actual) => String(actual[pk]) === String(knownPk))
+      : -1
+    if (pinnedIndex >= 0) {
+      explainedActual.add(pinnedIndex)
+      failures.push(...matrix[expectedIndex][pinnedIndex])
+      continue
+    }
     const candidateSummaries = matrix[expectedIndex]
       .map((candidateFailures, actualIndex) => {
         const id = formatValue(candidateRows[actualIndex][pk])
@@ -383,7 +421,7 @@ export function matchRowsWithinScope(
     failures.push(
       fail(
         `${address}[${rows[expectedIndex].key}]`,
-        `no actual row matched in scope ${formatScope(scope)}` +
+        `no actual row matched in scope ${scopeText}` +
           (candidateSummaries ? ` (${candidateSummaries})` : ""),
         { kind: "scope_unpairable", actual: candidateRows },
       ),
@@ -392,6 +430,7 @@ export function matchRowsWithinScope(
   for (let actualIndex = 0; actualIndex < candidateRows.length; actualIndex++) {
     if (adjActual[actualIndex].length > 0) continue
     degreeFailure = true
+    if (explainedActual.has(actualIndex)) continue
     failures.push(
       fail(
         scopeLabel,
@@ -411,10 +450,11 @@ export function matchRowsWithinScope(
   const remainingExpected = new Set(rows.map((_, i) => i))
   const remainingActual = new Set(candidateRows.map((_, i) => i))
   const bind = (expectedIndex: number, actualIndex: number) => {
+    const row = rows[expectedIndex]
     matches.push({
-      key: rows[expectedIndex].key,
+      key: row.key,
       actual: candidateRows[actualIndex],
-      scope,
+      scope: "scope" in row ? (row as DbScopedExpectedRow).scope : scope,
     })
     remainingExpected.delete(expectedIndex)
     remainingActual.delete(actualIndex)
@@ -440,8 +480,9 @@ export function matchRowsWithinScope(
     }
   }
 
+  const paired = candidateRows.map((row) => row[pk])
   if (remainingExpected.size === 0) {
-    return { failures, matches, unbound }
+    return { failures, matches, unbound, paired }
   }
 
   // The remainder is genuinely ambiguous (every vertex keeps >= 2 options).
@@ -480,7 +521,7 @@ export function matchRowsWithinScope(
   for (const e of remainingExpected) {
     unbound.push(rows[e].key)
   }
-  return { failures, matches, unbound }
+  return { failures, matches, unbound, paired }
 }
 
 export async function dbVerifyRowsByScope(
@@ -492,6 +533,7 @@ export async function dbVerifyRowsByScope(
   const failures: VerificationFailure[] = []
   const matches: DbMatchedRow[] = []
   const unbound: string[] = []
+  const paired: unknown[] = []
   let verified = 0
 
   const { meta, client } = await dbVerificationContext(address)
@@ -514,24 +556,64 @@ export async function dbVerifyRowsByScope(
     }
   }
 
+  const pk = meta.primaryKey
+  const excluded = new Set((relationOptions.excludePrimaryKeys ?? []).map(String))
+  const scoped = []
   for (const group of groups.values()) {
-    verified += group.rows.length
     const actualRows = await selectRowsWhere(client, meta, group.scope)
+    const candidatePks = actualRows.map((row) => String(row[pk])).filter((id) => !excluded.has(id))
+    scoped.push({ ...group, actualRows, candidatePks })
+  }
+
+  // Scopes that share a candidate row are matched together: their union of
+  // rows must pair one-to-one with their union of entries, so a row that lies
+  // in several scopes is assigned once and the verdict does not depend on
+  // which scope is processed first. Disjoint scopes stay separate.
+  const component = scoped.map((_, index) => index)
+  const root = (index: number): number =>
+    component[index] === index ? index : (component[index] = root(component[index]))
+  const ownerOfRow = new Map<string, number>()
+  scoped.forEach((group, index) => {
+    for (const id of group.candidatePks) {
+      const other = ownerOfRow.get(id)
+      if (other === undefined) ownerOfRow.set(id, index)
+      else component[root(index)] = root(other)
+    }
+  })
+  const components = new Map<number, typeof scoped>()
+  scoped.forEach((group, index) => {
+    const key = root(index)
+    components.set(key, [...(components.get(key) ?? []), group])
+  })
+
+  for (const members of components.values()) {
+    const componentRows = members.flatMap((group) => group.rows)
+    const unionRows = [
+      ...new Map(
+        members.flatMap((group) => group.actualRows).map((row) => [String(row[pk]), row]),
+      ).values(),
+    ]
+    verified += componentRows.length
     const matched = matchRowsWithinScope(
       address,
-      group.scope,
-      group.rows,
-      actualRows,
+      members[0].scope,
+      componentRows,
+      unionRows,
       meta,
       options,
-      relationOptions,
+      members.length > 1
+        ? {
+            ...relationOptions,
+            scopeText: members.map((group) => `(${formatScope(group.scope)})`).join(" or "),
+          }
+        : relationOptions,
     )
     failures.push(...matched.failures)
     matches.push(...matched.matches)
     unbound.push(...matched.unbound)
+    paired.push(...(matched.paired ?? []))
   }
 
-  const pk = meta.primaryKey
   const traces: LocateTrace[] = matches.map((match) => ({
     entry: match.key,
     address,
@@ -541,7 +623,14 @@ export async function dbVerifyRowsByScope(
     ...(match.scope ? { scope: match.scope } : {}),
   }))
 
-  return { failures, verified, matches, traces, ...(unbound.length > 0 ? { unbound } : {}) }
+  return {
+    failures,
+    verified,
+    matches,
+    traces,
+    paired,
+    ...(unbound.length > 0 ? { unbound } : {}),
+  }
 }
 
 async function dbInsert(
