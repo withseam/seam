@@ -22,6 +22,7 @@
 import { Socket } from "node:net"
 import { randomUUID } from "node:crypto"
 import type { ManifestEntry, ExpectedRow } from "../types.js"
+import { rejectUnsupportedMarkers } from "./cell-capabilities.js"
 import { fail, formatFailure, type VerificationFailure } from "../failure.js"
 import type { VerificationOptions, StoreAdapter, StoreVerificationResult } from "./registry.js"
 
@@ -537,6 +538,7 @@ async function mailpitVerify(
   rows: ReadonlyArray<ExpectedRow>,
   options: VerificationOptions,
 ): Promise<StoreVerificationResult> {
+  for (const row of rows) rejectValueRules(row.key, row.columns)
   const { testWindow } = options
   if (!testWindow) {
     throw new Error(
@@ -602,7 +604,23 @@ async function mailpitVerify(
   return { failures, verified }
 }
 
+/**
+ * MailPit fields are matched as exact or contained text and address sets; a
+ * value rule there has no meaning, so it is rejected instead of being
+ * compared as "[object Object]".
+ */
+function rejectValueRules(key: string, columns: Record<string, unknown>): void {
+  rejectUnsupportedMarkers(
+    "mailpit",
+    key,
+    columns,
+    (marker) => marker.kind !== "ref",
+    "is not supported (use a literal or ref())",
+  )
+}
+
 function mailpitValidate(entry: ManifestEntry): void {
+  rejectValueRules(entry.key, entry.columns)
   if (entry.address !== "messages") {
     throw new Error(`[seam] mailpit entry "${entry.key}": address must be "messages"`)
   }

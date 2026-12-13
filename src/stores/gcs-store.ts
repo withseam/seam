@@ -27,7 +27,9 @@
 import type { ManifestEntry, ExpectedRow } from "../types.js"
 import { isManifestMarker, type GeneratedTokenMarker } from "../types.js"
 import { compareCell } from "../compare.js"
-import { fail, type VerificationFailure } from "../failure.js"
+import { isValueRuleMarker } from "../rules.js"
+import { isStoreAssignedMarker, rejectUnsupportedMarkers } from "./cell-capabilities.js"
+import { fail, formatValue, type VerificationFailure } from "../failure.js"
 import type { VerificationOptions, StoreAdapter, StoreVerificationResult } from "./registry.js"
 
 const ALLOWED_COLUMNS = new Set(["name", "content_type", "content_base64", "metadata"])
@@ -200,6 +202,11 @@ async function fetchObjectContent(
   return Buffer.from(await res.arrayBuffer())
 }
 
+/** Base64 that round-trips exactly (Node's decoder silently skips invalid characters). */
+function isCanonicalBase64(value: unknown): value is string {
+  return typeof value === "string" && Buffer.from(value, "base64").toString("base64") === value
+}
+
 async function gcsInsert(
   base: string,
   entry: ManifestEntry,
@@ -210,14 +217,23 @@ async function gcsInsert(
     throw new Error(`[gcs] entry "${entry.key}": "name" did not resolve to a value`)
   }
   const name = objectName(rawName)
-  const contentType =
-    typeof resolvedColumns.content_type === "string"
-      ? resolvedColumns.content_type
-      : "application/octet-stream"
+  // Defaults apply only to undeclared fields; a declared value that cannot be
+  // uploaded faithfully is an error, never silently replaced.
+  const declaredType = resolvedColumns.content_type
+  if (declaredType !== undefined && typeof declaredType !== "string") {
+    throw new Error(
+      `[gcs] entry "${entry.key}": "content_type" must resolve to a string, got ${formatValue(declaredType)}`,
+    )
+  }
+  const contentType = declaredType ?? "application/octet-stream"
+  const declaredContent = resolvedColumns.content_base64
+  if (declaredContent !== undefined && !isCanonicalBase64(declaredContent)) {
+    throw new Error(
+      `[gcs] entry "${entry.key}": "content_base64" must resolve to canonical base64, got ${formatValue(declaredContent)}`,
+    )
+  }
   const content =
-    typeof resolvedColumns.content_base64 === "string"
-      ? Buffer.from(resolvedColumns.content_base64, "base64")
-      : Buffer.alloc(0)
+    declaredContent !== undefined ? Buffer.from(declaredContent, "base64") : Buffer.alloc(0)
   const metadata = normalizeMetadata(resolvedColumns.metadata)
 
   await uploadObject(base, entry.address, name, contentType, content, metadata)
@@ -274,13 +290,15 @@ async function gcsVerify(
       continue
     }
 
-    if (typeof cols.content_type === "string" && info.contentType !== cols.content_type) {
+    // Every declared field goes through the shared comparator, so value rules
+    // are evaluated here rather than silently skipped.
+    if (cols.content_type !== undefined) {
       failures.push(
-        fail(
-          `${label}.content_type`,
-          `expected ${JSON.stringify(cols.content_type)}, got ${JSON.stringify(info.contentType)}`,
-          { expected: cols.content_type, actual: info.contentType },
-        ),
+        ...compareCell(cols.content_type, info.contentType, {
+          path: `${label}.content_type`,
+          colMeta: undefined,
+          options,
+        }),
       )
     }
 
@@ -290,7 +308,25 @@ async function gcsVerify(
       !Array.isArray(cols.metadata)
     ) {
       const actualMeta = info.metadata ?? {}
-      const expectedMeta = normalizeMetadata(cols.metadata) ?? {}
+      const declaredMeta = cols.metadata as Record<string, unknown>
+      const ruleKeys = Object.keys(declaredMeta).filter((key) =>
+        isValueRuleMarker(declaredMeta[key]),
+      )
+      for (const key of ruleKeys) {
+        failures.push(
+          ...compareCell(declaredMeta[key] as never, actualMeta[key], {
+            path: `${label}.metadata.${key}`,
+            colMeta: undefined,
+            options,
+          }),
+        )
+      }
+      const expectedMeta =
+        normalizeMetadata(
+          Object.fromEntries(
+            Object.entries(declaredMeta).filter(([key]) => !ruleKeys.includes(key)),
+          ),
+        ) ?? {}
       for (const [key, expected] of Object.entries(expectedMeta)) {
         const actual = actualMeta[key]
         if (actual !== expected) {
@@ -305,7 +341,7 @@ async function gcsVerify(
       }
     }
 
-    if (typeof cols.content_base64 === "string" || isTokenMarker(cols.content_base64)) {
+    if (cols.content_base64 !== undefined) {
       const content = await fetchObjectContent(base, address, name)
       const actualBase64 = content?.toString("base64")
       failures.push(
@@ -322,6 +358,13 @@ async function gcsVerify(
 }
 
 function gcsValidate(entry: ManifestEntry): void {
+  rejectUnsupportedMarkers(
+    "gcs",
+    entry.key,
+    entry.columns,
+    isStoreAssignedMarker,
+    "is not supported: GCS objects get no store-assigned values",
+  )
   if (entry.columns.name === undefined) {
     throw new Error(`[seam] gcs entry "${entry.key}": required column "name" is missing`)
   }

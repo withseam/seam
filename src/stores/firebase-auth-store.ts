@@ -1,6 +1,7 @@
 /** Firebase Auth emulator users (email/password) as manifest entries. */
 
 import type { ManifestEntry, ExpectedRow } from "../types.js"
+import { isValueRuleMarker } from "../rules.js"
 import { fail, type VerificationFailure } from "../failure.js"
 import type { VerificationOptions, StoreAdapter, StoreVerificationResult } from "./registry.js"
 
@@ -20,6 +21,17 @@ function credentials(
 ): { email: string; password: string } {
   const email = columns.email
   const password = columns.password
+  for (const [column, value] of [
+    ["email", email],
+    ["password", password],
+  ] as const) {
+    if (isValueRuleMarker(value)) {
+      throw new Error(
+        `[firebase-auth] entry "${key}": "${column}" must be a literal at verification; ` +
+          `value rules are not supported (pass the setup observations as the precondition)`,
+      )
+    }
+  }
   if (typeof email !== "string" || !email.includes("@")) {
     throw new Error(`[firebase-auth] entry "${key}": "email" must be an email address`)
   }
