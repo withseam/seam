@@ -27,6 +27,7 @@
 import type { ManifestEntry, ExpectedRow } from "../types.js"
 import { isManifestMarker, type GeneratedTokenMarker } from "../types.js"
 import { compareCell } from "../compare.js"
+import { isValueRuleMarker } from "../rules.js"
 import { fail, type VerificationFailure } from "../failure.js"
 import type { VerificationOptions, StoreAdapter, StoreVerificationResult } from "./registry.js"
 
@@ -274,13 +275,15 @@ async function gcsVerify(
       continue
     }
 
-    if (typeof cols.content_type === "string" && info.contentType !== cols.content_type) {
+    // Every declared field goes through the shared comparator, so value rules
+    // are evaluated here rather than silently skipped.
+    if (cols.content_type !== undefined) {
       failures.push(
-        fail(
-          `${label}.content_type`,
-          `expected ${JSON.stringify(cols.content_type)}, got ${JSON.stringify(info.contentType)}`,
-          { expected: cols.content_type, actual: info.contentType },
-        ),
+        ...compareCell(cols.content_type, info.contentType, {
+          path: `${label}.content_type`,
+          colMeta: undefined,
+          options,
+        }),
       )
     }
 
@@ -290,7 +293,25 @@ async function gcsVerify(
       !Array.isArray(cols.metadata)
     ) {
       const actualMeta = info.metadata ?? {}
-      const expectedMeta = normalizeMetadata(cols.metadata) ?? {}
+      const declaredMeta = cols.metadata as Record<string, unknown>
+      const ruleKeys = Object.keys(declaredMeta).filter((key) =>
+        isValueRuleMarker(declaredMeta[key]),
+      )
+      for (const key of ruleKeys) {
+        failures.push(
+          ...compareCell(declaredMeta[key] as never, actualMeta[key], {
+            path: `${label}.metadata.${key}`,
+            colMeta: undefined,
+            options,
+          }),
+        )
+      }
+      const expectedMeta =
+        normalizeMetadata(
+          Object.fromEntries(
+            Object.entries(declaredMeta).filter(([key]) => !ruleKeys.includes(key)),
+          ),
+        ) ?? {}
       for (const [key, expected] of Object.entries(expectedMeta)) {
         const actual = actualMeta[key]
         if (actual !== expected) {
@@ -305,7 +326,7 @@ async function gcsVerify(
       }
     }
 
-    if (typeof cols.content_base64 === "string" || isTokenMarker(cols.content_base64)) {
+    if (cols.content_base64 !== undefined) {
       const content = await fetchObjectContent(base, address, name)
       const actualBase64 = content?.toString("base64")
       failures.push(

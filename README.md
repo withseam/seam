@@ -281,6 +281,9 @@ A mismatch is reported per cell, e.g.
 Columns declared by the state being verified are compared by their rule; columns
 inherited from earlier states compare against the values observed at setup
 (so `row.columns.id` above is the concrete id when verifying `delivery.sent`).
+Compare declared fields with `compareCell` so value rules are evaluated, and
+reject a rule on a field the store cannot evaluate (for example in
+`validate`): a rule must never be skipped silently.
 `options.testWindow` may be undefined; a store that locates resources by time
 should throw a descriptive error when it needs the window and it is missing.
 Optional `verificationScope: "test-window"` limits re-verification to the
