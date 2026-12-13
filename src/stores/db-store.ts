@@ -390,9 +390,22 @@ export function matchRowsWithinScope(
 
   // Zero-degree vertices fail with the informative per-row diagnostics.
   let degreeFailure = false
+  // Actual rows already explained by a pinned entry's cell failures.
+  const explainedActual = new Set<number>()
   for (let expectedIndex = 0; expectedIndex < rows.length; expectedIndex++) {
     if (adjExpected[expectedIndex].length > 0) continue
     degreeFailure = true
+    // An entry pinned by a known primary key has exactly one possible row:
+    // report that row's cell failures directly instead of "no row matched".
+    const knownPk = rows[expectedIndex].columns[pk]
+    const pinnedIndex = isConcretePk(knownPk)
+      ? candidateRows.findIndex((actual) => String(actual[pk]) === String(knownPk))
+      : -1
+    if (pinnedIndex >= 0) {
+      explainedActual.add(pinnedIndex)
+      failures.push(...matrix[expectedIndex][pinnedIndex])
+      continue
+    }
     const candidateSummaries = matrix[expectedIndex]
       .map((candidateFailures, actualIndex) => {
         const id = formatValue(candidateRows[actualIndex][pk])
@@ -414,6 +427,7 @@ export function matchRowsWithinScope(
   for (let actualIndex = 0; actualIndex < candidateRows.length; actualIndex++) {
     if (adjActual[actualIndex].length > 0) continue
     degreeFailure = true
+    if (explainedActual.has(actualIndex)) continue
     failures.push(
       fail(
         scopeLabel,

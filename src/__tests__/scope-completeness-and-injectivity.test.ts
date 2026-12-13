@@ -120,6 +120,18 @@ describe("relation-scope completeness after identity binding (#20)", () => {
     expect(result.passed).toBe(true)
   })
 
+  test("a mismatched column on the observed child is reported as a cell mismatch", async () => {
+    liveChildren({ id: 100, parent_id: 7, owner_id: 9, status: 3 })
+
+    const result = await verifyManifest(states.childApproved, afterStep1, { depth: "full" })
+
+    expect(result.passed).toBe(false)
+    if (!result.passed) {
+      expect(result.failures.map((failure) => failure.kind)).toEqual(["cell_mismatch"])
+      expect(result.failures[0]?.path).toBe("children[child].status")
+    }
+  })
+
   test("a missing previously observed child fails", async () => {
     liveChildren({ id: 101, parent_id: 7, owner_id: 9, status: 2 })
 
