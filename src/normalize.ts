@@ -26,6 +26,7 @@ import type {
   ManifestDefinition,
   ManifestEntry,
   ManifestMarker,
+  ObjectFromEntriesMarker,
   ManifestRow,
   Expectation,
 } from "./types.js"
@@ -127,6 +128,15 @@ function copyMutableLeaves(cell: unknown): unknown {
   if (cell instanceof Uint8Array) return new Uint8Array(cell)
   if (cell instanceof BinaryValue) return new BinaryValue(cell.base64)
   if (Array.isArray(cell)) return cell.map(copyMutableLeaves)
+  // The only marker that holds data leaves; the others carry none.
+  if (isManifestMarker(cell) && cell.kind === "object_from_entries") {
+    return brandMarker<ObjectFromEntriesMarker>({
+      kind: "object_from_entries",
+      entries: cell.entries.map(
+        ([key, value]) => [copyMutableLeaves(key), copyMutableLeaves(value)] as const,
+      ) as ObjectFromEntriesMarker["entries"],
+    })
+  }
   if (cell !== null && typeof cell === "object" && !isManifestMarker(cell)) {
     return Object.fromEntries(
       Object.entries(cell).map(([key, value]) => [key, copyMutableLeaves(value)]),

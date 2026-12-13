@@ -73,6 +73,7 @@ vi.mock("../table-meta.js", () => ({
 }))
 
 import { registerTestDatabases } from "./fixtures/database.js"
+import { prepareSamples, resolveManifestForInsert } from "../normalize.js"
 import { defineManifest, extendManifest, rule, setupManifest, verifyManifest } from "../index.js"
 
 const DIGEST = Buffer.from([0xde, 0xad, 0xbe, 0xef, 0xff])
@@ -173,5 +174,23 @@ describe("binary values across setup → verify → observations → verify (#25
 
     expect(digest[0]).toBe(0xde)
     expect((manifest.entries[0]!.columns.digest as unknown as Buffer)[0]).toBe(0xde)
+  })
+
+  test("bytes inside rule.objectFromEntries are copied as well", async () => {
+    const digest = Buffer.from([0xde, 0xad])
+    const manifest = defineManifest((m) =>
+      m.dbTable("blob", "primary", "blobs", {
+        id: rule.autoIncrement(),
+        status: 1,
+        digest: rule.objectFromEntries([["d", digest as never]]),
+      }),
+    )
+    const [entry] = resolveManifestForInsert(manifest, prepareSamples(manifest))
+    // The marker is still unfolded here (setup folds it at insert time).
+    const marker = entry!.columns.digest as unknown as { entries: [string, Buffer][] }
+    const copied = marker.entries[0]![1]
+
+    expect(copied).not.toBe(digest)
+    expect(Buffer.isBuffer(copied) && copied.equals(digest)).toBe(true)
   })
 })
