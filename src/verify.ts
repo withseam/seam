@@ -134,9 +134,12 @@ async function inheritedEntriesWithUnknownRows(
     if (!primaryKey) continue
     const declared = entry.columns[primaryKey]
     const observed = observations.value(entry.key, primaryKey)
-    const known = isManifestMarker(declared)
-      ? observed.found && isConcretePk(observed.value)
-      : isConcretePk(declared)
+    // A store-assigned PK (declared as a rule, or omitted from the
+    // declaration) is known once observed, e.g. returned by setup.
+    const known =
+      isManifestMarker(declared) || declared === undefined
+        ? observed.found && isConcretePk(observed.value)
+        : isConcretePk(declared)
     if (!known) escalated.push(entry)
   }
   return escalated
@@ -155,7 +158,10 @@ function pinObservedPrimaryKey(
 ): void {
   const primaryRule = entry.columns[primaryKey]
   const observed = observations.value(entry.key, primaryKey)
-  if (isManifestMarker(primaryRule) && primaryRule.kind === "auto_increment" && observed.found) {
+  const storeAssigned =
+    primaryRule === undefined ||
+    (isManifestMarker(primaryRule) && primaryRule.kind === "auto_increment")
+  if (storeAssigned && observed.found && isConcretePk(observed.value)) {
     resolved.row.columns[primaryKey] = observed.value
   }
 }

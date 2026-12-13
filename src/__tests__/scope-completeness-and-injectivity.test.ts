@@ -395,4 +395,40 @@ describe("reference resolution timing and delta depth", () => {
 
     expect(result.passed).toBe(false)
   })
+
+  test("under depth: delta, an inherited entry whose omitted PK was observed is not re-verified", async () => {
+    const base = defineManifest((m) =>
+      m
+        .dbTable("parent", "primary", "parents", { id: 7 })
+        // The PK is omitted from the declaration; setup returns it.
+        .dbTable("old", "primary", "children", { parent_id: 7, owner_id: 9, status: 1 }),
+    )
+    const added = extendManifest(base, (m) =>
+      m.state("added").dbTable("fresh", "primary", "children", ({ ref }) => ({
+        id: rule.autoIncrement(),
+        parent_id: ref("parent", "id"),
+        owner_id: 9,
+        status: 1,
+      })),
+    )
+    const precondition: ManifestEntries = [
+      { key: "parent", address: "parents", columns: { id: 7 } },
+      {
+        key: "old",
+        address: "children",
+        columns: { id: 100, parent_id: 7, owner_id: 9, status: 1 },
+      },
+    ]
+    mocks.live.parents = [{ id: 7 }]
+    mocks.live.children = [
+      { id: 100, parent_id: 7, owner_id: 9, status: 1 },
+      { id: 101, parent_id: 7, owner_id: 9, status: 1 },
+    ]
+
+    const result = await verifyManifest(added.added, precondition, { depth: "delta" })
+
+    expect(result.details).toBeUndefined()
+    expect(result.passed).toBe(true)
+    expect(result.observations.find((entry) => entry.key === "fresh")?.columns.id).toBe(101)
+  })
 })
