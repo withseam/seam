@@ -1,5 +1,5 @@
 import type { ManifestCell, ManifestMarker, DeferredRefMarker, RefMarker } from "./types.js"
-import { isManifestMarker } from "./types.js"
+import { brandMarker, isManifestMarker } from "./types.js"
 
 export type ManifestCellPath = ReadonlyArray<string | number>
 
@@ -82,7 +82,7 @@ export function mapManifestCell(
       if (options.objectFromEntries === "fold") {
         return Object.fromEntries(entries.map(([key, value]) => [String(key), value]))
       }
-      return { ...marker, entries }
+      return brandMarker({ ...marker, entries } as ManifestMarker)
     }
     const resolution = transform(marker, path)
     return "keep" in resolution ? marker : resolution.value

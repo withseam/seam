@@ -12,6 +12,7 @@ import { unique } from "remeda"
 import { getDbClient, type DbClient } from "../database.js"
 import { getTableMeta, type ColumnMeta, type TableMeta } from "../table-meta.js"
 import type { ManifestEntry, ExpectedRow } from "../types.js"
+import { isManifestMarker } from "../types.js"
 import { entryDatabase, parseDbAddress, entryGroupKey } from "../merge.js"
 import {
   compareCell,
@@ -64,7 +65,7 @@ function isDeferredRefValue(value: unknown): boolean {
     value !== null &&
     typeof value === "object" &&
     !Array.isArray(value) &&
-    "kind" in value &&
+    isManifestMarker(value) &&
     value.kind === "deferred_ref"
   )
 }

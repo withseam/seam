@@ -57,6 +57,7 @@ import type {
   ValueTypedDeferredRef,
   ValueTypedRef,
 } from "./types.js"
+import { brandMarker } from "./types.js"
 import { mergeManifestDefinitions, validateManifestEntries } from "./merge.js"
 import { newLayerId, withCommitIndexOnTop } from "./layers.js"
 
@@ -71,30 +72,30 @@ type IntegerOptions = NonNullable<GeneratedIntegerMarker["options"]>
 // the Drizzle insert / select shapes of the column.
 
 function autoIncrement(): AutoIncrementMarker {
-  return { kind: "auto_increment" }
+  return brandMarker({ kind: "auto_increment" })
 }
 
 function email(prefix: string, domain: string): GeneratedEmailMarker {
-  return { kind: "generated_email", prefix, domain }
+  return brandMarker({ kind: "generated_email", prefix, domain })
 }
 
 function dateOffset(
   days: number,
   options?: { timezone?: "local" | "utc" },
 ): GeneratedDateOffsetMarker {
-  return { kind: "generated_date_offset", days, timezone: options?.timezone }
+  return brandMarker({ kind: "generated_date_offset", days, timezone: options?.timezone })
 }
 
 function datetimeOffset(days: number, time = "00:00:00"): GeneratedDateTimeOffsetMarker {
-  return { kind: "generated_datetime_offset", days, time }
+  return brandMarker({ kind: "generated_datetime_offset", days, time })
 }
 
 function token(options?: TokenOptions): GeneratedTokenMarker {
-  return { kind: "generated_token", options }
+  return brandMarker({ kind: "generated_token", options })
 }
 
 function uuid(): GeneratedTokenMarker {
-  return {
+  return brandMarker({
     kind: "generated_token",
     options: {
       generator: "uuid",
@@ -102,11 +103,11 @@ function uuid(): GeneratedTokenMarker {
       maxLength: 36,
       pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
     },
-  }
+  })
 }
 
 function integer(options?: IntegerOptions): GeneratedIntegerMarker {
-  return { kind: "generated_integer", options }
+  return brandMarker({ kind: "generated_integer", options })
 }
 
 function timestamp(options?: {
@@ -114,18 +115,18 @@ function timestamp(options?: {
   offsetMs?: number
   dbTimezone?: "local" | "utc"
 }): GeneratedTimestampMarker {
-  return {
+  return brandMarker({
     kind: "generated_timestamp",
     leewayMs: options?.leewayMs,
     offsetMs: options?.offsetMs,
     dbTimezone: options?.dbTimezone,
-  }
+  })
 }
 
 function objectFromEntries(
   entries: ReadonlyArray<readonly [ManifestCell, ManifestCell]>,
 ): ObjectFromEntriesMarker {
-  return { kind: "object_from_entries", entries }
+  return brandMarker({ kind: "object_from_entries", entries })
 }
 
 /**
@@ -275,16 +276,10 @@ type FreshKey<
 
 function makeRefContext<E extends ReadonlyArray<AnyTypedEntry>>(): RefContext<E> {
   return {
-    ref: ((key: string, column: string): RefMarker => ({
-      kind: "ref",
-      key,
-      column,
-    })) as TypedRef<E>,
-    deferredRef: ((key: string, column: string): DeferredRefMarker => ({
-      kind: "deferred_ref",
-      key,
-      column,
-    })) as TypedDeferredRef<E>,
+    ref: ((key: string, column: string): RefMarker =>
+      brandMarker({ kind: "ref", key, column })) as TypedRef<E>,
+    deferredRef: ((key: string, column: string): DeferredRefMarker =>
+      brandMarker({ kind: "deferred_ref", key, column })) as TypedDeferredRef<E>,
   }
 }
 
