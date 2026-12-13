@@ -103,9 +103,14 @@ What this does **not** guarantee is that every concrete state the manifest
 can produce is reachable by the application. Two properties must be kept
 apart:
 
-1. **Contract reuse (guaranteed).** The constraints the fixture is generated
-   from (literals, rules, refs, declared rows and scopes) were satisfied by a
-   real run of the earlier scenario.
+1. **Contract reuse (guaranteed for verified entries).** The constraints the
+   fixture is generated from (literals, rules, refs, declared rows and scopes)
+   were satisfied by a real run of the earlier scenario, for every entry that
+   run actually verified. Under `depth: "delta"` (§6), inherited entries are
+   not re-checked at this seam: they were verified at an earlier one, and a
+   change to them since then (for example a deleted parent) is not detected.
+   Verify with `depth: "full"` at a flow boundary to extend the guarantee to
+   every entry.
 2. **Reachability of every concrete state (not guaranteed).** Setup _samples_
    a concrete point from each rule's set (a token, an email, a timestamp, an
    integer), and undeclared columns take database defaults (see the fidelity
@@ -163,8 +168,11 @@ and its declared cells satisfied their literals and rules. In detail:
   `depth: "delta"` skips inherited entries (§6), and test-window stores skip
   inherited entries.
 - **Observations:** not yet provenance-safe. A failed entry still returns its
-  declared values, and an ambiguous identity is emitted as `null` (#22, #23).
-  Do not pass the observations of a failed verification on as a precondition.
+  declared values, and an ambiguous identity is emitted as `null` even when
+  verification passes (#22, #23). Do not pass the observations of a failed
+  verification on as a precondition. When a passing verification reports an
+  ambiguous identity, add a distinguishing column before reusing its
+  observations.
 - **Reachability:** fixtures reuse verified contracts; sampled concrete states
   are not guaranteed reachable (§3).
 
