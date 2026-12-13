@@ -11,9 +11,11 @@ import {
 import { unregisterDatabases } from "../database.js"
 import { clearTableMetaCache } from "../table-meta.js"
 import * as schema from "./fixtures/schema.js"
+import { integrationAvailable } from "./fixtures/integration.js"
 
 // e.g. SEAM_TEST_MYSQL_URL=mysql://root@127.0.0.1:3306/drizzle_seam_test
 const url = process.env.SEAM_TEST_MYSQL_URL
+integrationAvailable("MySQL (SEAM_TEST_MYSQL_URL)", url !== undefined)
 
 describe.skipIf(!url)("MySQL integration", () => {
   let pool: mysql.Pool

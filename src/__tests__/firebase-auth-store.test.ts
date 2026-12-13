@@ -5,6 +5,7 @@ import { defineManifest } from "../index.js"
 import { setupManifest } from "../setup.js"
 
 import { AUTH_EMULATOR } from "./fixtures/stores.js"
+import { integrationAvailable } from "./fixtures/integration.js"
 
 async function emulatorAvailable(): Promise<boolean> {
   try {
@@ -15,7 +16,9 @@ async function emulatorAvailable(): Promise<boolean> {
   }
 }
 
-describe.skipIf(!(await emulatorAvailable()))("firebase-auth store adapter", () => {
+const available = integrationAvailable("Firebase Auth emulator", await emulatorAvailable())
+
+describe.skipIf(!available)("firebase-auth store adapter", () => {
   test("materializes and authenticates a static emulator user", async () => {
     const manifest = defineManifest((m) =>
       m.resource("member", "firebase-auth", "users", {
