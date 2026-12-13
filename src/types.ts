@@ -438,6 +438,19 @@ export function brandMarker<M extends ManifestMarker>(marker: Omit<M, typeof mar
   return marker as M
 }
 
+/**
+ * A binary value that is not valid UTF-8, normalized losslessly. Identified by
+ * its class, never by shape: JSON data with a `$binary` key stays an object
+ * and never equals a binary value. Serializes as `{ $binary: <base64> }`.
+ */
+export class BinaryValue {
+  constructor(readonly base64: string) {}
+
+  toJSON(): { $binary: string } {
+    return { $binary: this.base64 }
+  }
+}
+
 export function isManifestMarker(value: unknown): value is ManifestMarker {
   if (value === null || typeof value !== "object") return false
   if (Array.isArray(value)) return false

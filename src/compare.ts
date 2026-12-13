@@ -16,6 +16,7 @@ import type { ColumnMeta } from "./table-meta.js"
 import type { VerificationOptions } from "./stores/registry.js"
 import { isValueRuleMarker, valueRuleMembership } from "./rules.js"
 import { fail, formatValue, type VerificationFailure } from "./failure.js"
+import { BinaryValue } from "./types.js"
 
 /** Sentinel for SQL-default not-null columns: require non-null, not equality. */
 export const REQUIRE_NON_NULL = Symbol("require_non_null")
@@ -102,8 +103,11 @@ export function normalizeLeaf(value: unknown, column?: ColumnMeta): unknown {
     // become a tagged base64 value, so distinct bytes never compare equal.
     const bytes = Buffer.from(value)
     const text = bytes.toString("utf-8")
-    return Buffer.from(text, "utf-8").equals(bytes) ? text : { $binary: bytes.toString("base64") }
+    return Buffer.from(text, "utf-8").equals(bytes)
+      ? text
+      : new BinaryValue(bytes.toString("base64"))
   }
+  if (value instanceof BinaryValue) return value
   if (typeof value === "bigint") return value.toString()
 
   return value
@@ -115,7 +119,9 @@ function isPlainObjectLike(value: unknown): value is Record<string, unknown> {
     typeof value === "object" &&
     !Array.isArray(value) &&
     !(value instanceof Date) &&
-    !Buffer.isBuffer(value)
+    !Buffer.isBuffer(value) &&
+    !(value instanceof Uint8Array) &&
+    !(value instanceof BinaryValue)
   )
 }
 
@@ -276,7 +282,14 @@ export function compareCell(
     return failures
   }
 
-  if (!isDeepEqual(normalizedExpected, normalizedActual)) {
+  // Binary values compare by their bytes, and only with each other.
+  const equal =
+    normalizedExpected instanceof BinaryValue || normalizedActual instanceof BinaryValue
+      ? normalizedExpected instanceof BinaryValue &&
+        normalizedActual instanceof BinaryValue &&
+        normalizedExpected.base64 === normalizedActual.base64
+      : isDeepEqual(normalizedExpected, normalizedActual)
+  if (!equal) {
     failures.push(
       fail(
         ctx.path,

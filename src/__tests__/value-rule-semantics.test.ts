@@ -3,6 +3,7 @@ import { compareCell } from "../compare.js"
 import { normalizeObservedValue } from "../observe.js"
 import { DEFAULT_INTEGER_RANGE, sampleValueRule, valueRuleMembership } from "../rules.js"
 import { rule } from "../index.js"
+import { BinaryValue } from "../types.js"
 
 const options = {}
 
@@ -25,11 +26,35 @@ describe("binary values (#25)", () => {
     expect(compareCell("hello", Buffer.from("hello", "utf-8"), { path: "p", options })).toEqual([])
   })
 
-  test("binary observations are lossless", () => {
-    expect(normalizeObservedValue(Buffer.from([0xff]))).toEqual({ $binary: "/w==" })
-    expect(normalizeObservedValue(Buffer.from([0xff]))).not.toEqual(
-      normalizeObservedValue(Buffer.from([0xfe])),
+  test("binary observations are lossless and serialize as { $binary }", () => {
+    const observed = normalizeObservedValue(Buffer.from([0xff]))
+    expect(observed).toBeInstanceOf(BinaryValue)
+    expect(JSON.parse(JSON.stringify(observed))).toEqual({ $binary: "/w==" })
+    expect((observed as unknown as BinaryValue).base64).not.toBe(
+      (normalizeObservedValue(Buffer.from([0xfe])) as unknown as BinaryValue).base64,
     )
+  })
+
+  test("an observed binary value can be reused as the next expectation", () => {
+    const observed = normalizeObservedValue(Buffer.from([0xff, 0x00]))
+    expect(compareCell(observed, Buffer.from([0xff, 0x00]), { path: "p", options })).toEqual([])
+    expect(compareCell(observed, Buffer.from([0xff, 0x01]), { path: "p", options })).toHaveLength(1)
+  })
+
+  test("JSON data with a $binary key never equals a binary value", () => {
+    expect(
+      compareCell({ $binary: "/w==" }, Buffer.from([0xff]), { path: "p", options }),
+    ).not.toEqual([])
+    expect(
+      compareCell(
+        normalizeObservedValue(Buffer.from([0xff])),
+        { $binary: "/w==" },
+        {
+          path: "p",
+          options,
+        },
+      ),
+    ).not.toEqual([])
   })
 })
 

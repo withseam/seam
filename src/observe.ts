@@ -16,7 +16,7 @@
  */
 
 import type { ManifestCell, ManifestEntries } from "./types.js"
-import { isManifestMarker } from "./types.js"
+import { BinaryValue, isManifestMarker } from "./types.js"
 import { normalizeLeaf } from "./compare.js"
 
 function cellKey(entryKey: string, column: string): string {
@@ -25,6 +25,7 @@ function cellKey(entryKey: string, column: string): string {
 
 /** Observed value normalized for reuse inside manifest cells. */
 export function normalizeObservedValue(value: unknown): ManifestCell {
+  if (value instanceof BinaryValue) return value as never
   if (
     value instanceof Date ||
     Buffer.isBuffer(value) ||

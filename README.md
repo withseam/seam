@@ -338,7 +338,9 @@ Sampling and membership describe the same set:
   `DATETIME(0)` column rounds or truncates the fraction. `leewayMs` applies on
   top.
 - Binary values compare byte for byte. Bytes that are not valid UTF-8 are
-  observed as `{ $binary: "<base64>" }`.
+  observed as a binary value (identified by type, serialized as
+  `{ $binary: "<base64>" }`). It can be passed on as the next precondition, and
+  JSON data that merely has a `$binary` key never equals it.
 
 ## Concepts
 
