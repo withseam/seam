@@ -10,7 +10,7 @@
 import type { ResultSetHeader, RowDataPacket } from "mysql2"
 import { unique } from "remeda"
 import { getDbClient, type DbClient } from "../database.js"
-import { getTableMeta, type TableMeta } from "../table-meta.js"
+import { getTableMeta, type ColumnMeta, type TableMeta } from "../table-meta.js"
 import type { ManifestEntry, ExpectedRow } from "../types.js"
 import { entryDatabase, parseDbAddress, entryGroupKey } from "../merge.js"
 import {
@@ -124,6 +124,18 @@ async function selectRowsWhere(
   return rawRows as Record<string, unknown>[]
 }
 
+/**
+ * Auto-managed columns (auto-increment, generated, `onUpdate`, SQL default)
+ * are skipped only when the author did not declare them: a declared
+ * expectation is an oracle and is always compared. The exception is a
+ * store-assigned value (`rule.autoIncrement()`), which verification resolves
+ * to `null` while unbound and must not compare against the live value.
+ */
+function isDeclaredExpectation(row: ExpectedRow, col: string, colMeta: ColumnMeta): boolean {
+  if (!(col in row.columns)) return false
+  return !(colMeta.isAutoIncrement && row.columns[col] === null)
+}
+
 function expectedRowFailures(
   address: string,
   row: ExpectedRow,
@@ -141,7 +153,7 @@ function expectedRowFailures(
     if (col === pk) continue
     if (isDeferredRefValue(expected[col])) continue
     const colMeta = meta.columns.get(col)
-    if (colMeta && shouldSkipColumn(colMeta)) continue
+    if (colMeta && shouldSkipColumn(colMeta) && !isDeclaredExpectation(row, col, colMeta)) continue
 
     const actualValue = parseJsonColumnValue(actual[col], colMeta)
     failures.push(

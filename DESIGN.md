@@ -87,9 +87,12 @@ Vocabulary:
 
 Known fidelity gaps (inherent, documented rather than solved):
 
-- columns excluded from comparison (`shouldSkipColumn`: SQL defaults,
+- auto-managed columns the manifest does not declare (SQL defaults,
   `onUpdate`, generated) take DB defaults on insert rather than
-  app-produced values;
+  app-produced values, and are not compared. Once declared, they are
+  always compared: an explicit expectation is never skipped. Generated
+  columns are omitted from the insert even when declared, so the database
+  computes them;
 - app sessions and in-memory state are not reproduced;
 - state not modeled as a store is not reproduced.
 
