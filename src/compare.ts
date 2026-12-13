@@ -97,7 +97,13 @@ export function normalizeLeaf(value: unknown, column?: ColumnMeta): unknown {
     return `${y}-${mo}-${d} ${hh}:${mm}:${ss}`
   }
 
-  if (Buffer.isBuffer(value)) return value.toString("utf-8")
+  if (Buffer.isBuffer(value) || value instanceof Uint8Array) {
+    // Lossless: text that round-trips as UTF-8 stays a string; any other bytes
+    // become a tagged base64 value, so distinct bytes never compare equal.
+    const bytes = Buffer.from(value)
+    const text = bytes.toString("utf-8")
+    return Buffer.from(text, "utf-8").equals(bytes) ? text : { $binary: bytes.toString("base64") }
+  }
   if (typeof value === "bigint") return value.toString()
 
   return value

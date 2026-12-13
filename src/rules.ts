@@ -110,12 +110,25 @@ function sampleTimestamp(marker: GeneratedTimestampMarker): string {
   return `${localDateParts(now)} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`
 }
 
-function sampleInteger(marker: GeneratedIntegerMarker): number {
-  const min = marker.options?.min ?? 1
-  const max = marker.options?.max ?? Number.MAX_SAFE_INTEGER
+/**
+ * The one range both directions use: sampling never produces a value that
+ * membership rejects, and membership never accepts a value outside the
+ * declared (or default) domain. The default is a positive integer that fits
+ * a signed 32-bit `INT` column.
+ */
+export const DEFAULT_INTEGER_RANGE = { min: 1, max: 2_147_483_647 } as const
+
+function integerRange(marker: GeneratedIntegerMarker): { min: number; max: number } {
+  const min = marker.options?.min ?? DEFAULT_INTEGER_RANGE.min
+  const max = marker.options?.max ?? DEFAULT_INTEGER_RANGE.max
   if (!Number.isSafeInteger(min) || !Number.isSafeInteger(max) || min > max) {
     throw new Error(`[seam] invalid generated_integer range: min=${min}, max=${max}`)
   }
+  return { min, max }
+}
+
+function sampleInteger(marker: GeneratedIntegerMarker): number {
+  const { min, max } = integerRange(marker)
   return Math.floor(Math.random() * (max - min + 1)) + min
 }
 
@@ -219,8 +232,15 @@ function timestampMembership(
 
   const leewayMs = marker.leewayMs ?? 0
   const offsetMs = marker.offsetMs ?? 0
-  const windowStart = new Date(ctx.testWindow.startedAt.getTime() + offsetMs - leewayMs)
-  const windowEnd = new Date(ctx.testWindow.endedAt.getTime() + offsetMs + leewayMs)
+  // Widened to whole seconds: a DATETIME(0) column rounds or truncates the
+  // fraction, so a value written inside the window may be stored just outside
+  // its millisecond bounds.
+  const windowStart = new Date(
+    Math.floor((ctx.testWindow.startedAt.getTime() + offsetMs - leewayMs) / 1000) * 1000,
+  )
+  const windowEnd = new Date(
+    Math.ceil((ctx.testWindow.endedAt.getTime() + offsetMs + leewayMs) / 1000) * 1000,
+  )
 
   if (actualTime < windowStart || actualTime > windowEnd) {
     return `expected timestamp between ${formatTimestamp(windowStart)} and ${formatTimestamp(windowEnd)}, got ${formatValue(actual)}`
@@ -244,10 +264,9 @@ function integerMembership(marker: GeneratedIntegerMarker, actual: unknown): str
     return `expected generated integer, got ${formatValue(actual)}`
   }
 
-  const min = marker.options?.min
-  const max = marker.options?.max
-  if (min !== undefined && value < min) return `integer ${value} < min ${min}`
-  if (max !== undefined && value > max) return `integer ${value} > max ${max}`
+  const { min, max } = integerRange(marker)
+  if (value < min) return `integer ${value} < min ${min}`
+  if (value > max) return `integer ${value} > max ${max}`
   return undefined
 }
 

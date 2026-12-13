@@ -25,7 +25,12 @@ function cellKey(entryKey: string, column: string): string {
 
 /** Observed value normalized for reuse inside manifest cells. */
 export function normalizeObservedValue(value: unknown): ManifestCell {
-  if (value instanceof Date || Buffer.isBuffer(value) || typeof value === "bigint") {
+  if (
+    value instanceof Date ||
+    Buffer.isBuffer(value) ||
+    value instanceof Uint8Array ||
+    typeof value === "bigint"
+  ) {
     return normalizeLeaf(value) as ManifestCell
   }
   if (Array.isArray(value)) {

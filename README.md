@@ -329,6 +329,17 @@ inherently window-based (its set is decided by the verification test
 window). Which markers survive normalization is derived from
 `valueRules[kind].deterministic`.
 
+Sampling and membership describe the same set:
+
+- `rule.integer()` defaults to `[1, 2147483647]`, a positive integer that fits
+  a signed `INT`, in both directions. `min` / `max` override it.
+- `rule.timestamp()` widens its window to whole seconds (start floored, end
+  ceiled), so a value written inside the window passes even when a
+  `DATETIME(0)` column rounds or truncates the fraction. `leewayMs` applies on
+  top.
+- Binary values compare byte for byte. Bytes that are not valid UTF-8 are
+  observed as `{ $binary: "<base64>" }`.
+
 ## Concepts
 
 - **Entry** — `(key, store?, database?, address, columns)`. `key` is a
