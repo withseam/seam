@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test, vi } from "vitest"
 import "./fixtures/stores.js"
 import {
   defineManifest,
+  setupManifest,
   firebaseAuthStore,
   firestoreStore,
   gcsStore,
@@ -75,7 +76,7 @@ describe("stores evaluate or reject value rules, never skip them (#28)", () => {
           subject: rule.token(),
         }),
       ),
-    ).toThrow(/column "subject" does not support value rules/)
+    ).toThrow(/generated_token at "subject" is not supported/)
   })
 
   test("Firebase Auth rejects a value rule at verification with an explicit message", async () => {
@@ -93,5 +94,105 @@ describe("stores evaluate or reject value rules, never skip them (#28)", () => {
       ),
     ).rejects.toThrow(/"email" must be a literal at verification; value rules are not supported/)
     expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  test("MailPit rejects a value rule nested in segment arrays", () => {
+    expect(() =>
+      defineManifest((m) =>
+        m.resource("notice", "mailpit", "messages", {
+          to: "a@example.test",
+          subject: [["prefix-", rule.token()]] as never,
+        }),
+      ),
+    ).toThrow(/generated_token at "subject\.0\.1" is not supported/)
+  })
+
+  test("Firestore reports the nested path of a failing rule", async () => {
+    mockFetch({
+      fields: {
+        items: {
+          arrayValue: { values: [{ mapValue: { fields: { attempts: { integerValue: "7" } } } }] },
+        },
+      },
+    })
+
+    const result = await firestoreStore({
+      projectId: "demo",
+      emulatorUrl: "http://firestore.invalid",
+    }).verify(
+      "orders/o1",
+      [
+        {
+          key: "order",
+          columns: { document: { items: [{ attempts: rule.integer({ max: 5 }) }] } },
+        },
+      ],
+      options,
+    )
+
+    expect(result.failures[0]?.path).toBe("firestore:orders/o1[order].items[0].attempts")
+  })
+
+  test.each(["gcs", "firestore"])(
+    "%s rejects store-assigned markers at definition time",
+    (store) => {
+      expect(() =>
+        defineManifest((m) =>
+          store === "gcs"
+            ? m.resource("doc", "gcs", "bucket", {
+                name: "a.png",
+                content_type: rule.autoIncrement(),
+              })
+            : m.resource("doc", "firestore", "orders/o1", {
+                document: { seq: rule.autoIncrement() },
+              }),
+        ),
+      ).toThrow(/auto_increment at .* is not supported/)
+    },
+  )
+
+  test.each([
+    ["a non-string content_type", { content_type: 42 }, /"content_type" must resolve to a string/],
+    [
+      "non-canonical content_base64",
+      { content_base64: "not base64!" },
+      /"content_base64" must resolve to canonical base64/,
+    ],
+  ])("GCS setup rejects %s instead of replacing it with a default", async (_, columns, error) => {
+    const fetchSpy = mockFetch({})
+    const manifest = defineManifest((m) =>
+      m.resource("doc", "gcs", "bucket", { name: "a.png", ...columns }),
+    )
+
+    await expect(setupManifest(manifest)).rejects.toThrow(error)
+    expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  test("a GCS rule produces a valid value at setup and verifies against it", async () => {
+    const uploads: string[] = []
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input)
+      if (init?.method === "POST") {
+        uploads.push(url)
+        return new Response("{}", { status: 200 })
+      }
+      return new Response(JSON.stringify({ name: "a.png", contentType: "image/png" }), {
+        status: 200,
+      })
+    })
+    const contentType = rule.token({ setupValue: "image/png", pattern: "^image/" })
+    const manifest = defineManifest((m) =>
+      m.resource("doc", "gcs", "bucket", { name: "a.png", content_type: contentType }),
+    )
+
+    await setupManifest(manifest)
+    const verified = await gcsStore({ baseUrl: "http://127.0.0.1:4443" }).verify(
+      "bucket",
+      [{ key: "doc", columns: { name: "a.png", content_type: contentType } }],
+      options,
+    )
+
+    expect(uploads).toHaveLength(1)
+    expect(verified.failures).toEqual([])
   })
 })

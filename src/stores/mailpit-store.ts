@@ -22,7 +22,7 @@
 import { Socket } from "node:net"
 import { randomUUID } from "node:crypto"
 import type { ManifestEntry, ExpectedRow } from "../types.js"
-import { isValueRuleMarker } from "../rules.js"
+import { rejectUnsupportedMarkers } from "./cell-capabilities.js"
 import { fail, formatFailure, type VerificationFailure } from "../failure.js"
 import type { VerificationOptions, StoreAdapter, StoreVerificationResult } from "./registry.js"
 
@@ -610,13 +610,13 @@ async function mailpitVerify(
  * compared as "[object Object]".
  */
 function rejectValueRules(key: string, columns: Record<string, unknown>): void {
-  for (const [column, value] of Object.entries(columns)) {
-    if (isValueRuleMarker(value) || (Array.isArray(value) && value.some(isValueRuleMarker))) {
-      throw new Error(
-        `[seam] mailpit entry "${key}": column "${column}" does not support value rules (use a literal or ref())`,
-      )
-    }
-  }
+  rejectUnsupportedMarkers(
+    "mailpit",
+    key,
+    columns,
+    (marker) => marker.kind !== "ref",
+    "is not supported (use a literal or ref())",
+  )
 }
 
 function mailpitValidate(entry: ManifestEntry): void {

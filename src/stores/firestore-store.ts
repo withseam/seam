@@ -19,6 +19,7 @@
 import type { ManifestEntry, ExpectedRow } from "../types.js"
 import { compareCell } from "../compare.js"
 import { isValueRuleMarker } from "../rules.js"
+import { isStoreAssignedMarker, rejectUnsupportedMarkers } from "./cell-capabilities.js"
 import { fail, type VerificationFailure } from "../failure.js"
 import type { VerificationOptions, StoreAdapter, StoreVerificationResult } from "./registry.js"
 
@@ -130,7 +131,8 @@ function subsetMismatch(
   // Leaves (literals and value rules) use the shared comparator, so a rule is
   // evaluated instead of being compared as serialized JSON.
   const failure = compareCell(expected as never, actual, { path, colMeta: undefined, options })[0]
-  return failure ? `${path}: ${failure.message}` : undefined
+  // Keep the comparator's own path: it points into nested values (items[0].x).
+  return failure ? `${failure.path}: ${failure.message}` : undefined
 }
 
 async function firestoreVerify(
@@ -172,6 +174,13 @@ async function firestoreVerify(
 }
 
 function firestoreValidate(entry: ManifestEntry): void {
+  rejectUnsupportedMarkers(
+    "firestore",
+    entry.key,
+    entry.columns,
+    isStoreAssignedMarker,
+    "is not supported: Firestore documents get no store-assigned values",
+  )
   if (entry.columns.document === undefined) {
     throw new Error(`[seam] firestore entry "${entry.key}": required column "document" is missing`)
   }
