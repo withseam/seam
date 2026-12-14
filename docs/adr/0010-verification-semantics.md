@@ -14,6 +14,8 @@ The architecture review of #79, against `802298b`, found five places where the e
 
 - An inherited field that holds a reference is checked against its expression, resolved through this run's bindings or carried observations. It is never replaced by a carried literal. Carried literals stand in only for fields whose expression is not a reference.
 - **Delta dirtiness propagates.** An entry is re-verified when a new layer touches it, and also when any reference it holds, transitively, points at a field that a new layer changed.
+- **Skipped entries are read again when referenced.** Under delta depth, an entry can reference a persistent entry that is skipped. Its value is then read again at the location the precondition observed. The reference compares against the **current** value, never the carried one. A resource that no longer exists makes the reference unresolved. Without this, delta could pass a new child against a parent value the application has since changed, while full depth fails it.
+- **Only reference leaves follow their source.** In an inherited structure such as `{ code: ref(...), nonce: rule.oneOf(...) }`, only the reference leaves are re-evaluated. Every other leaf keeps the value the precondition observed. A change in a reference must not reopen its siblings: the contract did not declare a change to them.
 - **Propagation is per entry, not per field.** Changing any field of an entry re-verifies every entry that references any of its fields. For example, changing `post.status` re-verifies tags that reference only `post.id`. This verifies more than strictly necessary, never less, so it is sound. Field-level propagation would be an optimization, deferred until it is needed.
 - **Events are the exception.** An event is history: it was verified in the run that observed it, with the relations of that run. Propagation does not reach events, and an inherited event stays carried.
 - Capturing a historical value, if ever needed, will be a distinct operation. It is not supported now.
@@ -40,6 +42,7 @@ A **sandbox** is an explicit object, created with `createSandbox(name)`.
 
 - It holds the ledger of events that setups created in it, plus the event types with unaccounted writes.
 - Instances that share stores share the sandbox **object**. A name alone is not a ledger.
+- **Runs on one sandbox are serialized** across every instance that shares it, so a setup can never create events while a verification is reading them. Use separate sandboxes to run in parallel.
 - An event write is pending from before `materialize` until its location is recorded. Any failure in between taints the event type in the sandbox, and verification of that type is refused from then on.
 - Snapshots from other processes carry their own materialized events. Beyond that, events are excluded only by the window. DESIGN.md §3 lists cross-process provenance as a non-guarantee.
 

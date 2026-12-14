@@ -14,15 +14,18 @@ export interface SandboxLedger {
   readonly createdEvents: Set<string>
   /** Event types with a write that may have happened but was not recorded. */
   readonly tainted: Set<string>
-  /** Event writes in flight, per type: their outcome is not known yet. */
-  readonly pending: Map<string, number>
+  /**
+   * Runs on the sandbox, one at a time. A verification must see every event
+   * setups created, so no setup on the sandbox may interleave with it.
+   */
+  queue: Promise<unknown>
 }
 
 const ledgers = new WeakMap<Sandbox, SandboxLedger>()
 
 export function createSandbox(name: string): Sandbox {
   const sandbox: Sandbox = Object.freeze({ name })
-  ledgers.set(sandbox, { createdEvents: new Set(), tainted: new Set(), pending: new Map() })
+  ledgers.set(sandbox, { createdEvents: new Set(), tainted: new Set(), queue: Promise.resolve() })
   return sandbox
 }
 

@@ -40,13 +40,12 @@ export function createSeam(options: SeamOptions): Seam {
     clock: options.clock ?? systemClock,
     random: options.random ?? cryptoRandom,
   })
-  // Runs of one instance never overlap. Across instances on one sandbox, a
-  // verification refuses event types a setup is still writing (the ledger's
-  // pending counts).
-  let queue: Promise<unknown> = Promise.resolve()
+  // Runs on one sandbox never overlap, across every instance that shares it
+  // (ADR 0010 §4). Use separate sandboxes to run in parallel.
+  const ledger = env.ledger
   const serial = <T>(run: () => Promise<T>): Promise<T> => {
-    const next = queue.then(run, run)
-    queue = next.catch(() => undefined)
+    const next = ledger.queue.then(run, run)
+    ledger.queue = next.catch(() => undefined)
     return next
   }
   return Object.freeze({

@@ -61,6 +61,12 @@ export interface Plan {
   readonly pins: ReadonlyMap<string, Located>
   /** Locations held by skipped entries. */
   readonly reserved: ReadonlySet<string>
+  /**
+   * Skipped persistent entries that a verified entry or a constraint
+   * references: read again at their location, so references see the current
+   * state (ADR 0010 §1).
+   */
+  readonly refresh: readonly string[]
   readonly removals: readonly (readonly [string, RemovalDef])[]
   /** Event locations that are never evidence. */
   readonly excludedEvents: ReadonlySet<string>
@@ -306,6 +312,7 @@ export function makePlan(env: PlanEnvironment, manifest: Manifest, purpose: Purp
       ),
       pins,
       reserved: new Set<string>(),
+      refresh: [],
       // A fresh fixture: a removed entry is simply not constructed.
       removals: [],
       // Setup's own events are the subject of its check.
@@ -395,10 +402,9 @@ export function makePlan(env: PlanEnvironment, manifest: Manifest, purpose: Purp
     const observed = carried(entry.key)
     for (const [field, def] of entry.fields) {
       const fact = own(observed?.fields, field)
-      const live = refsOf(def.expr).length > 0
       fields.set(
         field,
-        def.layer <= preconditionLayer && fact && !live ? new Literal(fact.value) : def.expr,
+        def.layer <= preconditionLayer && fact ? carry(def.expr, fact.value) : def.expr,
       )
     }
     expected.set(entry.key, fields)
@@ -417,6 +423,20 @@ export function makePlan(env: PlanEnvironment, manifest: Manifest, purpose: Purp
       const entry = carried(key)!
       return locate(entry.store, entry.resource, specOf(env, entry), entry.location!).id
     }),
+  )
+
+  // References from verified entries or constraints into skipped persistent
+  // entries read those entries' current values; events are history.
+  const referenced = new Set(
+    [
+      ...[...expected.values()].flatMap((fields) => [...fields.values()]),
+      ...manifest.constraints.flatMap((c) => [...c.where.values()]),
+    ]
+      .flatMap(refsOf)
+      .map((ref) => ref.entry),
+  )
+  const refresh = skipped.filter(
+    (key) => referenced.has(key) && !isEventType(manifest.entries.get(key)!),
   )
 
   // Removals newer than the precondition are transitions, checked where the
@@ -459,11 +479,6 @@ export function makePlan(env: PlanEnvironment, manifest: Manifest, purpose: Purp
         `[seam] a setup in this sandbox may have created ${used.store}.${used.resource} events it could not record; their verification is refused`,
       )
     }
-    if ((env.ledger.pending.get(type) ?? 0) > 0) {
-      throw new Error(
-        `[seam] a setup in this sandbox is writing ${used.store}.${used.resource} events; verify after it finishes`,
-      )
-    }
   }
 
   const excludedEvents = new Set([
@@ -485,10 +500,42 @@ export function makePlan(env: PlanEnvironment, manifest: Manifest, purpose: Purp
     expected,
     pins,
     reserved,
+    refresh,
     removals,
     excludedEvents,
     isEvent: isEventType,
   })
+}
+
+/**
+ * An inherited expression with its observed value. A reference stays live
+ * (ADR 0010 §1); every other leaf, including leaves beside a reference in the
+ * same structure, keeps the value the precondition observed.
+ */
+function carry(expr: Expr, observed: SeamValue): Expr {
+  if (expr instanceof RefExpr) return expr
+  if (refsOf(expr).length === 0) return new Literal(observed)
+  if (expr instanceof ObjectExpr && valueKind(observed) === "object") {
+    const object = observed as SeamObject
+    return new ObjectExpr(
+      Object.fromEntries(
+        Object.entries(expr.fields).map(([key, item]) => [
+          key,
+          Object.hasOwn(object, key) ? carry(item, object[key]!) : item,
+        ]),
+      ),
+    )
+  }
+  if (
+    expr instanceof ArrayExpr &&
+    Array.isArray(observed) &&
+    observed.length === expr.items.length
+  ) {
+    const list = observed as readonly SeamValue[]
+    return new ArrayExpr(expr.items.map((item, i) => carry(item, list[i]!)))
+  }
+  // The observed value no longer has the declared shape: check the expression.
+  return expr
 }
 
 export type { ConstraintDef }

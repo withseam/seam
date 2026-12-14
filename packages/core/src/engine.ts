@@ -134,16 +134,41 @@ async function decide(env: RunEnvironment, plan: Plan, now: Instant): Promise<De
     bound.delete(key)
   }
 
+  // Skipped persistent entries that something references are read again at
+  // their location: references see the current state (ADR 0010 §1).
+  const refreshed = new Map<string, Record_ | undefined>()
+  for (const key of plan.refresh) {
+    const prior = carried(key)!
+    const entry = manifest.entries.get(key)!
+    const at = locate(entry.store, entry.resource, specOf(env, entry), prior.location!)
+    refreshed.set(
+      key,
+      (await fetch(env, plan, entry.store, entry.resource, [at.location])).get(at.id)?.record,
+    )
+  }
+
   /** References resolve through observations only, from a fixed view. */
   const resolve = (expr: Expr, path: string, from: View): Resolved => {
     if (expr instanceof RefExpr) {
       const inRun = from.bound.get(expr.entry)
       const value = inRun
         ? own(inRun.record, expr.field)
-        : skipped.has(expr.entry)
-          ? own(carried(expr.entry)?.fields, expr.field)?.value
-          : undefined
+        : refreshed.has(expr.entry)
+          ? own(refreshed.get(expr.entry), expr.field)
+          : skipped.has(expr.entry)
+            ? own(carried(expr.entry)?.fields, expr.field)?.value
+            : undefined
       if (value !== undefined) return { ok: true, expr: new Literal(value) }
+      if (refreshed.has(expr.entry) && refreshed.get(expr.entry) === undefined) {
+        return {
+          ok: false,
+          failure: failure(
+            path,
+            "unresolved",
+            `ref("${expr.entry}", "${expr.field}"): "${expr.entry}" no longer exists at its location`,
+          ),
+        }
+      }
       if (from.unbound.has(expr.entry)) {
         return {
           ok: false,
@@ -726,7 +751,6 @@ export async function setup(env: RunEnvironment, manifest: Manifest): Promise<Sn
       // An event write is pending until its location is recorded; any failure
       // in between taints the type in the sandbox (ADR 0010 §4).
       const eventType = spec.kind === "event" ? typeKey(entry) : undefined
-      if (eventType) env.ledger.pending.set(eventType, (env.ledger.pending.get(eventType) ?? 0) + 1)
       let stored: Record_
       let located: Located
       try {
@@ -737,8 +761,6 @@ export async function setup(env: RunEnvironment, manifest: Manifest): Promise<Sn
       } catch (error) {
         if (eventType) env.ledger.tainted.add(eventType)
         throw error
-      } finally {
-        if (eventType) env.ledger.pending.set(eventType, env.ledger.pending.get(eventType)! - 1)
       }
       materialized.set(entry.key, {
         outcome: "materialized",

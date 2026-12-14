@@ -348,6 +348,10 @@ is an error. It is never silently omitted.
 - **References are live relations** (ADR 0010 §1). A field holding a
   reference is always checked against the referenced value in this run, never
   against a carried literal.
+  - A skipped persistent entry that something references is read again at its
+    location.
+  - In an inherited structure, only the reference leaves are re-evaluated;
+    their siblings keep the values the precondition observed.
 - A located persistent entry keeps its identity (ADR 0010 §2). When it is
   verified again, only the location the precondition observed can satisfy it.
   A look-alike the application inserted never passes as an update.
@@ -495,6 +499,8 @@ An instance belongs to a **sandbox**, created with `createSandbox(name)`.
   outcome is unknown (ADR 0010 §4).
 - Instances that share stores share the sandbox object; a name alone is not a
   ledger.
+- Runs on one sandbox are serialized across those instances. Use separate
+  sandboxes to run in parallel.
 - By default every instance has its own sandbox. A connection guard
   (an allow-list of hosts or databases) protects against seeding a non-test
   database.
