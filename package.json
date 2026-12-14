@@ -51,8 +51,10 @@
   },
   "devDependencies": {
     "@types/node": "^25.5.0",
+    "@types/pg": "^8.23.1",
     "drizzle-orm": "^0.45.2",
     "mysql2": "^3.26.6",
+    "pg": "^8.23.1",
     "typescript": "7.0.2",
     "vitest": "5.1.2"
   },

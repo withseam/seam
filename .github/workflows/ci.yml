@@ -33,6 +33,18 @@ jobs:
           --health-interval=5s
           --health-timeout=5s
           --health-retries=30
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: seam_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
       mailpit:
         image: axllent/mailpit
         ports:
@@ -40,6 +52,7 @@ jobs:
           - 1025:1025
     env:
       SEAM_TEST_MYSQL_URL: mysql://root@127.0.0.1:3306/drizzle_seam_test
+      SEAM_TEST_POSTGRES_URL: postgres://postgres:postgres@127.0.0.1:5432/seam_test
       # An unreachable emulator fails the run instead of skipping its suite.
       SEAM_REQUIRE_INTEGRATION: "1"
     steps:

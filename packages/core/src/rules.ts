@@ -36,7 +36,22 @@ export interface RuleContext {
  */
 export interface TimePrecision {
   readonly nanos: bigint
-  readonly mode: RoundingMode
+  /**
+   * `either`: the store truncates some writes and rounds others. MySQL rounds
+   * fractional values the application writes, but truncates values its own
+   * clock fills in (CURRENT_TIMESTAMP), so a stored value may be either.
+   */
+  readonly mode: RoundingMode | "either"
+}
+
+/** The stored forms an instant can take, as a range: lowest and highest. */
+function storedRange(at: Instant, precision: TimePrecision | undefined): [Instant, Instant] {
+  if (!precision) return [at, at]
+  const floor = at.quantize(precision.nanos, "truncate")
+  const round = at.quantize(precision.nanos, "round")
+  if (precision.mode === "truncate") return [floor, floor]
+  if (precision.mode === "round") return [round, round]
+  return [floor, round]
 }
 
 export type RuleVerdict = { readonly ok: true } | { readonly ok: false; readonly reason: string }
@@ -182,16 +197,12 @@ function instantInWindow(): Rule<Instant> {
     // With a window, its start; without one (setup), the run's reference
     // time. Mapped with the store's precision, as the store would keep it, so
     // the sample is a member under every precision and rounding mode.
-    sample: ({ now, window, precision }) => {
-      const at = window?.start ?? now
-      return precision ? at.quantize(precision.nanos, precision.mode) : at
-    },
+    sample: ({ now, window, precision }) => storedRange(window?.start ?? now, precision)[0],
     member: (value, { window, precision }) => {
       const instant = value as Instant
-      const start = precision
-        ? window!.start.quantize(precision.nanos, precision.mode)
-        : window!.start
-      const end = precision ? window!.end.quantize(precision.nanos, precision.mode) : window!.end
+      // Every stored form of every instant in the window is a member.
+      const start = storedRange(window!.start, precision)[0]
+      const end = storedRange(window!.end, precision)[1]
       return instant.compare(start) >= 0 && instant.compare(end) <= 0
         ? OK
         : no(`expected an instant in [${start}, ${end}], got ${instant}`)

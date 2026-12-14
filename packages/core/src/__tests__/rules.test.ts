@@ -188,4 +188,21 @@ describe("rules are defined once (ADR 0003)", () => {
     expect(r.sample!(c).toString()).toBe("2026-06-01T10:00:01Z")
     expect(evaluateMembership(r, r.sample!(c), c).ok).toBe(true)
   })
+
+  test("with mode either, both the truncated and the rounded stored forms are members", () => {
+    const r = rules.instantInWindow()
+    const precision = { nanos: 1_000_000_000n, mode: "either" } as const
+    const w = {
+      start: Instant.parse("2026-06-01T10:00:00.600Z"),
+      end: Instant.parse("2026-06-01T10:00:05.600Z"),
+    }
+    const c = ctx(0, { window: w, precision })
+    for (const text of ["2026-06-01T10:00:00Z", "2026-06-01T10:00:01Z", "2026-06-01T10:00:06Z"]) {
+      expect(evaluateMembership(r, Instant.parse(text), c).ok, text).toBe(true)
+    }
+    for (const text of ["2026-06-01T09:59:59Z", "2026-06-01T10:00:07Z"]) {
+      expect(evaluateMembership(r, Instant.parse(text), c).ok, text).toBe(false)
+    }
+    expect(evaluateMembership(r, r.sample!(c), c).ok).toBe(true)
+  })
 })
