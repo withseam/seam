@@ -68,6 +68,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm run typecheck
+      - run: pnpm run typecost
       - run: pnpm run build
       - name: Wait for emulators
         run: |
