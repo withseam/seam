@@ -19,7 +19,7 @@ drizzle-seam inferred everything from direct `ref()` columns: the locator, the c
 - **Reference:** `ref(entry, field)` resolves only through observations: bound in an earlier stratum of this run, or carried over from the precondition. Never through declarations.
 - **Scope:** `complete(resource, where)` and `absent(resource, where)` are explicit.
 - **Verification**, per stratum and per resource type:
-  - one bipartite matching over all entries and unbound candidates (Hopcroft–Karp);
+  - one bipartite matching over the stratum's entries plus the entries of the same type left unbound by earlier strata, against resources not reserved (Hopcroft–Karp). A resource is reserved when it is bound in this run, or carried as the location of an entry skipped under delta depth;
   - an entry is bound only through edges common to every maximum matching (#11);
   - completeness and absence are post-conditions checked after all strata.
 - Unsupported combinations are rejected explicitly. Examples: a scope predicate that depends on an unbound entry, or an entry without any locator.

@@ -28,8 +28,11 @@ is used in two directions:
   **observations** that later scenarios can reference, across stores.
 
 Because the fixture a later scenario starts from comes from the same contract
-an earlier scenario verified, fixtures cannot silently drift from what the
-application really writes.
+an earlier scenario verified, the contract cannot silently drift from what the
+application really writes. A fixture satisfies that contract, but it is not
+necessarily a state the application itself would produce. A rule can accept
+values the application never writes, and setup picks one of them
+([DESIGN.md](./DESIGN.md) §3).
 
 Seam is not an ORM, a test runner or an environment provisioner. It works next
 to Testcontainers, Playwright, Vitest, ORMs, emulators and mock servers, and its

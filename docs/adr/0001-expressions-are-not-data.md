@@ -16,7 +16,7 @@ A later brand fixed recognition at runtime, but left the type level inconsistent
 
 - A manifest is an intermediate representation of `Expr` nodes: `Literal`, `RuleExpr`, `RefExpr`, `GeneratedExpr`, `ObjectExpr`, `ArrayExpr`.
 - The DSL converts user input to `Expr` once, at the boundary. Builder results are `Expr` instances. Every other value becomes a `Literal`.
-- `Expr` is recognized by class (`instanceof`), and the same class is its TypeScript type.
+- `Expr` is recognized by class (`instanceof`), and the same class is its TypeScript type. The class has a private member, so the type is nominal: a spread copy or a hand-written object is not assignable to it.
 - Observations are `SeamValue`s and never become `Expr` by parsing.
 - Structures containing expressions are explicit (`seam.object`, `seam.array`).
 

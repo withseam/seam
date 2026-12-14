@@ -13,9 +13,10 @@ drizzle-seam returned observations in the manifest's own shape. That caused:
 
 ## Decision
 
-- A run returns an immutable `Snapshot`: `runId`, `lineage`, `state`, and per entry an outcome (`materialized`, `verified`, `failed`, `unbound`, `skipped`) plus fields with provenance (`materialized`, `observed`, `carried`).
+- A run returns an immutable `Snapshot`: `runId`, `passed`, `lineage`, `state`, and per entry an outcome (`materialized`, `verified`, `failed`, `unbound`), the run that established it, and fields with provenance (`materialized`, `observed`, `carried`).
+- Skipping is not an outcome. A skipped entry keeps its earlier outcome and run, and the run report lists it as skipped. An unbound inherited entry is always verified again.
 - Failed entries carry no values. Unbound fields are absent: an unbound field is not `null`.
-- `verify` checks the precondition's lineage.
+- `verify` accepts a precondition only when it passed, has the same lineage, and belongs to the verified state or one of its ancestors. A sibling's snapshot is rejected.
 - Inherited fields compare against carried observations only when the current layer did not rewrite them.
 
 ## Consequences

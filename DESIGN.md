@@ -131,9 +131,10 @@ shape. Seam separates them by type (ADR 0001).
 - Observations are **values**, not expressions. They enter a manifest
   evaluation only through the explicit inheritance rule (§9), never by being
   parsed as declarations.
-- Expressions are identified by class (`instanceof`), and their TypeScript type
-  is the same class. Runtime and type-level identity therefore agree. A spread
-  copy is a plain object in both worlds, and it is data.
+- Expressions are identified by class (`instanceof`). Their TypeScript type is
+  the same class, made nominal by a private member, so a structurally similar
+  object is not assignable to it. Runtime and type-level identity therefore
+  agree. A spread copy is a plain object in both worlds, and it is data.
 - Structures that contain expressions are explicit (`seam.object({...})`,
   `seam.array([...])`). This keeps the field types shallow (`T | Expr<T>`),
   which is what keeps type checking cheap (ADR 0007).
@@ -226,13 +227,19 @@ Three independent concepts (ADR 0004):
    2. Ask the adapter for candidates: the union of the entries' pushed-down
       equality predicates and the predicates of scopes that touch this resource
       type.
-   3. Build a bipartite graph between entries and candidates not yet bound in
-      this run. An edge means the candidate satisfies every constraint of the
-      entry.
-   4. Require a matching that covers all entries (Hopcroft–Karp). An entry is
-      **bound** only through an edge that belongs to every maximum matching,
-      found with the alternating-path test. Other entries are verified, since a
-      matching exists, but stay **unbound**.
+   3. Build a bipartite graph. Its entries are this stratum's entries of the
+      resource type **plus every entry of that type left unbound by an earlier
+      stratum** (their constraints are already concrete). Its candidates are
+      the resources not reserved: a resource is reserved when it is bound in
+      this run or is the carried location of an entry skipped by the policy.
+      An edge means the candidate satisfies every constraint of the entry.
+   4. Require a matching that covers all those entries (Hopcroft–Karp). An
+      entry is **bound** only through an edge that belongs to every maximum
+      matching, found with the alternating-path test. Other entries are
+      verified, since a matching exists, but stay **unbound**. Because
+      unbound entries re-enter every later matching of their type, the final
+      assignment stays injective across strata: three entries can never pass
+      against two resources.
 3. **After all strata**, check each complete scope: every resource satisfying
    the scope predicate must be bound to an entry of that scope, or belong to an
    unbound group whose size accounts for it. Check each absence constraint.
@@ -271,8 +278,23 @@ is an error. It is never silently omitted.
   against its expression. The current layer always wins, so an old observation
   can never hide a new expectation.
 - Delta depth (an explicit policy) verifies only the current layer's entries.
-  Inherited entries are reported as **skipped** and keep their precondition
-  observations unchanged.
+  An inherited entry is skipped only when the precondition located it. Its
+  location is then reserved, so no new entry can claim that resource, and
+  its snapshot entry is carried unchanged, with its original outcome and run.
+  An inherited entry the precondition did not locate (unbound) is verified
+  again even under delta depth.
+
+**Preconditions.** A precondition is valid only if all of the following hold:
+
+- it is a snapshot of a run that passed;
+- it has the same lineage;
+- its state is the verified state itself or one of its ancestors.
+
+A sibling's snapshot is rejected: it may hold observations of a contract the
+verified state does not inherit. When the precondition's state is an ancestor
+further up than the parent, only fields written at or above the
+precondition's state compare against its observations. Fields written by
+intermediate layers compare against their expressions.
 
 ## 10. Observations and snapshots
 
@@ -281,12 +303,14 @@ A snapshot is the only thing that crosses from one run to the next (ADR 0005):
 ```ts
 interface Snapshot {
   runId: string
+  passed: boolean
   lineage: LineageId // the state family (root manifest identity)
   state: string // the state it was produced for
   entries: Record<EntryKey, EntryObservation>
 }
 interface EntryObservation {
-  outcome: "materialized" | "verified" | "failed" | "unbound" | "skipped"
+  outcome: "materialized" | "verified" | "failed" | "unbound"
+  run: string // the run that established this outcome (earlier for carried entries)
   location?: Location // where the resource is, when known
   fields: Record<Field, { value: SeamValue; provenance: "materialized" | "observed" | "carried" }>
 }
@@ -295,8 +319,12 @@ interface EntryObservation {
 - Failed entries carry their outcome and no field values.
 - Unbound entries carry no values for unidentified fields. An unbound value is
   the absence of an observation, distinct from a literal `null`.
-- `verify(state, { precondition })` checks the snapshot's lineage. Refs to
-  failed or unbound entries fail explicitly in any later run.
+- An entry skipped by a policy keeps its earlier outcome and `run`. The run's
+  report lists it as skipped. Skipping is never an outcome of its own, so a
+  later run can always tell a skipped verified entry from an unbound one.
+- `verify(state, { precondition })` validates the precondition (§9). A failed
+  run's snapshot is returned for diagnosis, but it is never accepted as a
+  precondition. Refs to unbound entries fail explicitly in any later run.
 - Snapshots are immutable values. Run-local mutable state lives in the run
   context and never in the definition.
 
