@@ -26,11 +26,11 @@ import {
 import type { EntryDef, State } from "./state.js"
 import type { Filter, Record_, ResourceSpec, StoreAdapter } from "./store.js"
 import {
+  Instant,
   formatValue,
   toSeamValue,
   valueEquals,
   valueKind,
-  type Instant,
   type SeamObject,
   type SeamValue,
 } from "./values.js"
@@ -41,6 +41,11 @@ export interface RunEnvironment {
   readonly stores: Readonly<Record<string, StoreAdapter>>
   readonly clock: Clock
   readonly random: Random
+  /**
+   * Locations of events this instance's setups created. They are never
+   * evidence, even when no precondition records them.
+   */
+  readonly materializedEvents: Set<string>
 }
 
 export interface VerifyOptions {
@@ -84,8 +89,18 @@ function specOf(env: RunEnvironment, entry: { store: string; resource: string })
 function bind(env: RunEnvironment, state: State): void {
   const entries = [...state.entries.values(), ...[...state.removals.values()].map((r) => r.entry)]
   const byKey = new Map(entries.map((entry) => [entry.key, entry]))
+  for (const [key, removal] of state.removals) {
+    if (specOf(env, removal.entry).kind === "event") {
+      throw new Error(`[seam] "${key}" is an event: an event that happened cannot be removed`)
+    }
+  }
   for (const entry of entries) {
     const spec = specOf(env, entry)
+    if (spec.kind === "event" && !spec.occurredAt) {
+      throw new Error(
+        `[seam] ${entry.store}.${entry.resource} is an event type without an occurredAt field`,
+      )
+    }
     for (const [field, def] of entry.fields) {
       const path = `${entry.key}.${field}`
       rejectNestedGenerated(def.expr, path, true)
@@ -358,6 +373,11 @@ export async function setup(env: RunEnvironment, state: State): Promise<Snapshot
         await env.stores[entry.store]!.materialize(entry.resource, values),
         `${entry.key} (stored)`,
       ) as Record_
+      if (spec.kind === "event") {
+        env.materializedEvents.add(
+          locationId(entry.store, entry.resource, locationOf(spec, stored)),
+        )
+      }
       entries.set(entry.key, {
         outcome: "materialized",
         run: id,
@@ -489,8 +509,28 @@ export async function verify(
   // Which entries to verify.
   const all = [...state.entries.values()]
   const isNew = (entry: EntryDef) => entry.touched.some((layer) => layer > preconditionLayer)
-  const toVerify = all.filter((entry) => depth === "full" || isNew(entry) || !located(entry.key))
+  const isEvent = (e: { store: string; resource: string }) =>
+    !selfCheck && specOf(env, e).kind === "event"
+  // An event happened in the run that observed it: an inherited event is
+  // carried, never verified again, whatever the depth.
+  for (const entry of all) {
+    if (isEvent(entry) && !isNew(entry) && !located(entry.key)) {
+      throw new Error(
+        `[seam] event "${entry.key}" is inherited, but no precondition observed it; verify the state that adds it first`,
+      )
+    }
+  }
+  const toVerify = all.filter((entry) =>
+    isEvent(entry) ? isNew(entry) : depth === "full" || isNew(entry) || !located(entry.key),
+  )
   const skipped = all.filter((entry) => !toVerify.includes(entry)).map((entry) => entry.key)
+  // Events setup created are never evidence that the application produced them.
+  const createdBySetup = new Set([
+    ...env.materializedEvents,
+    ...Object.values(precondition?.entries ?? {})
+      .filter((e) => e.outcome === "materialized" && e.location && isEvent(e))
+      .map((e) => locationId(e.store, e.resource, e.location!)),
+  ])
 
   // Expected expressions: fields written at or above the precondition's
   // state compare against its observations; newer layers win.
@@ -531,6 +571,11 @@ export async function verify(
   if (windowNeeded && !options.window) {
     throw new Error(`[seam] a rule in "${state.name}" judges time; pass { window } to verify()`)
   }
+  if (!options.window && (toVerify.some(isEvent) || state.constraints.some(isEvent))) {
+    throw new Error(
+      `[seam] "${state.name}" verifies events, which must occur during the run; pass { window } to verify()`,
+    )
+  }
 
   const now = internal.now ?? env.clock.now()
   const ruleContext = (spec: ResourceSpec, field: string): RuleContext => ({
@@ -540,11 +585,31 @@ export async function verify(
     precision: spec.precision?.[field],
   })
 
-  /** Discovery, with every record copied so the run never shares adapter-owned values. */
-  const discover = async (store: string, resource: string, filters: readonly Filter[]) =>
-    (await env.stores[store]!.discover(resource, filters)).map(
+  /**
+   * Discovery through one gate. Every record is copied, so the run never
+   * shares adapter-owned values. For events, only those that occurred inside
+   * the window (at the store's precision) and that setup did not create.
+   */
+  const discover = async (store: string, resource: string, filters: readonly Filter[]) => {
+    const records = (await env.stores[store]!.discover(resource, filters)).map(
       (record) => toSeamValue(record, `${store}.${resource}`) as Record_,
     )
+    if (!isEvent({ store, resource })) return records
+    const spec = specOf(env, { store, resource })
+    const window = options.window!
+    const precision = spec.precision?.[spec.occurredAt!]
+    const start = precision ? window.start.quantize(precision.nanos, "truncate") : window.start
+    const end = precision ? window.end.quantize(precision.nanos, "round") : window.end
+    return records.filter((record) => {
+      const at = record[spec.occurredAt!]
+      return (
+        at instanceof Instant &&
+        at.compare(start) >= 0 &&
+        at.compare(end) <= 0 &&
+        !createdBySetup.has(locationId(store, resource, locationOf(spec, record)))
+      )
+    })
+  }
 
   const failures: Failure[] = []
   const bound = new Map<string, Record_>() // entry -> resource record

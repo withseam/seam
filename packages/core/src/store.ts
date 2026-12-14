@@ -22,6 +22,15 @@ export interface ResourceSpec {
    * literals, rules or references of another type, before any I/O.
    */
   readonly fields?: Readonly<Record<string, FieldSpec>>
+  /**
+   * `persistent` (default): state that setup can reconstruct and verification
+   * reads as it is now. `event`: something that happened (a sent message, a
+   * published event). An event satisfies a verification only if it occurred
+   * inside the run's window and setup did not create it.
+   */
+  readonly kind?: "persistent" | "event"
+  /** For events: the field holding when the event occurred (an instant). */
+  readonly occurredAt?: string
 }
 
 /** `json` accepts any JSON value: null, booleans, strings, numbers, objects, arrays. */

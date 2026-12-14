@@ -34,6 +34,7 @@ export function createSeam(options: SeamOptions): Seam {
     stores: Object.freeze({ ...options.stores }),
     clock: options.clock ?? systemClock,
     random: options.random ?? cryptoRandom,
+    materializedEvents: new Set<string>(),
   })
   return Object.freeze({
     setup: (state: State) => setup(env, state),
