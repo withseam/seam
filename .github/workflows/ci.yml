@@ -45,7 +45,12 @@ jobs:
           --health-interval=5s
           --health-timeout=5s
           --health-retries=30
+      mailpit:
+        image: axllent/mailpit:v1.34
+        ports:
+          - 8025:8025
     env:
+      SEAM_TEST_MAILPIT_URL: http://127.0.0.1:8025
       SEAM_TEST_MYSQL_URL: mysql://root@127.0.0.1:3306/seam_test
       SEAM_TEST_POSTGRES_URL: postgres://postgres:postgres@127.0.0.1:5432/seam_test
       # A missing database or emulator fails the run instead of skipping its suite.
