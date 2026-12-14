@@ -179,9 +179,13 @@ function instantInWindow(): Rule<Instant> {
     id: "instantInWindow",
     valueType: "instant",
     needsWindow: true,
-    // With a window, its start is a member under every precision and
-    // rounding mode; without one (setup), the run's reference time.
-    sample: ({ now, window }) => window?.start ?? now,
+    // With a window, its start; without one (setup), the run's reference
+    // time. Mapped with the store's precision, as the store would keep it, so
+    // the sample is a member under every precision and rounding mode.
+    sample: ({ now, window, precision }) => {
+      const at = window?.start ?? now
+      return precision ? at.quantize(precision.nanos, precision.mode) : at
+    },
     member: (value, { window, precision }) => {
       const instant = value as Instant
       const start = precision

@@ -7,7 +7,7 @@
  */
 
 import type { Rule } from "./rules.js"
-import { toSeamValue, type SeamValue } from "./values.js"
+import { toSeamValue, type Bytes, type Instant, type SeamValue } from "./values.js"
 
 export abstract class Expr<T = SeamValue> {
   /** Phantom: the value type the expression evaluates to. */
@@ -112,8 +112,21 @@ export function refsOf(expr: Expr): RefExpr[] {
   return []
 }
 
-/** The value type of a member: an expression's value type, or the literal's own type (one level). */
-export type MemberValue<X> = X extends Expr<infer V> ? V : X
+/**
+ * The value type a member normalizes to (one level): an expression's value
+ * type, `Instant` for a `Date`, `Bytes` for a `Uint8Array`, the literal's own
+ * type when it already is a `SeamValue`, and `SeamValue` otherwise.
+ */
+export type MemberValue<X> =
+  X extends Expr<infer V>
+    ? V
+    : X extends Date
+      ? Instant
+      : X extends Uint8Array
+        ? Bytes
+        : X extends SeamValue
+          ? X
+          : SeamValue
 
 /** Builders for the DSL. */
 export const expr = {

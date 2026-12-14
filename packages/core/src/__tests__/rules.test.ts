@@ -169,10 +169,23 @@ describe("rules are defined once (ADR 0003)", () => {
       expect(evaluateMembership(r, r.sample!(c), c).ok).toBe(true)
       for (const mode of ["truncate", "round"] as const) {
         const p = ctx(0, { now: at, precision: { nanos: 1_000_000_000n, mode } })
-        expect(evaluateMembership(r, r.sample!(p).quantize(1_000_000_000n, mode), p).ok).toBe(true)
+        expect(evaluateMembership(r, r.sample!(p), p).ok).toBe(true)
       }
     }
     // Without a window (setup), the run's reference time.
     expect(r.sample!({ now: early, random: seededRandom(0) })).toBe(early)
+  })
+
+  test("with rounding, the sampled value itself is a member, not only its stored form", () => {
+    const r = rules.instantInWindow()
+    const c = ctx(0, {
+      window: {
+        start: Instant.parse("2026-06-01T10:00:00.600Z"),
+        end: Instant.parse("2026-06-01T10:00:01.100Z"),
+      },
+      precision: { nanos: 1_000_000_000n, mode: "round" },
+    })
+    expect(r.sample!(c).toString()).toBe("2026-06-01T10:00:01Z")
+    expect(evaluateMembership(r, r.sample!(c), c).ok).toBe(true)
   })
 })

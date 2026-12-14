@@ -12,6 +12,7 @@ import {
   toExpr,
   toSeamValue,
   valueEquals,
+  type Bytes,
   type Rule,
   type SeamValue,
 } from "../index.js"
@@ -147,5 +148,12 @@ if (false) {
   const wrong: Expr<{ readonly name: number }> = expr.object({
     name: expr.ref<string>("a", "name"),
   })
-  void [typed, list, wrong]
+  // Members normalize: a Date is an Instant, a Uint8Array is Bytes.
+  const normalized: Expr<{ readonly at: Instant; readonly blob: Bytes }> = expr.object({
+    at: new Date(0),
+    blob: new Uint8Array([1]),
+  })
+  refsOf(expr.object({ at: new Date(0) }))
+  refsOf(expr.array([new Uint8Array([1])]))
+  void [typed, list, wrong, normalized]
 }
