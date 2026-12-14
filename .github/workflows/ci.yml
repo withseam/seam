@@ -51,12 +51,19 @@ jobs:
           - 8025:8025
     env:
       SEAM_TEST_MAILPIT_URL: http://127.0.0.1:8025
+      SEAM_TEST_GCS_URL: http://127.0.0.1:4443
       SEAM_TEST_MYSQL_URL: mysql://root@127.0.0.1:3306/seam_test
       SEAM_TEST_POSTGRES_URL: postgres://postgres:postgres@127.0.0.1:5432/seam_test
       # A missing database or emulator fails the run instead of skipping its suite.
       SEAM_REQUIRE_INTEGRATION: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Service containers cannot pass command arguments, and fake-gcs-server
+      # needs `-scheme http`.
+      - name: Start fake-gcs-server
+        run: >-
+          docker run -d --name fake-gcs -p 4443:4443
+          fsouza/fake-gcs-server:1.56.1 -scheme http -public-host 127.0.0.1:4443
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 12.29.0
@@ -67,4 +74,12 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run typecheck
       - run: pnpm run typecost
+      - name: Wait for fake-gcs-server
+        run: |
+          for i in $(seq 1 60); do
+            curl -sf http://127.0.0.1:4443/storage/v1/b >/dev/null && exit 0
+            sleep 1
+          done
+          echo "fake-gcs-server did not become ready"
+          exit 1
       - run: pnpm run test

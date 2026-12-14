@@ -1,0 +1,14 @@
+{
+  "name": "seam-gcs",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Seam store adapter for Google Cloud Storage objects (JSON API; works with fake-gcs-server).",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "seam-core": "workspace:*"
+  }
+}
