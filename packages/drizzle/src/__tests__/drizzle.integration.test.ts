@@ -1,0 +1,126 @@
+import { afterAll, beforeAll, describe, expect, test } from "vitest"
+import * as my from "drizzle-orm/mysql-core"
+import * as pg from "drizzle-orm/pg-core"
+import { createSeam, defineState, expr } from "seam-core"
+import { sqlStore, type Dialect, type SqlTable } from "seam-sql"
+import { databases, required } from "../../../sql/src/__tests__/dialects.js"
+import { drizzleTables } from "../index.js"
+
+const bytea = pg.customType<{ data: Buffer }>({ dataType: () => "bytea" })
+
+// The fixture schema of the SQL suite, written as Drizzle tables.
+const mysqlSchema = (() => {
+  const authors = my.mysqlTable("authors", {
+    id: my.bigint("id", { mode: "bigint" }).autoincrement().primaryKey(),
+    name: my.varchar("name", { length: 100 }).notNull(),
+    balance: my.decimal("balance", { precision: 12, scale: 2 }).notNull().default("0"),
+    avatar: my.varbinary("avatar", { length: 64 }),
+    profile: my.json("profile"),
+    birthday: my.date("birthday", { mode: "string" }),
+    last_seen: my.datetime("last_seen", { fsp: 3 }),
+    created_at: my.timestamp("created_at", { fsp: 0 }).notNull().defaultNow(),
+    big: my.bigint("big", { mode: "bigint" }),
+    active: my.boolean("active").notNull().default(true),
+  })
+  const posts = my.mysqlTable("posts", {
+    id: my.int("id").autoincrement().primaryKey(),
+    author_id: my
+      .bigint("author_id", { mode: "bigint" })
+      .notNull()
+      .references(() => authors.id),
+    title: my.varchar("title", { length: 100 }).notNull(),
+    status: my.varchar("status", { length: 20 }).notNull().default("draft"),
+  })
+  const post_tags = my.mysqlTable(
+    "post_tags",
+    { post_id: my.int("post_id").notNull(), tag: my.varchar("tag", { length: 50 }).notNull() },
+    (t) => [my.primaryKey({ columns: [t.post_id, t.tag] })],
+  )
+  return [authors, posts, post_tags]
+})()
+
+const pgSchema = (() => {
+  const authors = pg.pgTable("authors", {
+    id: pg.bigint("id", { mode: "bigint" }).generatedByDefaultAsIdentity().primaryKey(),
+    name: pg.varchar("name", { length: 100 }).notNull(),
+    balance: pg.numeric("balance", { precision: 12, scale: 2 }).notNull().default("0"),
+    avatar: bytea("avatar"),
+    profile: pg.jsonb("profile"),
+    birthday: pg.date("birthday"),
+    last_seen: pg.timestamp("last_seen", { precision: 3 }),
+    created_at: pg
+      .timestamp("created_at", { precision: 0, withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    big: pg.bigint("big", { mode: "bigint" }),
+    active: pg.boolean("active").notNull().default(true),
+  })
+  const posts = pg.pgTable("posts", {
+    id: pg.integer("id").generatedByDefaultAsIdentity().primaryKey(),
+    author_id: pg
+      .bigint("author_id", { mode: "bigint" })
+      .notNull()
+      .references(() => authors.id),
+    title: pg.varchar("title", { length: 100 }).notNull(),
+    status: pg.varchar("status", { length: 20 }).notNull().default("draft"),
+  })
+  const post_tags = pg.pgTable(
+    "post_tags",
+    { post_id: pg.integer("post_id").notNull(), tag: pg.varchar("tag", { length: 50 }).notNull() },
+    (t) => [pg.primaryKey({ columns: [t.post_id, t.tag] })],
+  )
+  return [authors, posts, post_tags]
+})()
+
+const comparable = (tables: SqlTable[]) =>
+  tables.map((t) => ({
+    name: t.name,
+    primaryKey: t.primaryKey,
+    columns: [...t.columns]
+      .map((c) => ({
+        name: c.name,
+        type: c.type,
+        nullable: c.nullable,
+        generated: c.generated,
+        precision: c.precision,
+      }))
+      .sort((a, b) => (a.name < b.name ? -1 : 1)),
+  }))
+
+for (const database of databases) {
+  const name = `${database.name} (SEAM_TEST_${database.name.toUpperCase()}_URL)`
+  describe.skipIf(!required(name, database.url))(`Drizzle schema on ${database.name}`, () => {
+    let dialect: Dialect
+    const schema = database.name === "mysql" ? mysqlSchema : pgSchema
+
+    beforeAll(async () => {
+      dialect = database.connect()
+      for (const statement of database.ddl) await dialect.query(statement, [])
+    })
+    afterAll(async () => {
+      await dialect?.close()
+    })
+
+    test("Drizzle tables describe the database exactly as introspection does", async () => {
+      const introspected = await dialect.introspect(["authors", "posts", "post_tags"])
+      expect(comparable(drizzleTables(schema))).toEqual(comparable(introspected))
+    })
+
+    test("a store built from Drizzle tables sets up and verifies", async () => {
+      const seam = createSeam({
+        stores: { db: sqlStore({ dialect, tables: drizzleTables(schema) }) },
+      })
+      const state = defineState("draft", (s) => {
+        s.entry("author", "db", "authors", { id: expr.generated(), name: "drizzle" })
+        s.entry("post", "db", "posts", {
+          id: expr.generated(),
+          author_id: expr.ref("author", "id"),
+          title: "t",
+        })
+        s.entry("tag", "db", "post_tags", { post_id: expr.ref("post", "id"), tag: "x" })
+      })
+      await seam.setup(state)
+      expect((await seam.verify(state)).failures).toEqual([])
+    })
+  })
+}

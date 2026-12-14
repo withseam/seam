@@ -36,6 +36,18 @@ importers:
 
   packages/core: {}
 
+  packages/drizzle:
+    dependencies:
+      drizzle-orm:
+        specifier: '>=0.45.2'
+        version: 0.45.4(@types/pg@8.23.1)(mysql2@3.26.6(@types/node@25.9.12))(pg@8.23.1)
+      seam-core:
+        specifier: workspace:*
+        version: link:../core
+      seam-sql:
+        specifier: workspace:*
+        version: link:../sql
+
   packages/sql:
     dependencies:
       mysql2:
