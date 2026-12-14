@@ -93,7 +93,14 @@ export class ArrayExpr<T = readonly SeamValue[]> extends Expr<T> {
 
   constructor(items: readonly unknown[]) {
     super()
-    this.items = Object.freeze(items.map((item, index) => toExpr(item, `[${index}]`)))
+    const converted: Expr[] = []
+    for (let index = 0; index < items.length; index++) {
+      // Every position holds an expression; a hole would be silently skipped.
+      if (!(index in items))
+        throw new Error(`[seam] [${index}]: a sparse array has no expression here`)
+      converted.push(toExpr(items[index], `[${index}]`))
+    }
+    this.items = Object.freeze(converted)
     Object.freeze(this)
   }
 }

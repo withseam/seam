@@ -125,6 +125,12 @@ describe("expressions are not data (ADR 0001)", () => {
     expect(ruled.rule.member(5, ctx)).toEqual({ ok: false, reason: "out of range" })
     expect(Object.isFrozen(ruled.rule)).toBe(true)
   })
+
+  test("an ArrayExpr rejects holes, as literal arrays do", () => {
+    // eslint-disable-next-line no-sparse-arrays
+    expect(() => expr.array([1, , expr.ref("a", "id")])).toThrow(/\[1\]: a sparse array/)
+    expect(() => expr.array(new Array(2))).toThrow(/sparse array/)
+  })
 })
 
 // Type-level: the nominal type agrees with `instanceof`.
