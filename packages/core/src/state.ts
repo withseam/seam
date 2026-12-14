@@ -52,23 +52,36 @@ let lineageCounter = 0
 export class State {
   /** Names of the layers from the root to this state. */
   readonly layers: readonly string[]
+  /**
+   * Unique ids of the layers from the root to this state. Names are for
+   * people; ids identify a state, so a sibling that reuses an ancestor's name
+   * is never mistaken for it.
+   */
+  readonly ancestry: readonly string[]
+
+  /** This state's unique id. */
+  get id(): string {
+    return this.ancestry[this.ancestry.length - 1]!
+  }
 
   private constructor(
     readonly name: string,
     readonly lineage: string,
     layers: readonly string[],
+    ancestry: readonly string[],
     readonly entries: ReadonlyMap<string, EntryDef>,
     readonly removals: ReadonlyMap<string, RemovalDef>,
     readonly constraints: readonly ConstraintDef[],
   ) {
     this.layers = Object.freeze([...layers])
+    this.ancestry = Object.freeze([...ancestry])
     Object.freeze(this)
   }
 
   /** @internal */
   static define(name: string, build: (s: StateBuilder) => void): State {
     const lineage = `lineage-${++lineageCounter}-${crypto.randomUUID()}`
-    return State.compose(name, lineage, [], new Map(), new Map(), [], build)
+    return State.compose(name, lineage, [], [], new Map(), new Map(), [], build)
   }
 
   /** A child state: this state plus a delta. */
@@ -79,6 +92,7 @@ export class State {
       name,
       this.lineage,
       this.layers,
+      this.ancestry,
       this.entries,
       this.removals,
       this.constraints,
@@ -90,6 +104,7 @@ export class State {
     name: string,
     lineage: string,
     parentLayers: readonly string[],
+    parentAncestry: readonly string[],
     parentEntries: ReadonlyMap<string, EntryDef>,
     parentRemovals: ReadonlyMap<string, RemovalDef>,
     parentConstraints: readonly ConstraintDef[],
@@ -174,6 +189,7 @@ export class State {
       name,
       lineage,
       [...parentLayers, name],
+      [...parentAncestry, `state-${crypto.randomUUID()}`],
       entries,
       removals,
       Object.freeze(constraints),

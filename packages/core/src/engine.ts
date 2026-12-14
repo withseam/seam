@@ -28,6 +28,8 @@ import type { Filter, Record_, ResourceSpec, StoreAdapter } from "./store.js"
 import { formatValue, valueEquals, valueKind, type SeamObject, type SeamValue } from "./values.js"
 
 export interface RunEnvironment {
+  /** The sandbox the stores belong to. Snapshots never cross sandboxes. */
+  readonly sandbox: string
   readonly stores: Readonly<Record<string, StoreAdapter>>
   readonly clock: Clock
   readonly random: Random
@@ -133,10 +135,17 @@ const OMIT = Symbol("omit")
 export async function setup(env: RunEnvironment, state: State): Promise<Snapshot> {
   bind(env, state)
   const id = runId()
-  const ctx: RuleContext = { now: env.clock.now(), random: env.random }
+  const now = env.clock.now()
+  // Setup writes "now": the window it is checked against is that instant.
+  const window = { start: now, end: now }
   const entries: Record<string, EntryObservation> = {}
 
-  const evaluate = (expr: Expr, path: string, topLevel: boolean): SeamValue | typeof OMIT => {
+  const evaluate = (
+    expr: Expr,
+    path: string,
+    topLevel: boolean,
+    ctx: RuleContext,
+  ): SeamValue | typeof OMIT => {
     if (expr instanceof Literal) return expr.value
     if (expr instanceof RuleExpr) {
       if (!expr.rule.sample) {
@@ -165,14 +174,14 @@ export async function setup(env: RunEnvironment, state: State): Promise<Snapshot
         Object.fromEntries(
           Object.entries(expr.fields).map(([key, item]) => [
             key,
-            evaluate(item, `${path}.${key}`, false) as SeamValue,
+            evaluate(item, `${path}.${key}`, false, ctx) as SeamValue,
           ]),
         ),
       )
     }
     if (expr instanceof ArrayExpr) {
       return Object.freeze(
-        expr.items.map((item, i) => evaluate(item, `${path}[${i}]`, false) as SeamValue),
+        expr.items.map((item, i) => evaluate(item, `${path}[${i}]`, false, ctx) as SeamValue),
       )
     }
     throw new Error(`[seam] setup ${path}: unknown expression`)
@@ -183,7 +192,14 @@ export async function setup(env: RunEnvironment, state: State): Promise<Snapshot
       const spec = specOf(env, entry)
       const values: Record<string, SeamValue> = {}
       for (const [field, def] of entry.fields) {
-        const value = evaluate(def.expr, `${entry.key}.${field}`, true)
+        // Rules sample with the field's store precision, as the store keeps it.
+        const ctx: RuleContext = {
+          now,
+          random: env.random,
+          window,
+          precision: spec.precision?.[field],
+        }
+        const value = evaluate(def.expr, `${entry.key}.${field}`, true, ctx)
         if (value !== OMIT) values[field] = value
       }
       const stored = await env.stores[entry.store]!.materialize(
@@ -210,13 +226,44 @@ export async function setup(env: RunEnvironment, state: State): Promise<Snapshot
       }
     }
   }
-  return freezeSnapshot({
+  const snapshot = freezeSnapshot({
     runId: id,
     passed: true,
     lineage: state.lineage,
     state: state.name,
+    stateId: state.id,
+    sandbox: env.sandbox,
     entries,
   })
+
+  // Setup and verification share one meaning: the fixture must satisfy the
+  // same contract, completeness and absence included. A store that keeps a
+  // different value, or data already in a complete scope, fails setup.
+  const written = new Map(Object.entries(entries).map(([key, entry]) => [key, entry.location!]))
+  const check = await verify(env, state, { window }, written)
+  if (!check.passed) {
+    throw new SetupError(
+      `[seam] setup of "${state.name}" does not satisfy its own contract:\n${check.failures
+        .map((f) => `  ${f.kind} ${f.path}: ${f.message}`)
+        .join("\n")}`,
+      check.failures,
+      snapshot,
+    )
+  }
+  return snapshot
+}
+
+/** Setup wrote resources, but the stores do not hold the declared state. */
+export class SetupError extends Error {
+  constructor(
+    message: string,
+    readonly failures: readonly Failure[],
+    /** What was materialized, for cleanup and diagnosis. Never a precondition. */
+    readonly materialized: Snapshot,
+  ) {
+    super(message)
+    this.name = "SetupError"
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -233,6 +280,8 @@ export async function verify(
   env: RunEnvironment,
   state: State,
   options: VerifyOptions = {},
+  /** Locations to compare against when explaining a failure. Never used to decide. */
+  hints: ReadonlyMap<string, Record_> = new Map(),
 ): Promise<VerifyResult> {
   bind(env, state)
   const id = runId()
@@ -244,12 +293,17 @@ export async function verify(
   if (precondition) {
     if (!precondition.passed)
       throw new Error(`[seam] the precondition comes from a run that did not pass`)
+    if (precondition.sandbox !== env.sandbox) {
+      throw new Error(
+        `[seam] the precondition comes from sandbox "${precondition.sandbox}", not "${env.sandbox}"`,
+      )
+    }
     if (precondition.lineage !== state.lineage)
       throw new Error(`[seam] the precondition belongs to another lineage`)
-    preconditionLayer = state.layers.indexOf(precondition.state)
+    preconditionLayer = state.ancestry.indexOf(precondition.stateId)
     if (preconditionLayer < 0) {
       throw new Error(
-        `[seam] the precondition's state "${precondition.state}" is not "${state.name}" or one of its ancestors`,
+        `[seam] the precondition's state "${precondition.state}" is not "${state.name}" or one of its ancestors (states are matched by identity, not by name)`,
       )
     }
   } else if (depth === "delta") {
@@ -286,6 +340,20 @@ export async function verify(
   }
 
   // Configuration errors before any I/O.
+  // A removal newer than the precondition is checked at the location the
+  // precondition observed; without one it cannot be checked, so it is refused
+  // instead of passing silently. Older removals were verified by the
+  // precondition's own run.
+  const removalsToCheck = [...state.removals].filter(
+    ([, removal]) => removal.layer > preconditionLayer,
+  )
+  for (const [key] of removalsToCheck) {
+    if (!located(key)) {
+      throw new Error(
+        `[seam] "${key}" is removed in "${state.name}", but no precondition located it; pass a precondition whose run observed "${key}"`,
+      )
+    }
+  }
   const needsWindow = (expr: Expr): boolean =>
     (expr instanceof RuleExpr && expr.rule.needsWindow === true) ||
     (expr instanceof ObjectExpr && Object.values(expr.fields).some(needsWindow)) ||
@@ -481,7 +549,7 @@ export async function verify(
     // key, fetch that resource to compare against.
     const key = spec.key.every((f) => p.fields.get(f) instanceof Literal)
       ? Object.fromEntries(spec.key.map((f) => [f, (p.fields.get(f) as Literal).value]))
-      : undefined
+      : hints.get(p.entry.key)
     const sameLocation = (a: Record_, b: Record_) =>
       valueEquals(locationOf(spec, a) as SeamObject, locationOf(spec, b) as SeamObject)
     const byKey = key ? await env.stores[store]!.discover(resource, [key]) : []
@@ -730,11 +798,10 @@ export async function verify(
       }
     }
   }
-  for (const [key, removal] of state.removals) {
-    const observed = carried(key)
-    if (!observed?.location) continue // never located: nothing to look for
+  for (const [key, removal] of removalsToCheck) {
+    const location = carried(key)!.location!
     const records = await env.stores[removal.entry.store]!.discover(removal.entry.resource, [
-      observed.location,
+      location,
     ])
     if (records.length > 0)
       failures.push(failure(key, "unexpected", `${key}: removed, but its resource still exists`))
@@ -776,6 +843,8 @@ export async function verify(
       passed,
       lineage: state.lineage,
       state: state.name,
+      stateId: state.id,
+      sandbox: env.sandbox,
       entries,
     }),
   })

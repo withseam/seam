@@ -261,8 +261,7 @@ describe("observations and preconditions (ADR 0005)", () => {
 
   test("a sibling's snapshot is rejected", async () => {
     const { seam } = world()
-    const { root, mid, sibling } = chain()
-    await seam.setup(root)
+    const { mid, sibling } = chain()
     const fixture = await seam.setup(sibling)
     await expect(seam.verify(mid, { precondition: fixture })).rejects.toThrow(
       /not "mid" or one of its ancestors/,

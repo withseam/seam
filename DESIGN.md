@@ -308,6 +308,12 @@ Both evaluate the same IR. Their consistency is a tested property.
 A reference to a value that is not available after its target was materialized
 is an error. It is never silently omitted.
 
+4. Setup ends by **verifying the same state** against what it wrote, with the
+   window `[now, now]`. Rules sample with each field's store precision. A store
+   that kept a different value, or existing data inside a complete scope or
+   matching an absence constraint, fails setup with a `SetupError`. Setup and
+   verification therefore cannot disagree about what a state means.
+
 **Verification**:
 
 - The **new layers** are every layer after the precondition's state, up to
@@ -326,11 +332,17 @@ is an error. It is never silently omitted.
   An inherited entry the precondition did not locate (unbound) is verified
   again even under delta depth.
 
+**Removals.** A removal newer than the precondition is checked at the location
+the precondition observed. When no precondition located the entry, the
+removal cannot be checked, and verification refuses it instead of passing.
+
 **Preconditions.** A precondition is valid only if all of the following hold:
 
 - it is a snapshot of a run that passed;
+- it was observed in the same sandbox;
 - it has the same lineage;
-- its state is the verified state itself or one of its ancestors.
+- its state is the verified state itself or one of its ancestors, matched by
+  the states' unique ids, never by name.
 
 A sibling's snapshot is rejected: it may hold observations of a contract the
 verified state does not inherit. When the precondition's state is an ancestor
@@ -346,7 +358,9 @@ interface Snapshot {
   runId: string
   passed: boolean
   lineage: LineageId // the state family (root manifest identity)
-  state: string // the state it was produced for
+  state: string // the state's name, for people
+  stateId: string // the state's unique id, used to check preconditions
+  sandbox: string // the sandbox the run observed
   entries: Record<EntryKey, EntryObservation>
 }
 interface EntryObservation {
@@ -415,7 +429,9 @@ const result = await seam.verify(states.submitted, { precondition: fixture, wind
 ```
 
 Each run gets its own context: clock, random source, observations, metadata
-caches and failures. Instances never share mutable state. A connection guard
+caches and failures. An instance has a **sandbox** name, recorded in every
+snapshot. By default every instance is its own sandbox; instances that share
+stores share the name explicitly. Instances never share mutable state. A connection guard
 (an allow-list of hosts or databases) protects against seeding a non-test
 database.
 
