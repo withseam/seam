@@ -14,6 +14,7 @@
 import { cryptoRandom, fixedClock, seededRandom, type Random } from "../context.js"
 import { RuleExpr, expr } from "../expr.js"
 import { rules } from "../rules.js"
+import { createSandbox, type Sandbox } from "../sandbox.js"
 import { createSeam, type Seam } from "../seam.js"
 import { defineManifest, type ManifestBuilder } from "../manifest.js"
 import type { Record_, StoreAdapter } from "../store.js"
@@ -102,9 +103,15 @@ export function conformanceSuite(
   options: ConformanceOptions = {},
 ): void {
   const cases = options.cases ?? 100
+  // Sandboxes by name within this suite: instances on one sandbox share it.
+  const sandboxes = new Map<string, Sandbox>()
+  const sandboxFor = (name: string) => {
+    if (!sandboxes.has(name)) sandboxes.set(name, createSandbox(name))
+    return sandboxes.get(name)!
+  }
   const seamFor = (sandbox = "kit"): Seam =>
     createSeam({
-      sandbox,
+      sandbox: sandboxFor(sandbox),
       stores: { db: harness.store },
       clock: fixedClock(Instant.parse("2026-06-01T10:00:00Z")),
       random: cryptoRandom,

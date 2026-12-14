@@ -7,15 +7,18 @@ import { cryptoRandom, systemClock, type Clock, type Random } from "./context.js
 import { setup, verify, type VerifyOptions, type VerifyResult } from "./engine.js"
 import type { Snapshot } from "./snapshot.js"
 import type { Manifest } from "./manifest.js"
+import { createSandbox, ledgerOf, type Sandbox } from "./sandbox.js"
 import type { StoreAdapter } from "./store.js"
 
 export interface SeamOptions {
   /**
-   * The sandbox the stores belong to. Snapshots record it, and a snapshot
-   * from another sandbox is never accepted as a precondition. Instances that
-   * share stores share a sandbox name; by default every instance is its own.
+   * The sandbox the stores belong to (`createSandbox(name)`). Its name is
+   * recorded in snapshots, and a snapshot from another sandbox is never a
+   * precondition. It also holds the ledger of events setups created, so
+   * instances that share stores must share the sandbox object. By default
+   * every instance has its own.
    */
-  readonly sandbox?: string
+  readonly sandbox?: Sandbox
   readonly stores: Readonly<Record<string, StoreAdapter>>
   readonly clock?: Clock
   readonly random?: Random
@@ -29,16 +32,17 @@ export interface Seam {
 }
 
 export function createSeam(options: SeamOptions): Seam {
+  const sandbox = options.sandbox ?? createSandbox(`sandbox-${crypto.randomUUID()}`)
   const env = Object.freeze({
-    sandbox: options.sandbox ?? `sandbox-${crypto.randomUUID()}`,
+    sandbox: sandbox.name,
+    ledger: ledgerOf(sandbox),
     stores: Object.freeze({ ...options.stores }),
     clock: options.clock ?? systemClock,
     random: options.random ?? cryptoRandom,
-    materializedEvents: new Set<string>(),
-    unaccountedEvents: new Set<string>(),
   })
-  // Runs of one instance never overlap: a verification must know every event
-  // the instance's setups created, so a setup cannot interleave with it.
+  // Runs of one instance never overlap. Across instances on one sandbox, a
+  // verification refuses event types a setup is still writing (the ledger's
+  // pending counts).
   let queue: Promise<unknown> = Promise.resolve()
   const serial = <T>(run: () => Promise<T>): Promise<T> => {
     const next = queue.then(run, run)

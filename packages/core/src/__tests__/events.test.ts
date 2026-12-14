@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest"
 import {
   Instant,
+  createSandbox,
   createSeam,
   defineManifest,
   expr,
@@ -19,7 +20,7 @@ import {
 
 const t = (s: string) => Instant.parse(`2026-06-01T${s}Z`)
 
-function world(sandbox = "events") {
+function world(sandbox = createSandbox("events")) {
   let now = t("10:00:00")
   const clock: Clock = { now: () => now }
   const db = memoryStore({

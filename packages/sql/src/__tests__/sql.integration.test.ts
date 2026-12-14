@@ -136,7 +136,9 @@ for (const database of databases) {
       await sql("INSERT INTO blog_post_tags (post_id, tag) VALUES (?, ?)", [postId, "c"])
       const result = await seam.verify(published, { precondition: fixture, depth: "delta" })
       expect(result.failures).toEqual([])
-      expect(result.skipped).toEqual(["author", "tagA", "tagB"])
+      // The tags reference the changed post, so they are verified again:
+      // propagation is per entry (ADR 0010 §1).
+      expect(result.skipped).toEqual(["author"])
     })
 
     test("DECIMAL, BIGINT, binary, JSON, dates and times round-trip losslessly", async () => {

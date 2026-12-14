@@ -286,6 +286,17 @@ Overlapping scopes need no special case: a resource required by two scopes
 is simply required. An earlier stratum never counts a resource that a later
 entry will claim, which was the legacy #57 limitation.
 
+**Decision and diagnosis** (ADR 0010 §7):
+
+- The decision stages are planning, evidence gathering per stratum, the pure
+  assignment kernel, the final barrier, and absence and removals. They
+  produce a frozen decision.
+- A component with no valid assignment binds nothing.
+- Explanation runs afterwards. It may query the stores, but it never changes
+  the verdict, the outcomes or the bindings.
+- Locations are canonical, type-tagged encodings of scalar key values
+  (ADR 0010 §5).
+
 Rejected cases are explicit errors, not best effort: a scope whose predicate
 references an unbound entry, an entry with no locator at all, and an entry
 whose key fields are all generated with no selector to find it.
@@ -307,11 +318,22 @@ Both evaluate the same IR. Their consistency is a tested property.
 A reference to a value that is not available after its target was materialized
 is an error. It is never silently omitted.
 
-4. Setup ends by **verifying the same manifest** against what it wrote, with the
-   window `[now, now]`. Rules sample with each field's store precision. A store
-   that kept a different value, or existing data inside a complete scope or
-   matching an absence constraint, fails setup with a `SetupError`. Setup and
-   verification therefore cannot disagree about what a manifest means.
+4. Setup ends with a **fixture check** that shares the verification kernel
+   (ADR 0010 §6):
+   - Every entry is pinned to the location setup wrote. Pins never hide extra
+     resources from completeness or absence.
+   - Setup's own events are the subject.
+   - The reference time is setup's own.
+
+   Then the final readback at every written location must equal what setup
+   wrote, and the returned snapshot is that readback (ADR 0010 §3). Any of
+   the following fails setup with a `SetupError`:
+   - a store that kept a different value, or changed it later;
+   - existing data inside a complete scope;
+   - existing data matching an absence constraint.
+
+   Setup and verification therefore cannot disagree about what a manifest
+   means.
 
 **Verification**:
 
@@ -323,9 +345,17 @@ is an error. It is never silently omitted.
   precondition's observation of it when there is one, and otherwise against
   its expression. A new layer always wins, so an old observation can never
   hide a newer expectation.
-- Delta depth (an explicit policy) verifies every entry that a new layer adds
-  or changes, not only the entries of the last layer. An entry that no new
-  layer touched is skipped only when the precondition located it. Its
+- **References are live relations** (ADR 0010 §1). A field holding a
+  reference is always checked against the referenced value in this run, never
+  against a carried literal.
+- A located persistent entry keeps its identity (ADR 0010 §2). When it is
+  verified again, only the location the precondition observed can satisfy it.
+  A look-alike the application inserted never passes as an update.
+- Delta depth (an explicit policy) verifies every **dirty** entry. An entry is
+  dirty when a new layer adds or changes it, or when it references a dirty
+  entry, transitively. Propagation is per entry, and it never reaches events,
+  which are history. An entry that is not dirty is skipped only when the
+  precondition located it. Its
   location is then reserved, so no new entry can claim that resource, and
   its snapshot entry is carried unchanged, with its original outcome and run.
   An inherited entry the precondition did not locate (unbound) is verified
@@ -456,11 +486,18 @@ const result = await seam.verify(manifests.submitted, { precondition: fixture, w
 Each run gets its own observations, failures and reference time. What an
 instance is given is not copied: two instances given the same adapter object
 share its state, and two given the same random source share its sequence.
-Pass separate adapters and random sources when instances must be independent. An instance has a **sandbox** name, recorded in every
-snapshot. By default every instance is its own sandbox; instances that share
-stores share the name explicitly. Instances never share mutable state. A connection guard
-(an allow-list of hosts or databases) protects against seeding a non-test
-database.
+Pass separate adapters and random sources when instances must be independent.
+
+An instance belongs to a **sandbox**, created with `createSandbox(name)`.
+
+- Its name is recorded in every snapshot.
+- It holds the ledger of events that setups created, including writes whose
+  outcome is unknown (ADR 0010 §4).
+- Instances that share stores share the sandbox object; a name alone is not a
+  ledger.
+- By default every instance has its own sandbox. A connection guard
+  (an allow-list of hosts or databases) protects against seeding a non-test
+  database.
 
 ## 13. Type safety
 

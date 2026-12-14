@@ -62,7 +62,9 @@ describe("setup and verification agree (round trip)", () => {
     db.update("posts", {}, { status: "published" })
     const result = await seam.verify(blog)
     expect(result.passed).toBe(false)
-    expect(kinds(result)).toEqual(["cell_mismatch"])
+    // The failed post no longer accounts for its row, so the complete scope
+    // reports it too: diagnosis never hides a decided failure (ADR 0010 §7).
+    expect(kinds(result)).toEqual(["cell_mismatch", "unexpected"])
     expect(result.snapshot.entries.post!.outcome).toBe("failed")
     expect(result.snapshot.entries.post!.fields).toEqual({}) // #23: no declared values as facts
   })
@@ -302,7 +304,9 @@ describe("observations and preconditions (ADR 0005)", () => {
     // A different token still satisfies rule.token(), but not the observed fact.
     db.update("authors", {}, { token: "Z".repeat(32) })
     const result = await seam.verify(mid, { precondition: fixture })
-    expect(result.failures.map((f) => f.path)).toEqual(["author.token"])
+    // The post's reference to the failed author is live, so it fails too
+    // (ADR 0010 §1); it is never satisfied by a carried value.
+    expect(result.failures.map((f) => f.path)).toEqual(["author.token", "post.author_id"])
   })
 
   test("a skipped entry's resource is reserved: a new entry cannot claim it", async () => {

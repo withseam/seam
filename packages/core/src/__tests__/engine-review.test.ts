@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest"
 import {
   Instant,
   SetupError,
+  createSandbox,
   createSeam,
   defineManifest,
   expr,
@@ -24,7 +25,7 @@ const specs = {
 function world(store?: (db: ReturnType<typeof memoryStore>) => StoreAdapter) {
   const db = memoryStore(specs)
   const seam = createSeam({
-    sandbox: "review",
+    sandbox: createSandbox("review"),
     stores: { db: store ? store(db) : db },
     clock,
     random: seededRandom(1),

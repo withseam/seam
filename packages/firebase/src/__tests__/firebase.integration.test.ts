@@ -77,7 +77,12 @@ describe.skipIf(!firestoreUrl || !authUrl)("Firestore and Firebase Auth adapters
     await seam.setup(registered)
     const asDouble = registered.extend("asDouble", (s) => s.update("profile", { credits: 10 }))
     const result = await seam.verify(asDouble)
-    expect(result.failures.map((f) => f.path)).toEqual(["profile.credits"])
+    // The failed profile no longer accounts for its document, so the complete
+    // scope reports it too (ADR 0010 §7).
+    expect(result.failures.map((f) => f.path)).toEqual([
+      "profile.credits",
+      "complete(docs.profiles)",
+    ])
   })
 
   test("an extra document in a complete scope fails", async () => {
