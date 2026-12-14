@@ -420,6 +420,15 @@ interface StoreAdapter<Types extends ResourceTypes> {
   Events cannot be removed. Queues and pub/sub fit the same model: a
   message with a publish time, verified inside the window.
 
+- **Secret fields** (`secrets`) are fields a store accepts but never
+  returns, such as passwords.
+  - Setup writes them.
+  - Verification asks the adapter (`checkSecret`). Firebase Auth answers by
+    signing in.
+  - They never appear in observations.
+  - Only a literal can be written to one.
+  - A store that declares one without `checkSecret` is refused when the state
+    is bound.
 - **Capabilities** are declared per resource type: `setup`, `discover`,
   `generatedKeys`, `completeness`, `absence`, `cleanup`, `eventWindow`. Using a
   capability that a resource type lacks is a validation error when the

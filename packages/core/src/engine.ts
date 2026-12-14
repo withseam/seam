@@ -110,6 +110,18 @@ function bind(env: RunEnvironment, state: State): void {
         )
       }
       checkFieldType(env, spec, entry.resource, field, def.expr, path, byKey)
+      if (spec.secrets?.includes(field)) {
+        if (!env.stores[entry.store]!.checkSecret) {
+          throw new Error(
+            `[seam] ${path}: ${entry.resource}.${field} is secret, but the store cannot check it`,
+          )
+        }
+        if (!(def.expr instanceof Literal)) {
+          throw new Error(
+            `[seam] ${path}: a secret field can only hold a literal, which setup writes and verification checks`,
+          )
+        }
+      }
     }
   }
   for (const constraint of state.constraints) {
@@ -117,6 +129,9 @@ function bind(env: RunEnvironment, state: State): void {
     for (const [field, expr] of constraint.where) {
       const path = `${constraint.kind}(${constraint.resource}).${field}`
       checkFieldType(env, spec, constraint.resource, field, expr, path, byKey)
+      if (spec.secrets?.includes(field)) {
+        throw new Error(`[seam] ${path}: a secret field cannot select resources for a scope`)
+      }
     }
   }
 }
@@ -395,6 +410,7 @@ export async function setup(env: RunEnvironment, state: State): Promise<Snapshot
       // still satisfies the declaration is a different fixture.
       const changed: Failure[] = []
       for (const [field, value] of written) {
+        if (spec.secrets?.includes(field)) continue // never returned; the self-check asks the store
         const kept = own(stored, field)
         if (kept === undefined || !valueEquals(kept, value)) {
           changed.push(
@@ -717,25 +733,29 @@ export async function verify(
     return [`${path}: unresolved expression`]
   }
 
+  // Secret fields are never returned by the store: they are checked through
+  // the adapter (see solveType), not compared here.
   const satisfies = (
     spec: ResourceSpec,
     fields: ReadonlyMap<string, Expr>,
     record: Record_,
     path: string,
   ) =>
-    [...fields].flatMap(([field, expr]) =>
-      mismatches(
-        expr,
-        Object.hasOwn(record, field) ? record[field] : undefined,
-        `${path}.${field}`,
-        ruleContext(spec, field),
-      ),
-    )
+    [...fields]
+      .filter(([field]) => !spec.secrets?.includes(field))
+      .flatMap(([field, expr]) =>
+        mismatches(
+          expr,
+          Object.hasOwn(record, field) ? record[field] : undefined,
+          `${path}.${field}`,
+          ruleContext(spec, field),
+        ),
+      )
 
-  const filterOf = (fields: ReadonlyMap<string, Expr>): Filter =>
+  const filterOf = (fields: ReadonlyMap<string, Expr>, spec?: ResourceSpec): Filter =>
     Object.fromEntries(
       [...fields]
-        .filter(([, expr]) => expr instanceof Literal)
+        .filter(([field, expr]) => expr instanceof Literal && !spec?.secrets?.includes(field))
         .map(([f, expr]) => [f, (expr as Literal).value]),
     )
 
@@ -773,6 +793,7 @@ export async function verify(
   }
 
   const explained = new Set<string>()
+  const secretMismatch = new Set<string>()
 
   /**
    * Explains why no resource satisfies an entry. Diagnostics only: the
@@ -796,7 +817,7 @@ export async function verify(
       valueEquals(locationOf(spec, a) as SeamObject, locationOf(spec, b) as SeamObject)
     // Without a key, each literal is left out once: a resource that differs
     // in one field shows up in one of those queries.
-    const literal = filterOf(p.fields)
+    const literal = filterOf(p.fields, spec)
     const relaxed = key
       ? [key]
       : Object.keys(literal).map((left) =>
@@ -804,7 +825,7 @@ export async function verify(
         )
     const nearby = relaxed.length > 0 ? await discover(store, resource, relaxed) : []
     // A location index keeps the merge linear, in discovery order.
-    const records = [...discovered]
+    let records = [...discovered]
     const seen = new Set(records.map((r) => locationId(store, resource, locationOf(spec, r))))
     for (const record of nearby) {
       const id = locationId(store, resource, locationOf(spec, record))
@@ -813,6 +834,9 @@ export async function verify(
         records.push(record)
       }
     }
+    // Setup's check explains against the row setup wrote, as it decides.
+    const writtenAt = selfCheck ? written.get(p.entry.key) : undefined
+    if (writtenAt) records = records.filter((r) => sameLocation(r, writtenAt))
     if (records.length === 0) {
       return [
         failure(
@@ -840,6 +864,11 @@ export async function verify(
     const { record, problems } = closest[0]!
     const rid = locationId(store, resource, locationOf(spec, record))
     explained.add(rid)
+    if (problems.length === 0 && secretMismatch.has(`${p.entry.key}|${rid}`)) {
+      return [
+        failure(p.entry.key, "cell_mismatch", `${p.entry.key}: a secret field does not match`),
+      ]
+    }
     if (problems.length === 0) {
       return [
         failure(
@@ -879,7 +908,7 @@ export async function verify(
     }
     if (participants.length === 0 && scopes.length === 0) return
     const filters = [
-      ...participants.map((p) => filterOf(p.fields)),
+      ...participants.map((p) => filterOf(p.fields, spec)),
       ...scopes.map((s) => filterOf(s.fields)),
     ]
     const records = await discover(store, resource, filters)
@@ -905,6 +934,23 @@ export async function verify(
           .filter(([, record]) => satisfies(spec, p.fields, record, p.entry.key).length === 0)
           .map(([rid]) => rid),
       )
+      // Secret fields: the adapter checks each remaining candidate.
+      for (const [field, expr] of p.fields) {
+        if (!spec.secrets?.includes(field)) continue
+        for (const rid of [...ok]) {
+          const record = byId.get(rid)!
+          const matches = await env.stores[store]!.checkSecret!(
+            resource,
+            locationOf(spec, record),
+            field,
+            (expr as Literal).value,
+          )
+          if (!matches) {
+            ok.delete(rid)
+            secretMismatch.add(`${p.entry.key}|${rid}`)
+          }
+        }
+      }
       if (ok.size > 0) {
         edges.set(p.entry.key, ok)
         live.push(p)

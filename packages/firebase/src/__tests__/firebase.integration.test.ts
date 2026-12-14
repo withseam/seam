@@ -1,0 +1,96 @@
+import { beforeEach, describe, expect, test } from "vitest"
+import { Bytes, Instant, createSeam, defineState, expr, type Seam } from "seam-core"
+import { firebaseAuthStore, firestoreStore } from "../index.js"
+
+const firestoreUrl = process.env.SEAM_TEST_FIRESTORE_URL
+const authUrl = process.env.SEAM_TEST_FIREBASE_AUTH_URL
+if ((!firestoreUrl || !authUrl) && process.env.SEAM_REQUIRE_INTEGRATION === "1") {
+  throw new Error(
+    "[test] Firestore and Firebase Auth emulators (SEAM_TEST_FIRESTORE_URL, SEAM_TEST_FIREBASE_AUTH_URL) are required",
+  )
+}
+
+describe.skipIf(!firestoreUrl || !authUrl)("Firestore and Firebase Auth adapters", () => {
+  const projectId = "demo-seam"
+  const docs = firestoreStore({
+    url: firestoreUrl!,
+    projectId,
+    collections: ["profiles", "orders"],
+  })
+  const auth = firebaseAuthStore({ url: authUrl!, projectId })
+  let seam: Seam
+  beforeEach(async () => {
+    await docs.clear()
+    await auth.clear()
+    seam = createSeam({ stores: { docs, auth } })
+  })
+
+  const registered = defineState("registered", (s) => {
+    s.entry("user", "auth", "users", {
+      uid: expr.generated(),
+      email: "kim@example.test",
+      displayName: "Kim",
+      password: "correct horse",
+    })
+    s.entry("profile", "docs", "profiles", {
+      id: expr.ref("user", "uid"),
+      plan: "free",
+      credits: 10n,
+      ratio: 0.5,
+      since: Instant.parse("2026-01-01T00:00:00.123456Z"),
+      avatar: new Bytes([1, 2, 255]),
+      tags: ["a", "b"],
+      address: { city: "Tokyo", zip: null },
+    })
+    s.complete("docs", "profiles", { plan: "free" })
+  })
+
+  test("setup and verification round-trip, with a cross-store reference to the uid", async () => {
+    const fixture = await seam.setup(registered)
+    const uid = fixture.entries.user!.fields.uid!.value
+    expect(fixture.entries.profile!.location).toEqual({ id: uid })
+    expect(fixture.entries.user!.fields).not.toHaveProperty("password")
+    const result = await seam.verify(registered)
+    expect(result.failures).toEqual([])
+    expect(result.snapshot.entries.user!.fields).not.toHaveProperty("password")
+  })
+
+  test("the password is checked by signing in: another password fails", async () => {
+    await seam.setup(registered)
+    const otherPassword = defineState("registered", (s) => {
+      s.entry("user", "auth", "users", {
+        uid: expr.generated(),
+        email: "kim@example.test",
+        displayName: "Kim",
+        password: "wrong",
+      })
+    })
+    const result = await seam.verify(otherPassword)
+    expect(result.failures.map((f) => [f.path, f.kind])).toEqual([["user", "cell_mismatch"]])
+  })
+
+  test("Firestore values are lossless: an int64 is not a double", async () => {
+    await seam.setup(registered)
+    const asDouble = registered.extend("asDouble", (s) => s.update("profile", { credits: 10 }))
+    const result = await seam.verify(asDouble)
+    expect(result.failures.map((f) => f.path)).toEqual(["profile.credits"])
+  })
+
+  test("an extra document in a complete scope fails", async () => {
+    await seam.setup(registered)
+    await docs.materialize("orders", { id: "o1" }) // another collection: not in scope
+    await docs.materialize("profiles", { id: "intruder", plan: "free" })
+    expect((await seam.verify(registered)).failures.map((f) => f.kind)).toEqual(["unexpected"])
+  })
+
+  test("a secret field must be a literal", async () => {
+    const state = defineState("s", (s) =>
+      s.entry("u", "auth", "users", {
+        uid: expr.generated(),
+        email: "x@example.test",
+        password: expr.ref("u", "email"),
+      }),
+    )
+    await expect(seam.verify(state)).rejects.toThrow(/secret field can only hold a literal/)
+  })
+})

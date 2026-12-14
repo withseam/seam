@@ -44,6 +44,12 @@ importers:
         specifier: workspace:*
         version: link:../sql
 
+  packages/firebase:
+    dependencies:
+      seam-core:
+        specifier: workspace:*
+        version: link:../core
+
   packages/gcs:
     dependencies:
       seam-core:

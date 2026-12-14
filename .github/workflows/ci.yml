@@ -52,6 +52,8 @@ jobs:
     env:
       SEAM_TEST_MAILPIT_URL: http://127.0.0.1:8025
       SEAM_TEST_GCS_URL: http://127.0.0.1:4443
+      SEAM_TEST_FIRESTORE_URL: http://127.0.0.1:8080
+      SEAM_TEST_FIREBASE_AUTH_URL: http://127.0.0.1:9099
       SEAM_TEST_MYSQL_URL: mysql://root@127.0.0.1:3306/seam_test
       SEAM_TEST_POSTGRES_URL: postgres://postgres:postgres@127.0.0.1:5432/seam_test
       # A missing database or emulator fails the run instead of skipping its suite.
@@ -64,6 +66,15 @@ jobs:
         run: >-
           docker run -d --name fake-gcs -p 4443:4443
           fsouza/fake-gcs-server:1.56.1 -scheme http -public-host 127.0.0.1:4443
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Start Firebase emulators
+        run: |
+          nohup npx --yes firebase-tools@15.39.0 emulators:start --only auth,firestore \
+            --project demo-seam --config .github/firebase-emulators.json \
+            > "$RUNNER_TEMP/firebase-emulators.log" 2>&1 &
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 12.29.0
@@ -74,12 +85,15 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run typecheck
       - run: pnpm run typecost
-      - name: Wait for fake-gcs-server
+      - name: Wait for emulators
         run: |
-          for i in $(seq 1 60); do
-            curl -sf http://127.0.0.1:4443/storage/v1/b >/dev/null && exit 0
-            sleep 1
+          for i in $(seq 1 90); do
+            curl -sf http://127.0.0.1:4443/storage/v1/b >/dev/null \
+              && curl -s -o /dev/null http://127.0.0.1:9099/ \
+              && curl -s -o /dev/null http://127.0.0.1:8080/ && exit 0
+            sleep 2
           done
-          echo "fake-gcs-server did not become ready"
+          echo "emulators did not become ready"
+          cat "$RUNNER_TEMP/firebase-emulators.log" || true
           exit 1
       - run: pnpm run test
