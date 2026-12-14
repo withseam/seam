@@ -3,7 +3,7 @@ import {
   Instant,
   SetupError,
   createSeam,
-  defineState,
+  defineManifest,
   expr,
   fixedClock,
   memoryStore,
@@ -11,7 +11,7 @@ import {
   rules,
   seededRandom,
   type Clock,
-  type StateBuilder,
+  type ManifestBuilder,
   type StoreAdapter,
 } from "../index.js"
 
@@ -40,10 +40,10 @@ describe("setup is checked against what it wrote", () => {
       // Writes the other member of oneOf(["a", "b"]).
       materialize: async (r, v) => db.insert(r, { ...v, kind: v.kind === "a" ? "b" : "a" }),
     }))
-    const state = defineState("s", (s) =>
+    const manifest = defineManifest("s", (s) =>
       s.entry("p", "db", "people", { id: expr.generated(), kind: rule.oneOf(["a", "b"]) }),
     )
-    const error = (await seam.setup(state).catch((e: unknown) => e)) as SetupError
+    const error = (await seam.setup(manifest).catch((e: unknown) => e)) as SetupError
     expect(error).toBeInstanceOf(SetupError)
     expect(error.failures[0]!.message).toMatch(/setup wrote "[ab]", but the store kept "[ab]"/)
   })
@@ -59,24 +59,24 @@ describe("setup is checked against what it wrote", () => {
       },
     }))
     db.insert("people", { name: "Alice" })
-    const state = defineState("s", (s) =>
+    const manifest = defineManifest("s", (s) =>
       s.entry("p", "db", "people", { id: expr.generated(), name: "Alice" }),
     )
-    await expect(seam.setup(state)).rejects.toBeInstanceOf(SetupError)
+    await expect(seam.setup(manifest)).rejects.toBeInstanceOf(SetupError)
   })
 
   test("a failed setup's snapshot did not pass and is never a precondition", async () => {
     const { db, seam } = world()
     db.insert("things", { label: "old", owner: 1 })
-    const state = defineState("s", (s) => {
+    const manifest = defineManifest("s", (s) => {
       s.entry("p", "db", "people", { id: 1, name: "x" })
       s.complete("db", "things", { owner: 1 })
     })
-    const error = (await seam.setup(state).catch((e: unknown) => e)) as SetupError
+    const error = (await seam.setup(manifest).catch((e: unknown) => e)) as SetupError
     expect(error.materialized.passed).toBe(false)
     await expect(
       seam.verify(
-        state.extend("next", () => {}),
+        manifest.extend("next", () => {}),
         { precondition: error.materialized },
       ),
     ).rejects.toThrow(/did not pass/)
@@ -84,17 +84,17 @@ describe("setup is checked against what it wrote", () => {
 
   test("assertion-only rules, even nested, are refused before any write", async () => {
     const { db, seam } = world()
-    const state = defineState("s", (s) => {
+    const manifest = defineManifest("s", (s) => {
       s.entry("a", "db", "people", { id: 1, name: "a" })
       s.entry("b", "db", "things", { id: 2, data: expr.object({ code: rule.matches(/x/) }) })
     })
-    await expect(seam.setup(state)).rejects.toThrow(/b.data.code: matches is assertion-only/)
+    await expect(seam.setup(manifest)).rejects.toThrow(/b.data.code: matches is assertion-only/)
     expect(db.all("people")).toEqual([])
   })
 
-  test("a state with a removal can be set up: the removed entry is simply not created", async () => {
+  test("a manifest with a removal can be set up: the removed entry is simply not created", async () => {
     const { db, seam } = world()
-    const root = defineState("root", (s) => {
+    const root = defineManifest("root", (s) => {
       s.entry("a", "db", "people", { id: 1, name: "a" })
       s.entry("b", "db", "people", { id: 2, name: "b" })
     })
@@ -116,10 +116,10 @@ describe("setup is checked against what it wrote", () => {
           ? { ok: true as const }
           : { ok: false as const, reason: "moved" },
     }
-    const state = defineState("s", (s) =>
+    const manifest = defineManifest("s", (s) =>
       s.entry("p", "db", "people", { id: 1, at: expr.rule(exactlyNow) }),
     )
-    await expect(seam.setup(state)).resolves.toMatchObject({ passed: true })
+    await expect(seam.setup(manifest)).resolves.toMatchObject({ passed: true })
   })
 })
 
@@ -130,11 +130,11 @@ describe("names and order never change a verdict", () => {
     const seam = createSeam({ stores: { "a/b": one, a: two }, clock, random: seededRandom(1) })
     one.insert("c", { label: "one" })
     two.insert("b/c", { label: "two" })
-    const state = defineState("s", (s) => {
+    const manifest = defineManifest("s", (s) => {
       s.entry("x", "a/b", "c", { id: expr.generated(), label: "one" })
       s.entry("y", "a", "b/c", { id: expr.generated(), label: "two" })
     })
-    expect((await seam.verify(state)).failures).toEqual([])
+    expect((await seam.verify(manifest)).failures).toEqual([])
   })
 
   test("a final-pass scope reference does not depend on type names", async () => {
@@ -151,7 +151,7 @@ describe("names and order never change a verdict", () => {
       const x1 = db.insert(t1, { label: "x", parent: p.id!, kind: "req" })
       db.insert(t1, { label: "x", parent: p.id!, kind: "other" })
       db.insert(t2, { label: "y", owner: x1.id! })
-      const state = defineState("s", (s: StateBuilder) => {
+      const manifest = defineManifest("s", (s: ManifestBuilder) => {
         s.entry("P", "db", "p", { id: expr.generated(), name: "p" })
         s.entry("R", "db", "r", { id: expr.generated(), parent: expr.ref("P", "id") })
         s.entry("Q", "db", "q", { id: expr.generated(), r: expr.ref("R", "id"), kind: "req" })
@@ -162,7 +162,7 @@ describe("names and order never change a verdict", () => {
         s.entry("Y", "db", t2, { id: expr.generated(), label: "y" })
         s.complete("db", t2, { owner: expr.ref("X", "id") })
       })
-      const result = await seam.verify(state)
+      const result = await seam.verify(manifest)
       return { passed: result.passed, kinds: result.failures.map((f) => f.kind).sort() }
     }
     const ab = await run("a", "b")
@@ -173,9 +173,9 @@ describe("names and order never change a verdict", () => {
 })
 
 describe("definitions and records are immutable", () => {
-  test("a builder kept after definition cannot change the state", () => {
-    let kept: StateBuilder | undefined
-    const root = defineState("root", (s) => s.entry("a", "db", "people", { id: 1, name: "a" }))
+  test("a builder kept after definition cannot change the manifest", () => {
+    let kept: ManifestBuilder | undefined
+    const root = defineManifest("root", (s) => s.entry("a", "db", "people", { id: 1, name: "a" }))
     root.extend("next", (s) => {
       kept = s
     })
@@ -184,13 +184,13 @@ describe("definitions and records are immutable", () => {
 
   test("update and remove need an inherited entry, not one from the same layer", () => {
     expect(() =>
-      defineState("s", (s) => {
+      defineManifest("s", (s) => {
         s.entry("a", "db", "people", { id: 1 })
         s.remove("a")
       }),
     ).toThrow(/remove\(\) needs an entry inherited/)
     expect(() =>
-      defineState("s", (s) => {
+      defineManifest("s", (s) => {
         s.entry("a", "db", "people", { id: 1 })
         s.update("a", { id: 2 })
       }),
@@ -199,10 +199,10 @@ describe("definitions and records are immutable", () => {
 
   test("generated() inside a structure is refused when binding", async () => {
     const { seam } = world()
-    const state = defineState("s", (s) =>
+    const manifest = defineManifest("s", (s) =>
       s.entry("a", "db", "people", { id: 1, payload: expr.object({ x: expr.generated() }) }),
     )
-    await expect(seam.verify(state)).rejects.toThrow(
+    await expect(seam.verify(manifest)).rejects.toThrow(
       /a.payload.x: generated\(\) is only allowed for a whole field/,
     )
   })
@@ -214,9 +214,9 @@ describe("definitions and records are immutable", () => {
       discover: async (r, f) => (await db.discover(r, f)).map((row) => ({ ...row, tags })),
       materialize: async (r, v) => ({ ...db.insert(r, v), tags }),
     }))
-    const state = defineState("s", (s) => s.entry("p", "db", "people", { id: 1 }))
-    const fixture = await seam.setup(state)
-    const verified = await seam.verify(state)
+    const manifest = defineManifest("s", (s) => s.entry("p", "db", "people", { id: 1 }))
+    const fixture = await seam.setup(manifest)
+    const verified = await seam.verify(manifest)
     tags.push("b")
     expect(fixture.entries.p!.fields.tags!.value).toEqual(["a"])
     expect(verified.snapshot.entries.p!.fields.tags!.value).toEqual(["a"])
@@ -224,12 +224,12 @@ describe("definitions and records are immutable", () => {
 
   test("an entry named __proto__ is recorded as an own entry", async () => {
     const { seam } = world()
-    const state = defineState("s", (s) =>
+    const manifest = defineManifest("s", (s) =>
       s.entry("__proto__", "db", "people", { id: 1, name: "x" }),
     )
-    const fixture = await seam.setup(state)
+    const fixture = await seam.setup(manifest)
     expect(Object.hasOwn(fixture.entries, "__proto__")).toBe(true)
-    expect(Object.hasOwn((await seam.verify(state)).snapshot.entries, "__proto__")).toBe(true)
+    expect(Object.hasOwn((await seam.verify(manifest)).snapshot.entries, "__proto__")).toBe(true)
   })
 })
 

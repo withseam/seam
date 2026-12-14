@@ -78,7 +78,7 @@ over text where their own conversion would lose information; see `seam-sql`.
 ## Verifying an adapter
 
 Run the conformance kit from `seam-core/testkit` against your store. It
-checks the guarantees of DESIGN.md §3 with generated states:
+checks the guarantees of DESIGN.md §3 with generated manifests:
 
 - round trip, mutation and removal detection
 - order independence

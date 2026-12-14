@@ -1,5 +1,5 @@
 /**
- * Setup and verification (DESIGN.md §8–§10). Both evaluate the same state
+ * Setup and verification (DESIGN.md §8–§10). Both evaluate the same manifest
  * IR; the stores only write and return values.
  */
 
@@ -23,7 +23,7 @@ import {
   type FieldObservation,
   type Snapshot,
 } from "./snapshot.js"
-import type { EntryDef, State } from "./state.js"
+import type { EntryDef, Manifest } from "./manifest.js"
 import type { Filter, Record_, ResourceSpec, StoreAdapter } from "./store.js"
 import {
   Instant,
@@ -55,7 +55,7 @@ export interface RunEnvironment {
 }
 
 export interface VerifyOptions {
-  /** A snapshot of a passed run of this state or one of its ancestors. */
+  /** A snapshot of a passed run of this manifest or one of its ancestors. */
   readonly precondition?: Snapshot
   /** When the application ran. Required when a rule judges time. */
   readonly window?: TimeWindow
@@ -88,20 +88,23 @@ function specOf(env: RunEnvironment, entry: { store: string; resource: string })
 }
 
 /**
- * Binds the state to the instance: every store, resource type and generated
+ * Binds the manifest to the instance: every store, resource type and generated
  * field exists, and, where the store declares field types, every literal,
  * rule and reference has the field's type.
  */
-function bind(env: RunEnvironment, state: State): void {
-  const entries = [...state.entries.values(), ...[...state.removals.values()].map((r) => r.entry)]
+function bind(env: RunEnvironment, manifest: Manifest): void {
+  const entries = [
+    ...manifest.entries.values(),
+    ...[...manifest.removals.values()].map((r) => r.entry),
+  ]
   const byKey = new Map(entries.map((entry) => [entry.key, entry]))
-  for (const [key, removal] of state.removals) {
+  for (const [key, removal] of manifest.removals) {
     if (specOf(env, removal.entry).kind === "event") {
       throw new Error(`[seam] "${key}" is an event: an event that happened cannot be removed`)
     }
   }
-  // Every event type the state touches, through entries or constraints alone.
-  for (const used of [...entries, ...state.constraints]) {
+  // Every event type the manifest touches, through entries or constraints alone.
+  for (const used of [...entries, ...manifest.constraints]) {
     const spec = specOf(env, used)
     if (spec.kind === "event" && !spec.occurredAt) {
       throw new Error(
@@ -139,7 +142,7 @@ function bind(env: RunEnvironment, state: State): void {
       }
     }
   }
-  for (const constraint of state.constraints) {
+  for (const constraint of manifest.constraints) {
     const spec = specOf(env, constraint)
     for (const [field, expr] of constraint.where) {
       const path = `${constraint.kind}(${constraint.resource}).${field}`
@@ -313,9 +316,9 @@ function assertSampleable(expr: Expr, path: string): void {
     expr.items.forEach((item, i) => assertSampleable(item, `${path}[${i}]`))
 }
 
-export async function setup(env: RunEnvironment, state: State): Promise<Snapshot> {
-  bind(env, state)
-  for (const entry of state.entries.values()) {
+export async function setup(env: RunEnvironment, manifest: Manifest): Promise<Snapshot> {
+  bind(env, manifest)
+  for (const entry of manifest.entries.values()) {
     for (const [field, def] of entry.fields) assertSampleable(def.expr, `${entry.key}.${field}`)
   }
   const id = runId()
@@ -327,15 +330,15 @@ export async function setup(env: RunEnvironment, state: State): Promise<Snapshot
     freezeSnapshot({
       runId: id,
       passed,
-      lineage: state.lineage,
-      state: state.name,
-      stateId: state.id,
+      lineage: manifest.lineage,
+      manifest: manifest.name,
+      manifestId: manifest.id,
       sandbox: env.sandbox,
       entries: Object.fromEntries(entries),
     })
   const fail = (failures: readonly Failure[]) =>
     new SetupError(
-      `[seam] setup of "${state.name}" does not satisfy its own contract:\n${failures
+      `[seam] setup of "${manifest.name}" does not satisfy its own contract:\n${failures
         .map((f) => `  ${f.kind} ${f.path}: ${f.message}`)
         .join("\n")}`,
       failures,
@@ -382,7 +385,7 @@ export async function setup(env: RunEnvironment, state: State): Promise<Snapshot
     throw new Error(`[seam] setup ${path}: unknown expression`)
   }
 
-  for (const stratum of strata([...state.entries.values()])) {
+  for (const stratum of strata([...manifest.entries.values()])) {
     for (const entry of stratum) {
       const spec = specOf(env, entry)
       const written: [string, SeamValue][] = []
@@ -460,7 +463,12 @@ export async function setup(env: RunEnvironment, state: State): Promise<Snapshot
   // Setup and verification share one meaning: the rows setup wrote must
   // satisfy the same contract, completeness and absence included.
   const locations = new Map([...entries].map(([key, entry]) => [key, entry.location!]))
-  const check = await verify(env, state, { window }, { written: locations, selfCheck: true, now })
+  const check = await verify(
+    env,
+    manifest,
+    { window },
+    { written: locations, selfCheck: true, now },
+  )
   if (!check.passed) throw fail(check.failures)
   return snapshot(true)
 }
@@ -490,7 +498,7 @@ interface Participant {
 
 export async function verify(
   env: RunEnvironment,
-  state: State,
+  manifest: Manifest,
   options: VerifyOptions = {},
   internal: {
     /**
@@ -503,14 +511,14 @@ export async function verify(
     readonly now?: Instant
   } = {},
 ): Promise<VerifyResult> {
-  bind(env, state)
+  bind(env, manifest)
   const selfCheck = internal.selfCheck === true
   const written = internal.written ?? new Map<string, Record_>()
   const id = runId()
   const depth = options.depth ?? "full"
   const precondition = options.precondition
 
-  // Preconditions: a passed run, same lineage, this state or an ancestor.
+  // Preconditions: a passed run, same lineage, this manifest or an ancestor.
   let preconditionLayer = -1
   if (precondition) {
     if (!precondition.passed)
@@ -520,12 +528,12 @@ export async function verify(
         `[seam] the precondition comes from sandbox "${precondition.sandbox}", not "${env.sandbox}"`,
       )
     }
-    if (precondition.lineage !== state.lineage)
+    if (precondition.lineage !== manifest.lineage)
       throw new Error(`[seam] the precondition belongs to another lineage`)
-    preconditionLayer = state.ancestry.indexOf(precondition.stateId)
+    preconditionLayer = manifest.ancestry.indexOf(precondition.manifestId)
     if (preconditionLayer < 0) {
       throw new Error(
-        `[seam] the precondition's state "${precondition.state}" is not "${state.name}" or one of its ancestors (states are matched by identity, not by name)`,
+        `[seam] the precondition's manifest "${precondition.manifest}" is not "${manifest.name}" or one of its ancestors (manifests are matched by identity, not by name)`,
       )
     }
   } else if (depth === "delta") {
@@ -543,7 +551,7 @@ export async function verify(
   }
 
   // Which entries to verify.
-  const all = [...state.entries.values()]
+  const all = [...manifest.entries.values()]
   const isNew = (entry: EntryDef) => entry.touched.some((layer) => layer > preconditionLayer)
   const isEvent = (e: { store: string; resource: string }) =>
     !selfCheck && specOf(env, e).kind === "event"
@@ -552,7 +560,7 @@ export async function verify(
   for (const entry of all) {
     if (isEvent(entry) && !isNew(entry) && !located(entry.key)) {
       throw new Error(
-        `[seam] event "${entry.key}" is inherited, but no precondition observed it; verify the state that adds it first`,
+        `[seam] event "${entry.key}" is inherited, but no precondition observed it; verify the manifest that adds it first`,
       )
     }
   }
@@ -569,7 +577,7 @@ export async function verify(
   ])
 
   // Expected expressions: fields written at or above the precondition's
-  // state compare against its observations; newer layers win.
+  // manifest compare against its observations; newer layers win.
   const expected = new Map<string, Map<string, Expr>>()
   for (const entry of toVerify) {
     const fields = new Map<string, Expr>()
@@ -589,11 +597,11 @@ export async function verify(
   // Setup builds a fresh fixture: a removed entry is simply not created.
   const removalsToCheck = selfCheck
     ? []
-    : [...state.removals].filter(([, removal]) => removal.layer > preconditionLayer)
+    : [...manifest.removals].filter(([, removal]) => removal.layer > preconditionLayer)
   for (const [key] of removalsToCheck) {
     if (!located(key)) {
       throw new Error(
-        `[seam] "${key}" is removed in "${state.name}", but no precondition located it; pass a precondition whose run observed "${key}"`,
+        `[seam] "${key}" is removed in "${manifest.name}", but no precondition located it; pass a precondition whose run observed "${key}"`,
       )
     }
   }
@@ -603,23 +611,23 @@ export async function verify(
     (expr instanceof ArrayExpr && expr.items.some(needsWindow))
   const windowNeeded =
     [...expected.values()].some((fields) => [...fields.values()].some(needsWindow)) ||
-    state.constraints.some((c) => [...c.where.values()].some(needsWindow))
+    manifest.constraints.some((c) => [...c.where.values()].some(needsWindow))
   if (windowNeeded && !options.window) {
-    throw new Error(`[seam] a rule in "${state.name}" judges time; pass { window } to verify()`)
+    throw new Error(`[seam] a rule in "${manifest.name}" judges time; pass { window } to verify()`)
   }
   if (options.window && options.window.start.compare(options.window.end) > 0) {
     throw new Error(`[seam] the window starts after it ends`)
   }
-  for (const used of [...toVerify, ...state.constraints]) {
+  for (const used of [...toVerify, ...manifest.constraints]) {
     if (isEvent(used) && env.unaccountedEvents.has(JSON.stringify([used.store, used.resource]))) {
       throw new Error(
         `[seam] a setup on this instance may have created ${used.store}.${used.resource} events it could not record; their verification is refused`,
       )
     }
   }
-  if (!options.window && (toVerify.some(isEvent) || state.constraints.some(isEvent))) {
+  if (!options.window && (toVerify.some(isEvent) || manifest.constraints.some(isEvent))) {
     throw new Error(
-      `[seam] "${state.name}" verifies events, which must occur during the run; pass { window } to verify()`,
+      `[seam] "${manifest.name}" verifies events, which must occur during the run; pass { window } to verify()`,
     )
   }
 
@@ -803,7 +811,7 @@ export async function verify(
   // A type's complete scopes take part in its last stratum when everything
   // they reference is observed by then; otherwise in the final pass.
   const scopesReadyAt = (type: string, index: number): boolean =>
-    state.constraints
+    manifest.constraints
       .filter((c) => c.kind === "complete" && typeKey(c) === type)
       .every((c) =>
         [...c.where.values()]
@@ -924,7 +932,7 @@ export async function verify(
     const spec = specOf(env, { store, resource })
     const scopes: { fields: ReadonlyMap<string, Expr>; path: string }[] = []
     if (withScopes) {
-      for (const constraint of state.constraints) {
+      for (const constraint of manifest.constraints) {
         if (
           constraint.kind !== "complete" ||
           constraint.store !== store ||
@@ -1104,7 +1112,7 @@ export async function verify(
   refSource = new Map(bound)
   unboundSource = new Set(unbound.keys())
   const scoped = new Map(
-    state.constraints.filter((c) => c.kind === "complete").map((c) => [typeKey(c), c] as const),
+    manifest.constraints.filter((c) => c.kind === "complete").map((c) => [typeKey(c), c] as const),
   )
   for (const [type, { store, resource }] of [...scoped].sort(([a], [b]) => (a < b ? -1 : 1))) {
     if (scopesDone.has(type)) continue
@@ -1113,7 +1121,7 @@ export async function verify(
   }
 
   // Absence constraints and removals.
-  for (const constraint of state.constraints) {
+  for (const constraint of manifest.constraints) {
     if (constraint.kind !== "absent") continue
     const path = `absent(${constraint.store}.${constraint.resource})`
     const scope = resolveScope(constraint.where, path)
@@ -1184,9 +1192,9 @@ export async function verify(
     snapshot: freezeSnapshot({
       runId: id,
       passed,
-      lineage: state.lineage,
-      state: state.name,
-      stateId: state.id,
+      lineage: manifest.lineage,
+      manifest: manifest.name,
+      manifestId: manifest.id,
       sandbox: env.sandbox,
       entries: Object.fromEntries(entries),
     }),

@@ -1,5 +1,5 @@
 /**
- * States and their composition (DESIGN.md §5). A state is its parent plus a
+ * Manifests and their composition (DESIGN.md §5). A manifest is its parent plus a
  * delta. Every field and constraint remembers the layer that wrote it, which
  * drives precondition inheritance and delta verification (§9).
  */
@@ -8,7 +8,7 @@ import { Expr, GeneratedExpr, refsOf, toExpr } from "./expr.js"
 
 export interface FieldDef {
   readonly expr: Expr
-  /** Index into `State.layers` of the layer that wrote the field. */
+  /** Index into `Manifest.layers` of the layer that wrote the field. */
   readonly layer: number
 }
 
@@ -34,14 +34,14 @@ export interface RemovalDef {
   readonly layer: number
 }
 
-export interface StateBuilder {
+export interface ManifestBuilder {
   /** Declares a new entry. */
   entry(key: string, store: string, resource: string, fields: Record<string, unknown>): void
   /** Changes fields of an inherited entry. */
   update(key: string, fields: Record<string, unknown>): void
   /** Removes an inherited entry: the resource must no longer exist. */
   remove(key: string): void
-  /** The resources matching `where` are exactly the state's entries among them. */
+  /** The resources matching `where` are exactly the manifest's entries among them. */
   complete(store: string, resource: string, where: Record<string, unknown>): void
   /** No resource matches `where`. */
   absent(store: string, resource: string, where: Record<string, unknown>): void
@@ -49,17 +49,17 @@ export interface StateBuilder {
 
 let lineageCounter = 0
 
-export class State {
-  /** Names of the layers from the root to this state. */
+export class Manifest {
+  /** Names of the layers from the root to this manifest. */
   readonly layers: readonly string[]
   /**
-   * Unique ids of the layers from the root to this state. Names are for
-   * people; ids identify a state, so a sibling that reuses an ancestor's name
+   * Unique ids of the layers from the root to this manifest. Names are for
+   * people; ids identify a manifest, so a sibling that reuses an ancestor's name
    * is never mistaken for it.
    */
   readonly ancestry: readonly string[]
 
-  /** This state's unique id. */
+  /** This manifest's unique id. */
   get id(): string {
     return this.ancestry[this.ancestry.length - 1]!
   }
@@ -79,16 +79,16 @@ export class State {
   }
 
   /** @internal */
-  static define(name: string, build: (s: StateBuilder) => void): State {
+  static define(name: string, build: (s: ManifestBuilder) => void): Manifest {
     const lineage = `lineage-${++lineageCounter}-${crypto.randomUUID()}`
-    return State.compose(name, lineage, [], [], new Map(), new Map(), [], build)
+    return Manifest.compose(name, lineage, [], [], new Map(), new Map(), [], build)
   }
 
-  /** A child state: this state plus a delta. */
-  extend(name: string, build: (s: StateBuilder) => void): State {
+  /** A child manifest: this manifest plus a delta. */
+  extend(name: string, build: (s: ManifestBuilder) => void): Manifest {
     if (this.layers.includes(name))
-      throw new Error(`[seam] state "${name}" already exists in this lineage`)
-    return State.compose(
+      throw new Error(`[seam] manifest "${name}" already exists in this lineage`)
+    return Manifest.compose(
       name,
       this.lineage,
       this.layers,
@@ -108,13 +108,13 @@ export class State {
     parentEntries: ReadonlyMap<string, EntryDef>,
     parentRemovals: ReadonlyMap<string, RemovalDef>,
     parentConstraints: readonly ConstraintDef[],
-    build: (s: StateBuilder) => void,
-  ): State {
+    build: (s: ManifestBuilder) => void,
+  ): Manifest {
     const layer = parentLayers.length
     const entries = new Map(parentEntries)
     const removals = new Map(parentRemovals)
     const constraints = [...parentConstraints]
-    const at = (key: string) => `[seam] state "${name}", entry "${key}"`
+    const at = (key: string) => `[seam] manifest "${name}", entry "${key}"`
     const toFields = (key: string, fields: Record<string, unknown>) =>
       new Map(
         Object.entries(fields).map(([field, value]) => [
@@ -124,16 +124,16 @@ export class State {
       )
     const toWhere = (where: Record<string, unknown>) =>
       new Map(Object.entries(where).map(([field, value]) => [field, toExpr(value, field)]))
-    // The builder is closed once the callback returns: a published state
+    // The builder is closed once the callback returns: a published manifest
     // never changes. Use extend() for a new layer.
     let open = true
     const guard = () => {
       if (!open)
-        throw new Error(`[seam] state "${name}" is already defined; use extend() to change it`)
+        throw new Error(`[seam] manifest "${name}" is already defined; use extend() to change it`)
     }
     const inherited = (key: string, method: string) => {
       if (!parentEntries.has(key)) {
-        throw new Error(`${at(key)}: ${method}() needs an entry inherited from a parent state`)
+        throw new Error(`${at(key)}: ${method}() needs an entry inherited from a parent manifest`)
       }
     }
     const freezeEntry = (entry: EntryDef): EntryDef =>
@@ -198,18 +198,18 @@ export class State {
         checkRefs(
           expr,
           entries,
-          `[seam] state "${name}", ${constraint.kind} ${constraint.resource}`,
+          `[seam] manifest "${name}", ${constraint.kind} ${constraint.resource}`,
         )
         if (expr instanceof GeneratedExpr) {
-          throw new Error(`[seam] state "${name}": generated() is not a constraint`)
+          throw new Error(`[seam] manifest "${name}": generated() is not a constraint`)
         }
       }
     }
-    return new State(
+    return new Manifest(
       name,
       lineage,
       [...parentLayers, name],
-      [...parentAncestry, `state-${crypto.randomUUID()}`],
+      [...parentAncestry, `manifest-${crypto.randomUUID()}`],
       entries,
       removals,
       Object.freeze(constraints),
@@ -221,12 +221,12 @@ function checkRefs(expr: Expr, entries: ReadonlyMap<string, EntryDef>, where: st
   for (const ref of refsOf(expr)) {
     if (!entries.has(ref.entry)) {
       throw new Error(
-        `${where}: ref("${ref.entry}", "${ref.field}") targets no entry of this state`,
+        `${where}: ref("${ref.entry}", "${ref.field}") targets no entry of this manifest`,
       )
     }
   }
 }
 
-export function defineState(name: string, build: (s: StateBuilder) => void): State {
-  return State.define(name, build)
+export function defineManifest(name: string, build: (s: ManifestBuilder) => void): Manifest {
+  return Manifest.define(name, build)
 }

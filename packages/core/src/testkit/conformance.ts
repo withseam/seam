@@ -15,7 +15,7 @@ import { cryptoRandom, fixedClock, seededRandom, type Random } from "../context.
 import { RuleExpr, expr } from "../expr.js"
 import { rules } from "../rules.js"
 import { createSeam, type Seam } from "../seam.js"
-import { defineState, type StateBuilder } from "../state.js"
+import { defineManifest, type ManifestBuilder } from "../manifest.js"
 import type { Record_, StoreAdapter } from "../store.js"
 import { Instant, valueEquals, type SeamValue } from "../values.js"
 
@@ -44,7 +44,7 @@ export interface ConformanceOptions {
   readonly timeout?: number
 }
 
-type Decl = (s: StateBuilder) => void
+type Decl = (s: ManifestBuilder) => void
 
 interface Generated {
   readonly decls: Decl[]
@@ -86,7 +86,8 @@ function shuffled<T>(items: readonly T[], random: Random): T[] {
   return copy
 }
 
-const state = (decls: readonly Decl[]) => defineState("kit", (s) => decls.forEach((d) => d(s)))
+const manifestOf = (decls: readonly Decl[]) =>
+  defineManifest("kit", (s) => decls.forEach((d) => d(s)))
 
 class PropertyFailure extends Error {}
 
@@ -124,7 +125,7 @@ export function conformanceSuite(
   api.describe(`${name}: Seam conformance`, () => {
     test("a state that was set up verifies (round trip)", () =>
       forEachCase(async (random) => {
-        const s = state(generate(random).decls)
+        const s = manifestOf(generate(random).decls)
         const seam = seamFor()
         await seam.setup(s)
         const result = await seam.verify(s)
@@ -135,35 +136,38 @@ export function conformanceSuite(
       forEachCase(async (random) => {
         const { decls, entries } = generate(random)
         const seam = seamFor()
-        const fixture = await seam.setup(state(decls))
+        const fixture = await seam.setup(manifestOf(decls))
         const target = entries[Math.floor(random.next() * entries.length)]!
         await harness.update(target.resource, fixture.entries[target.key]!.location!, {
           label: "mutated",
         })
-        check(!(await seam.verify(state(decls))).passed, `a changed label of ${target.key} passed`)
+        check(
+          !(await seam.verify(manifestOf(decls))).passed,
+          `a changed label of ${target.key} passed`,
+        )
       }))
 
     test("removing a declared resource fails verification", () =>
       forEachCase(async (random) => {
         const { decls, entries } = generate(random)
         const seam = seamFor()
-        const fixture = await seam.setup(state(decls))
+        const fixture = await seam.setup(manifestOf(decls))
         // Remove a leaf (nothing references it), so the store's constraints allow it.
         const target = entries[entries.length - 1]!
         await harness.remove(target.resource, fixture.entries[target.key]!.location!)
-        check(!(await seam.verify(state(decls))).passed, `a removed ${target.key} passed`)
+        check(!(await seam.verify(manifestOf(decls))).passed, `a removed ${target.key} passed`)
       }))
 
     test("the verdict and outcomes do not depend on declaration order", () =>
       forEachCase(async (random) => {
         const { decls } = generate(random)
         const seam = seamFor()
-        await seam.setup(state(decls))
+        await seam.setup(manifestOf(decls))
         for (const resource of KIT_RESOURCES) {
           if (random.next() < 0.5) await harness.insert(resource, { label: "noise", parent: 1 })
         }
         const summary = async (order: readonly Decl[]) => {
-          const result = await seam.verify(state(order))
+          const result = await seam.verify(manifestOf(order))
           return JSON.stringify({
             passed: result.passed,
             kinds: result.failures.map((f) => f.kind).sort(),
@@ -183,13 +187,14 @@ export function conformanceSuite(
       forEachCase(async (random) => {
         const { decls, entries } = generate(random)
         const seam = seamFor()
-        await seam.setup(state(decls))
+        await seam.setup(manifestOf(decls))
         if (random.next() < 0.5) {
           const target = entries[Math.floor(random.next() * entries.length)]!
-          const located = (await seam.verify(state(decls))).snapshot.entries[target.key]!.location
+          const located = (await seam.verify(manifestOf(decls))).snapshot.entries[target.key]!
+            .location
           if (located) await harness.update(target.resource, located, { label: "broken" })
         }
-        const result = await seam.verify(state(decls))
+        const result = await seam.verify(manifestOf(decls))
         for (const [key, entry] of Object.entries(result.snapshot.entries)) {
           if (entry.outcome !== "verified") {
             check(
@@ -214,7 +219,7 @@ export function conformanceSuite(
 
     test("one resource never satisfies two entries, and twins stay unbound", async () => {
       await harness.reset()
-      const twins = state([
+      const twins = manifestOf([
         (s) => s.entry("x", "db", "kit_a", { id: expr.generated(), label: "twin" }),
         (s) => s.entry("y", "db", "kit_a", { id: expr.generated(), label: "twin" }),
       ])
@@ -235,7 +240,7 @@ export function conformanceSuite(
       await harness.reset()
       await harness.insert("kit_a", { label: "twin" })
       await harness.insert("kit_a", { label: "twin" })
-      const s = state([
+      const s = manifestOf([
         (s) => s.entry("x", "db", "kit_a", { id: expr.generated(), label: "twin" }),
         (s) => s.entry("y", "db", "kit_a", { id: expr.generated(), label: "twin" }),
         (s) =>
@@ -255,7 +260,7 @@ export function conformanceSuite(
 
     test("a complete scope detects an extra resource", async () => {
       await harness.reset()
-      const s = state([
+      const s = manifestOf([
         (s) => s.entry("p", "db", "kit_a", { id: expr.generated(), label: "parent" }),
         (s) =>
           s.entry("c", "db", "kit_b", {
@@ -277,7 +282,9 @@ export function conformanceSuite(
 
     test("snapshots do not cross sandboxes", async () => {
       await harness.reset()
-      const s = state([(s) => s.entry("p", "db", "kit_a", { id: expr.generated(), label: "p" })])
+      const s = manifestOf([
+        (s) => s.entry("p", "db", "kit_a", { id: expr.generated(), label: "p" }),
+      ])
       const next = s.extend("next", () => {})
       const fixture = await seamFor("one").setup(s)
       let refused = false

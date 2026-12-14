@@ -6,7 +6,7 @@
 import { cryptoRandom, systemClock, type Clock, type Random } from "./context.js"
 import { setup, verify, type VerifyOptions, type VerifyResult } from "./engine.js"
 import type { Snapshot } from "./snapshot.js"
-import type { State } from "./state.js"
+import type { Manifest } from "./manifest.js"
 import type { StoreAdapter } from "./store.js"
 
 export interface SeamOptions {
@@ -22,10 +22,10 @@ export interface SeamOptions {
 }
 
 export interface Seam {
-  /** Materializes the state as a fixture. */
-  setup(state: State): Promise<Snapshot>
-  /** Checks that the stores hold the state. */
-  verify(state: State, options?: VerifyOptions): Promise<VerifyResult>
+  /** Materializes the state the manifest declares, as a fixture. */
+  setup(manifest: Manifest): Promise<Snapshot>
+  /** Checks that the stores hold the state the manifest declares. */
+  verify(manifest: Manifest, options?: VerifyOptions): Promise<VerifyResult>
 }
 
 export function createSeam(options: SeamOptions): Seam {
@@ -46,8 +46,8 @@ export function createSeam(options: SeamOptions): Seam {
     return next
   }
   return Object.freeze({
-    setup: (state: State) => serial(() => setup(env, state)),
-    verify: (state: State, verifyOptions?: VerifyOptions) =>
-      serial(() => verify(env, state, verifyOptions)),
+    setup: (manifest: Manifest) => serial(() => setup(env, manifest)),
+    verify: (manifest: Manifest, verifyOptions?: VerifyOptions) =>
+      serial(() => verify(env, manifest, verifyOptions)),
   })
 }

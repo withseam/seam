@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest"
 import * as my from "drizzle-orm/mysql-core"
 import * as pg from "drizzle-orm/pg-core"
-import { createSeam, defineState, expr } from "seam-core"
+import { createSeam, defineManifest, expr } from "seam-core"
 import { sqlStore, type Dialect, type SqlTable } from "seam-sql"
 import { databases, required } from "../../../sql/src/__tests__/dialects.js"
 import { drizzleTables } from "../index.js"
@@ -114,7 +114,7 @@ for (const database of databases) {
       const seam = createSeam({
         stores: { db: sqlStore({ dialect, tables: drizzleTables(schema) }) },
       })
-      const state = defineState("draft", (s) => {
+      const manifest = defineManifest("draft", (s) => {
         s.entry("author", "db", "blog_authors", { id: expr.generated(), name: "drizzle" })
         s.entry("post", "db", "blog_posts", {
           id: expr.generated(),
@@ -123,8 +123,8 @@ for (const database of databases) {
         })
         s.entry("tag", "db", "blog_post_tags", { post_id: expr.ref("post", "id"), tag: "x" })
       })
-      await seam.setup(state)
-      expect((await seam.verify(state)).failures).toEqual([])
+      await seam.setup(manifest)
+      expect((await seam.verify(manifest)).failures).toEqual([])
     })
   })
 }

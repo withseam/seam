@@ -26,7 +26,7 @@ export const rule = {
 export * from "./assignment.js"
 export * from "./failure.js"
 export * from "./snapshot.js"
-export * from "./state.js"
+export * from "./manifest.js"
 export * from "./store.js"
 export * from "./memory-store.js"
 export * from "./seam.js"

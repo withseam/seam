@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from "vitest"
-import { Bytes, Instant, createSeam, defineState, expr, type Seam } from "seam-core"
+import { Bytes, Instant, createSeam, defineManifest, expr, type Seam } from "seam-core"
 import {
   firebaseAuthStore,
   firestoreStore,
@@ -29,7 +29,7 @@ describe.skipIf(!firestoreUrl || !authUrl)("Firestore and Firebase Auth adapters
     seam = createSeam({ stores: { docs, auth } })
   })
 
-  const registered = defineState("registered", (s) => {
+  const registered = defineManifest("registered", (s) => {
     s.entry("user", "auth", "users", {
       uid: expr.generated(),
       email: "kim@example.test",
@@ -61,7 +61,7 @@ describe.skipIf(!firestoreUrl || !authUrl)("Firestore and Firebase Auth adapters
 
   test("the password is checked by signing in: another password fails", async () => {
     await seam.setup(registered)
-    const otherPassword = defineState("registered", (s) => {
+    const otherPassword = defineManifest("registered", (s) => {
       s.entry("user", "auth", "users", {
         uid: expr.generated(),
         email: "kim@example.test",
@@ -88,13 +88,13 @@ describe.skipIf(!firestoreUrl || !authUrl)("Firestore and Firebase Auth adapters
   })
 
   test("a secret field must be a literal", async () => {
-    const state = defineState("s", (s) =>
+    const manifest = defineManifest("s", (s) =>
       s.entry("u", "auth", "users", {
         uid: expr.generated(),
         email: "x@example.test",
         password: expr.ref("u", "email"),
       }),
     )
-    await expect(seam.verify(state)).rejects.toThrow(/secret field can only hold a literal/)
+    await expect(seam.verify(manifest)).rejects.toThrow(/secret field can only hold a literal/)
   })
 })

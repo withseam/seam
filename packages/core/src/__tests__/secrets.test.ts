@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest"
-import { createSeam, defineState, expr, memoryStore, type StoreAdapter } from "../index.js"
+import { createSeam, defineManifest, expr, memoryStore, type StoreAdapter } from "../index.js"
 
 /** A store that keeps passwords privately and only answers "does it match?". */
 function withSecrets(checkable = true) {
@@ -23,8 +23,8 @@ function withSecrets(checkable = true) {
   return { db, store, passwords }
 }
 
-const state = (password: string) =>
-  defineState("s", (s) =>
+const manifest = (password: string) =>
+  defineManifest("s", (s) =>
     s.entry("u", "db", "users", { id: expr.generated(), email: "a@example.test", password }),
   )
 
@@ -32,9 +32,9 @@ describe("secret fields are written by setup, checked by the store, never observ
   test("round trip, without the secret in any observation", async () => {
     const { store } = withSecrets()
     const seam = createSeam({ stores: { db: store } })
-    const fixture = await seam.setup(state("s3cret"))
+    const fixture = await seam.setup(manifest("s3cret"))
     expect(fixture.entries.u!.fields).not.toHaveProperty("password")
-    const result = await seam.verify(state("s3cret"))
+    const result = await seam.verify(manifest("s3cret"))
     expect(result.failures).toEqual([])
     expect(result.snapshot.entries.u!.fields).not.toHaveProperty("password")
   })
@@ -42,8 +42,8 @@ describe("secret fields are written by setup, checked by the store, never observ
   test("another secret fails, and the store changing it is caught by setup's own check", async () => {
     const { store, passwords } = withSecrets()
     const seam = createSeam({ stores: { db: store } })
-    await seam.setup(state("s3cret"))
-    expect((await seam.verify(state("other"))).failures.map((f) => f.kind)).toEqual([
+    await seam.setup(manifest("s3cret"))
+    expect((await seam.verify(manifest("other"))).failures.map((f) => f.kind)).toEqual([
       "cell_mismatch",
     ])
     const lossy: StoreAdapter = {
@@ -54,14 +54,14 @@ describe("secret fields are written by setup, checked by the store, never observ
         return row
       },
     }
-    await expect(createSeam({ stores: { db: lossy } }).setup(state("x"))).rejects.toThrow(
+    await expect(createSeam({ stores: { db: lossy } }).setup(manifest("x"))).rejects.toThrow(
       /secret field does not match/,
     )
   })
 
   test("a secret the store cannot check is refused before any I/O", async () => {
     const { store, db } = withSecrets(false)
-    await expect(createSeam({ stores: { db: store } }).setup(state("s3cret"))).rejects.toThrow(
+    await expect(createSeam({ stores: { db: store } }).setup(manifest("s3cret"))).rejects.toThrow(
       /cannot check/,
     )
     expect(db.all("users")).toEqual([])
@@ -70,13 +70,15 @@ describe("secret fields are written by setup, checked by the store, never observ
   test("a store with secrets but no checkSecret is refused even when the secret is omitted", async () => {
     const { store } = withSecrets(false)
     const seam = createSeam({ stores: { db: store } })
-    const noSecret = defineState("s", (s) =>
+    const noSecret = defineManifest("s", (s) =>
       s.entry("u", "db", "users", { id: expr.generated(), email: "a@x.test" }),
     )
     await expect(seam.verify(noSecret)).rejects.toThrow(
       /declares secret fields, but the store cannot check them/,
     )
-    const constraintOnly = defineState("s", (s) => s.absent("db", "users", { email: "a@x.test" }))
+    const constraintOnly = defineManifest("s", (s) =>
+      s.absent("db", "users", { email: "a@x.test" }),
+    )
     await expect(seam.verify(constraintOnly)).rejects.toThrow(/cannot check them/)
   })
 })

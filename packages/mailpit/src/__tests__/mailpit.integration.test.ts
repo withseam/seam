@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from "vitest"
-import { Instant, createSeam, defineState, expr, memoryStore, rule, type Seam } from "seam-core"
+import { Instant, createSeam, defineManifest, expr, memoryStore, rule, type Seam } from "seam-core"
 import { mailpitStore, type MailpitStore } from "../index.js"
 
 const url = process.env.SEAM_TEST_MAILPIT_URL
@@ -35,7 +35,7 @@ describe.skipIf(!url)("MailPit adapter", () => {
     seam = createSeam({ stores: { db, mail } })
   })
 
-  const signedUp = defineState("signedUp", (s) =>
+  const signedUp = defineManifest("signedUp", (s) =>
     s.entry("user", "db", "users", { id: expr.generated(), email: "new@example.test" }),
   )
   const welcomed = signedUp.extend("welcomed", (s) => {
@@ -125,7 +125,7 @@ describe.skipIf(!url)("MailPit adapter", () => {
     expect(fixture.entries.welcome!.fields.to!.value).toEqual(["new@example.test"])
   })
 
-  test("a state with an assertion-only rule cannot be set up", async () => {
+  test("a manifest with an assertion-only rule cannot be set up", async () => {
     await expect(seam.setup(welcomed)).rejects.toThrow(/assertion-only/)
   })
 

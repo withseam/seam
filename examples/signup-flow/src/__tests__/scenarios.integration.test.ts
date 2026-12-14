@@ -14,7 +14,7 @@ import { mailpitStore, type MailpitStore } from "seam-mailpit"
 import { sqlStore, type Dialect } from "seam-sql"
 import { postgresDialect } from "seam-sql/postgres"
 import { SCHEMA, startApp, type App } from "../app.js"
-import { signedUp, upgraded } from "../states.js"
+import { signedUp, upgraded } from "../manifests.js"
 
 const databaseUrl = process.env.SEAM_TEST_POSTGRES_URL
 const mailpitUrl = process.env.SEAM_TEST_MAILPIT_URL

@@ -3,10 +3,10 @@
  * verify what the application did and to set up fixtures for later scenarios.
  */
 
-import { defineState, expr, rule } from "seam-core"
+import { defineManifest, expr, rule } from "seam-core"
 
 /** After a visitor signs up: a user row and a welcome mail. */
-export const signedUp = defineState("signedUp", (s) => {
+export const signedUp = defineManifest("signedUp", (s) => {
   s.entry("user", "db", "signup_users", {
     id: expr.generated(),
     email: "kim@example.test",

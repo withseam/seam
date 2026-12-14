@@ -30,10 +30,10 @@ export interface Snapshot {
   readonly runId: string
   readonly passed: boolean
   readonly lineage: string
-  /** The state's name, for people. */
-  readonly state: string
-  /** The state's unique id: what preconditions are checked against. */
-  readonly stateId: string
+  /** The name of the manifest the run was for, for people. */
+  readonly manifest: string
+  /** The manifest's unique id: what preconditions are checked against. */
+  readonly manifestId: string
   /** The sandbox the run observed. A snapshot never crosses sandboxes. */
   readonly sandbox: string
   readonly entries: Readonly<Record<string, EntryObservation>>

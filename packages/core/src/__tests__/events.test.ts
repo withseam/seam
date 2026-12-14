@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest"
 import {
   Instant,
   createSeam,
-  defineState,
+  defineManifest,
   expr,
   fixedClock,
   memoryStore,
@@ -45,7 +45,7 @@ function world(sandbox = "events") {
   }
 }
 
-const signedUp = defineState("signedUp", (s) =>
+const signedUp = defineManifest("signedUp", (s) =>
   s.entry("user", "db", "users", { id: expr.generated(), email: "a@example.test" }),
 )
 const welcomed = signedUp.extend("welcomed", (s) =>
@@ -110,7 +110,7 @@ describe("events are evidence only when the application produced them during the
     const w = world()
     await w.seam.setup(welcomed)
     const window = { start: t("09:00:00"), end: t("11:00:00") }
-    // Verifying the state that adds the mail, with no precondition: every
+    // Verifying the manifest that adds the mail, with no precondition: every
     // entry is new, so the welcome mail must come from the application.
     const result = await w.seam.verify(welcomed, { window })
     expect(result.passed).toBe(false)
@@ -189,9 +189,9 @@ describe("events are evidence only when the application produced them during the
     const db = memoryStore({ mails: { key: ["id"], generated: ["id"], kind: "event" } })
     db.insert("mails", { subject: "x" })
     const seam = createSeam({ stores: { db } })
-    const state = defineState("s", (s) => s.absent("db", "mails", {}))
+    const manifest = defineManifest("s", (s) => s.absent("db", "mails", {}))
     await expect(
-      seam.verify(state, { window: { start: t("10:00:00"), end: t("10:01:00") } }),
+      seam.verify(manifest, { window: { start: t("10:00:00"), end: t("10:01:00") } }),
     ).rejects.toThrow(/event type without an occurredAt field/)
   })
 
@@ -213,14 +213,14 @@ describe("events are evidence only when the application produced them during the
       const seam = createSeam({ stores: { db } })
       // No instant in [.001100, .001800] truncates to .002, but one rounds to it.
       db.insert("mails", { subject: "x", sentAt: Instant.parse("2026-06-01T10:00:00.002Z") })
-      const state = defineState("s", (s) =>
+      const manifest = defineManifest("s", (s) =>
         s.entry("m", "db", "mails", { id: expr.generated(), subject: "x" }),
       )
       const window = {
         start: Instant.parse("2026-06-01T10:00:00.0011Z"),
         end: Instant.parse("2026-06-01T10:00:00.0018Z"),
       }
-      expect((await seam.verify(state, { window })).passed, mode).toBe(inside)
+      expect((await seam.verify(manifest, { window })).passed, mode).toBe(inside)
     }
   })
 
