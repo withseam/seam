@@ -1,236 +1,489 @@
-# drizzle-seam — design properties
+# Seam — Design
 
-Companion to [README.md](./README.md) (the map of modules and pipelines).
-This document records the engine's load-bearing properties and the
-trade-offs behind them, so future changes can be judged against the model
-instead of against habit. Vocabulary: a cell denotes a **set of acceptable
-values**; setup = **sample** a point, verification = **membership** test
-(see README "The model").
+Seam is a state contract engine for testing. It stitches independently runnable
+test scenarios together through **verifiable state contracts**: the state at a
+scenario boundary (a _seam_) is declared once, and the same declaration is used
+to **set up** that state as a fixture and to **verify** that a real application
+produced it.
 
-## 1. Verification and identity binding are separate questions
+Seam was formerly `drizzle-seam`. This document describes the redesigned,
+ORM-independent architecture. Nothing here is constrained by the old API: the
+old implementation is frozen on the `legacy/drizzle-seam` branch
+(`2c93f0c637f1747c4ce5a97730db5e9e0e8812dd`) and is used only as a source of
+lessons and regression cases. Decisions are recorded as ADRs in `docs/adr/`.
 
-For rows whose PK is store-assigned (`rule.autoIncrement()` on rows the app
-creates), the verifier locates candidates by relation scope and then answers
-two different questions:
+## 1. Purpose and non-goals
 
-- **Verification** — is the state correct? True iff the expected rows and
-  the candidate rows can be paired one-to-one (a perfect matching exists in
-  the compatibility graph). Rows that are identical except for their PK are
-  a legal state and verify fine.
-- **Binding** — which live row is which entry? An identity observation is
-  recorded only when it is _forced_: when every valid pairing assigns the
-  same actual row to an entry (computed by peeling degree-1 vertices from
-  both sides of the graph). Nothing is ever guessed.
+Seam exists so that a long business flow (UI or API driven, against a shared
+sandbox) can be split into scenarios that run independently, without letting
+the fixtures they start from drift away from what the application really
+writes.
 
-Entries whose identity stays ambiguous are verified but **unbound**: they
-carry no PK observation, and a later `ref()` to them fails lazily with an
-explicit ambiguity error ("add a distinguishing column"), at the point where
-the identity is actually needed — not before. This keeps two invariants at
-once: legal duplicate rows are expressible, and a wrong id can never leak
-into the observation chain.
+Seam is **not** an ORM, a test runner, an environment provisioner, a data
+generator or a mock server. It complements Testcontainers, Playwright, Vitest,
+ORMs, emulators and mock servers. The core depends on none of them.
 
-## 2. The attributability regime (why exact counts, and what they assume)
+## 2. Vocabulary
 
-A relation-scope verification requires the scope's candidate row count to equal the
-expected row count. This is not optional strictness — it is what makes the
-declared state a _complete_ contract at the row-set level (duplicate-INSERT bugs
-are detectable) and what keeps identity binding sound (a foreign row could
-otherwise capture a binding).
+| Term               | Meaning                                                                                       |
+| ------------------ | --------------------------------------------------------------------------------------------- |
+| **Seam**           | The state boundary between two scenarios.                                                     |
+| **State contract** | What must hold at a seam.                                                                     |
+| **State manifest** | The declaration of a state contract: entries, constraints, scopes.                            |
+| **State**          | A named manifest. States compose: a state is its parent plus a delta.                         |
+| **Entry**          | One declared resource (a row, an object, a document, a message) in a store.                   |
+| **Expression**     | A declared cell: a literal, a value rule, a reference, a generated value.                     |
+| **Value**          | Concrete data (`SeamValue`): what stores hold and what observations contain.                  |
+| **Fixture**        | The concrete state produced by setting up a manifest.                                         |
+| **Observation**    | A value obtained at run time (written by setup or read by verification), with its provenance. |
+| **Run**            | One `setup` or `verify` call. Observations belong to a run and form its snapshot.             |
+| **Store**          | An adapter instance bound to a Seam instance under a name.                                    |
+| **Resource type**  | A kind of resource in a store (a table, a bucket, a collection, a mailbox).                   |
 
-Two invariants keep the count meaningful:
+## 3. Guarantees and non-guarantees
 
-- **A known primary key does not shrink a scope.** Once a row's PK has been
-  observed, later verifications still count and match the whole scope; the PK
-  only pins which scope row the entry is.
-- **Binding is injective across a verification.** Distinct entries never bind
-  the same live row, even when their scopes overlap or one of them is located
-  by primary key: setup creates one row per entry, so verification requires
-  one row per entry (`identity_conflict` otherwise).
-- **Overlapping scopes are matched jointly.** When one live row lies in
-  several declared scopes, those scopes form one group: their union of rows
-  must pair one-to-one with their union of entries. A row declared by any
-  entry is accounted for, so the verdict does not depend on which scope is
-  processed first. Disjoint scopes are still counted separately.
-- **References resolve before batching.** An entry whose `ref()` target is
-  verified later in the same run waits for its own turn instead of joining an
-  earlier batch, so it never resolves through a stale precondition value.
-  Limit: such an entry is matched in a later batch, and an earlier batch
-  cannot know which of its scope rows the later entry will claim. That case
-  can fail as a count mismatch; it cannot pass falsely.
+`passed: true` from `verify` guarantees, for the state being verified:
 
-The engine cannot guarantee the precondition this needs — that every row in
-the scope is attributable to (precondition + the step under verification). The
-operating conventions manufacture that attributability:
+1. **Membership.** Every verified entry was located, and each of its declared
+   expressions was satisfied: a literal is equal (type-aware, lossless), a rule
+   holds its membership predicate, a reference equals the referenced
+   observation.
+2. **Injective identity.** Distinct entries were bound to distinct resources.
+   Setup creates one resource per entry, so verification requires one resource
+   per entry.
+3. **Declared completeness.** For every declared complete scope, the resources
+   that satisfy the scope's predicate are exactly the entries declared in it.
+4. **Declared absence.** No resource matches an absence constraint.
+5. **No guessing.** An identity that cannot be decided uniquely is never bound.
+   It is reported as unbound, and anything that depends on it fails explicitly.
+6. **Order independence.** Within the dependency order that references impose,
+   the verdict does not depend on declaration order.
+7. **Observations are facts.** A snapshot contains only values that were
+   written or read in its run (or carried over from its precondition with their
+   original provenance). It never contains a declared expectation presented as
+   an observation, never contains a value for an unbound identity, and never
+   marks a failed entry as verified.
 
-- **Unique generated data, not cleanup** — scope keys are freshly generated
-  parent ids, so scopes start empty by construction; leftover rows from
-  earlier runs live in other scopes. (Workspace disposability and the DB
-  reset absorb the resulting growth.)
-- **Declare every row the app writes into a declared scope** — undeclared
-  _tables_ are entirely ignored (declare only what the test cares
-  about); but once a scope is touched, it is all-or-nothing, by design.
-- **Writes must be persisted by verification time** — row presence has no leeway
-  window; asynchronous persistence must be awaited by the step itself.
+Seam does **not** guarantee:
 
-Within a declared scope, violating a convention turns verification red
-(count mismatch, ambiguity, identity conflict); it does not pass silently.
-Outside declared scopes the engine sees nothing, so some violations stay
-green:
+- **Attributability.** Seam does not isolate runs. Resources outside declared
+  scopes are not inspected. Isolation is a convention (unique generated scope
+  keys, disposable sandboxes); when it is violated inside a declared scope,
+  verification fails, and outside declared scopes it is invisible.
+- **Reachability of every concrete state.** A fixture is generated from a
+  contract that a real run satisfied. Setup samples _one_ member of each rule's
+  set and leaves undeclared fields to the store's defaults, so a particular
+  concrete fixture is not necessarily reachable by the application. Tighter
+  contracts narrow the gap; they never close it for values the app generates.
+- **Re-verification of skipped entries.** Entries a policy skips (delta depth,
+  events verified in an earlier step) are reported as skipped, not as verified.
 
-- writes into undeclared tables, stores or scopes are invisible (#9);
-- a pre-existing row from another run that happens to match an expected row
-  in a scope whose keys were not freshly generated can satisfy that row.
+## 4. Architecture overview
 
-The conventions are therefore part of what `passed: true` means, not only
-what keeps runs operable. See "Guarantee scope" below.
+```
+             ┌──────────────────────────── seam-core ───────────────────────────┐
+ manifest ──▶│ DSL ─▶ IR (states, entries, expressions, scopes, absences)       │
+  builders   │          │                                                       │
+             │          ▼                                                       │
+             │   Planner: dependency graph (refs) ─▶ strata                     │
+             │          │                                                       │
+             │   ┌──────┴───────┐                                               │
+             │   ▼              ▼                                               │
+             │ Setup evaluator  Verification evaluator                          │
+             │  (sample rules,   (expectations, candidate discovery,            │
+             │   resolve refs,    global identity matching, completeness,       │
+             │   materialize)     absence, membership)                          │
+             │   │              │                                               │
+             │   └──────┬───────┘                                               │
+             │          ▼                                                       │
+             │   Run context: clock, random, observation snapshot, failures     │
+             └──────────┬───────────────────────────────────────────────────────┘
+                        │ Store adapter protocol (values in, normalized values out)
+        ┌───────────────┼───────────────────┬────────────────┬──────────────┐
+        ▼               ▼                   ▼                ▼              ▼
+   memory store    SQL adapter          GCS adapter     MailPit adapter  Firestore …
+                  (dialects: MySQL,
+                   PostgreSQL; schema
+                   from Drizzle or DB
+                   metadata)
+```
 
-This is the intrinsic price of asserting through the UI against a shared
-live runtime, where transaction-level isolation is impossible. The classic
-alternatives (rollback-wrapped tests, per-test databases, subset semantics)
-each give up the thing this engine exists for.
+The core owns **all** semantics: expressions, values, rules, references,
+identity, scopes, observations and failures. Adapters own **I/O and value
+normalization**: writing resources, returning candidate resources as normalized
+values, and declaring what they can do. Adapters never evaluate rules and never
+compare values.
 
-## 3. Fixtures reuse verified contracts
+## 5. Manifests: expressions are not data
 
-The same definition that inserts a fixture (`setupManifest`) is verified as an
-expectation (`verifyManifest`) after the real UI/API flow that produces it.
-When a test chain verifies manifest _N_ and a later test starts from a fixture
-of manifest _N_, the fixture is generated from a **contract that a real run of
-the application satisfied**, as recently as that chain last passed. It is not
-an author's guess about what the app writes, and the contract cannot drift
-from the application without a verification failing.
+The root cause of several legacy bugs (#24, #60, #61) was that declarations and
+data shared one representation, plain JSON, and markers were recognized by
+shape. Seam separates them by type (ADR 0001).
 
-What this does **not** guarantee is that every concrete state the manifest
-can produce is reachable by the application. Two properties must be kept
-apart:
+- A manifest is an **intermediate representation (IR)**: entries whose fields
+  hold `Expr` nodes. `Expr` is a small closed set of classes: `Literal`,
+  `RuleExpr`, `RefExpr`, `GeneratedExpr`, `ObjectExpr`/`ArrayExpr` (structures
+  with expressions inside).
+- The DSL converts its input **once, at the boundary**. A builder call such as
+  `rule.token()` or `ref("author", "id")` returns an `Expr`. Any other value,
+  including objects and arrays, becomes a `Literal`. A literal is never
+  reinterpreted, so JSON that happens to contain `kind` is data.
+- Observations are **values**, not expressions. They enter a manifest
+  evaluation only through the explicit inheritance rule (§9), never by being
+  parsed as declarations.
+- Expressions are identified by class (`instanceof`). Their TypeScript type is
+  the same class, made nominal by a private member, so a structurally similar
+  object is not assignable to it. Runtime and type-level identity therefore
+  agree. A spread copy is a plain object in both worlds, and it is data.
+- Structures that contain expressions are explicit (`seam.object({...})`,
+  `seam.array([...])`). This keeps the field types shallow (`T | Expr<T>`),
+  which is what keeps type checking cheap (ADR 0007).
 
-1. **Contract reuse (guaranteed for verified entries).** The constraints the
-   fixture is generated from (literals, rules, refs, declared rows and scopes)
-   were satisfied by a real run of the earlier scenario, for every entry that
-   run actually verified. Under `depth: "delta"` (§6), inherited entries are
-   not re-checked at this seam: they were verified at an earlier one, and a
-   change to them since then (for example a deleted parent) is not detected.
-   Verify with `depth: "full"` at a flow boundary to extend the guarantee to
-   every persistent-store entry. Inherited entries of test-window stores
-   (MailPit) are skipped even then: an event is verified once, in the step
-   that produced it.
-2. **Reachability of every concrete state (not guaranteed).** Setup _samples_
-   a concrete point from each rule's set (a token, an email, a timestamp, an
-   integer), and undeclared columns take database defaults (see the fidelity
-   gaps below). The app produced _some_ member of each set, not necessarily
-   the sampled one, and it may never produce particular combinations of them.
+### Composition
 
-Tighter manifests (more literals, narrower rules, more declared columns)
-shrink the gap between the two. They never close it for values the app
-generates itself.
+A state is `parent + delta`. A delta can add entries, override fields of
+inherited entries, **remove** inherited entries, and add constraints (absence,
+complete scopes). The normalized IR keeps, for every field, the layer that
+wrote it. That origin drives the inheritance rule in §9 and delta-depth
+policies.
 
-Vocabulary:
+`remove(entry)` turns an inherited entry into an absence constraint on its
+identity. Setup does not create the entry; verification requires that the
+previously bound resource no longer exists.
 
-- a **seam** is a boundary between steps (the end of one step and the start
-  of the next);
-- a **state manifest** declares the state expected at a seam;
-- a **state** is the cumulative state expected at one point of a flow, as a
-  named manifest: `defineManifest(name, m => ...)` may name the initial
-  state, and each `.state(name, delta)` inside `extendManifest(parent, m => ...)`
-  layers a delta on the previous state and names the result. A step is what
-  the app does; a state is what should hold after it;
-- a **fixture** is the concrete data `setupManifest` inserts to reproduce a
-  manifest's state;
-- **materialization** is the lower-level operation that evaluates setup
-  rules into concrete cell values.
+## 6. Values
 
-Known fidelity gaps (inherent, documented rather than solved):
+`SeamValue` is the lossless runtime representation shared by the core and every
+adapter (ADR 0002):
 
-- auto-managed columns the manifest does not declare (SQL defaults,
-  `onUpdate`, generated) take DB defaults on insert rather than
-  app-produced values, and are not compared. Once declared, they are
-  always compared: an explicit expectation is never skipped. Generated
-  columns are omitted from the insert even when declared, so the database
-  computes them;
-- app sessions and in-memory state are not reproduced;
-- state not modeled as a store is not reproduced.
+- `null`, `boolean`, `string`, finite `number` (safe integers and floats);
+- `bigint` for integers beyond the safe range;
+- `Decimal`, an exact decimal (canonical string form, no float conversion);
+- `Bytes`, a class over `Uint8Array`, compared byte for byte;
+- `Instant` (an absolute time, with millisecond precision or better) and
+  `LocalDateTime` / `LocalDate` (wall-clock values without a zone);
+- JSON objects and arrays of `SeamValue`.
 
-## Guarantee scope
+Adapters map driver values to `SeamValue` and back. That mapping is where store
+specifics live: MySQL `DATETIME` is a `LocalDateTime`, and a DECIMAL string is
+a `Decimal`. Equality is defined once in the core, per value type, and values
+of different types are never equal. Special values are class instances, so JSON
+data can never be mistaken for them. Serializing a snapshot uses a separate,
+versioned codec, never an in-band tag inside the data.
 
-`passed: true` means: every declared entry that was verified was located
-and its declared cells satisfied their literals and rules. In detail:
+## 7. Value rules
 
-- **Completeness:** within a declared relation scope, the live rows are exactly
-  the declared entries (§2). Knowing a row's primary key does not shrink its
-  scope, binding is injective across a verification, and overlapping scopes
-  are matched jointly. Limit: an entry whose scope depends on a value verified
-  later in the run is matched in a later batch, so that case can fail as a
-  count mismatch, but it cannot pass falsely (§2).
-- **Absence:** not expressible yet. Rows that must not exist cannot be
-  declared (#8).
-- **Isolation:** Seam does not isolate runs. Isolation comes from the operating
-  conventions in §2 (unique generated scope keys), not from the engine.
-- **Attributability:** assumed, not verified. Writes outside declared stores,
-  resources and scopes are invisible (#9).
-- **Observation scope:** only declared stores, resources and scopes are read.
-  `depth: "delta"` skips inherited entries (§6), and test-window stores skip
-  inherited entries.
-- **Observations:** an entry with any failed verification step is excluded,
-  and an ambiguous identity is emitted without its store-assigned columns
-  (never as `null`), so a later `ref()` to either fails explicitly. Markers
-  never come from observed data (#24). Passed entries of non-DB stores still
-  fall back to their verified expectations for columns the store did not
-  publish (#33); full per-column provenance is #32.
-- **Reachability:** fixtures reuse verified contracts; sampled concrete states
-  are not guaranteed reachable (§3).
+A rule is defined once (ADR 0003):
 
-## 4. Test windows are per step
+```ts
+interface Rule<T extends SeamValue> {
+  id: string
+  valueType: ValueType // the SeamValue type it produces and accepts
+  sample?(ctx: RuleContext): T // absent for assertion-only rules
+  member(value: SeamValue, ctx: RuleContext): RuleVerdict
+  dependencies?: RefExpr[] // values the rule needs (derived rules)
+}
+```
 
-`rule.timestamp()` denotes "written during the step under verification". Each verified
-step's window should open where the previous verification ended (the caller
-threads `testWindow` across steps; it is optional when nothing in the
-verified state judges time), so a value written by an earlier step
-cannot satisfy a later step's window — a guardrail that also lets stores
-with window-scoped identity (Mailpit's exactly-one-message rule) stay
-strict without forcing authors to make every message globally unique across
-a chain. Corollary of the authoring rule: declare a `rule.timestamp()` on the
-step that persists it; inherited timestamp columns compare against the
-observed value, not a window.
+- `RuleContext` carries the **clock** (a fixed reference time for the run, the
+  test window for verification), the **random source** (seedable) and the
+  **timezone**. A rule never reads `Date.now()` or `Math.random()`.
+- Sampling and membership describe the same set. Every built-in rule has a
+  property test: `member(sample()) === pass`.
+- A rule is accepted for a field only if its `valueType` matches the field's
+  value type. Whether a store can _hold_ that type is the adapter's business;
+  whether the value _satisfies_ the rule is the core's. No store evaluates
+  rules, so "store X silently ignores rule Y" (#28) cannot happen.
+- Assertion-only rules (no `sample`) are rejected in setup with a clear error.
 
-## 5. Strain belongs in stores
+## 8. Identity, reference and scope
 
-Stores may need store-specific discipline to locate resources (Mailpit's
-test-window match, GCS ref-composed object names, Firestore token paths).
-The design rule is not "no discipline" but "the discipline must not leak
-into manifest content": when authors have to contort declared data to help
-a store locate things, fix the store (or the options the orchestrator
-feeds it), not the manifests.
+Three independent concepts (ADR 0004):
 
-## 6. Verification depth is a policy, not a constant
+- **Identity**: _which_ resource an entry is. Every entry declares a locator:
+  - `key` — the resource's key fields. A key field may be `generated()`: the
+    store assigns it at setup, and verification obtains it by matching.
+  - `match` — a selector: field constraints that a candidate must satisfy.
+    Every declared field is a constraint by default.
+- **Reference**: _which value_ corresponds across resources. `ref(entry,
+  field)` evaluates to the observed value of another entry's field. References
+  form the dependency graph.
+- **Scope**: _over which set_ completeness is required. `complete(resource,
+  where)` declares that the resources satisfying `where` are exactly the
+  entries of that resource type that fall inside it. Scopes are explicit; they
+  are not inferred from references. `absent(resource, where)` declares that
+  none exist.
 
-The cumulative definition does not have to be re-verified in full at every
-step. `verifyManifest(..., { depth })` supports:
+### Verification algorithm
 
-- `"full"` — every entry (the default);
-- `"delta"` — only entries the definition's own layer wrote, derived from
-  `definition.layers` with no extra authoring. Inherited entries were
-  verified by the previous step and their realized values flow in
-  through the precondition; they still template the observed-entries
-  output, but are neither located nor compared. Exception: an inherited DB
-  entry whose row is unknown (no concrete or observed primary key) in a table
-  the delta touches is verified too, because its row could otherwise be
-  occupied by a delta entry.
+Identity is decided per resource type as an **assignment problem**:
 
-A recommended runner policy is "boundary-full": delta on intermediate
-steps, full on the last verified step of a flow. Trade-off: a regression on
-an inherited row surfaces at the flow boundary instead of mid-flow; in
-exchange, verification cost drops from O(steps × cumulative rows) to
-roughly O(steps × delta rows).
+- The left side holds the entries.
+- The right side holds the resources.
+- An edge means that the resource satisfies every constraint of the entry.
+- A resource is **required** when it satisfies the predicate of a complete
+  scope.
 
-## 7. Failures are classified, not just described
+An assignment is **valid** when it is a matching that covers every entry and
+every required resource. Covering the required resources is exactly
+completeness: no resource in a complete scope is left without an entry. Such a
+matching exists if and only if one matching covers all entries and another
+covers all required resources (the Mendelsohn–Dulmage theorem), so existence
+is two Hopcroft–Karp runs. An entry is **bound** to a resource only when every
+valid assignment gives it that resource. An edge of a valid assignment is
+tested by removing it and solving again. Identity is therefore decided by
+assignments that satisfy all constraints, completeness included, and never by
+matching entries alone.
 
-Every `VerificationFailure` carries a `kind` (`cell_mismatch`, `row_missing`,
-`row_duplicate`, `scope_count`, `scope_unpairable`, `unresolved`,
-`ambiguous_identity`, `unlocatable`, `schema`, `store`) so consumers branch
-on the class instead of parsing messages, plus a `hint` where the engine
-can tell the likely fix (regime violations mostly: an undeclared row in a
-scope, a write not persisted by verification time, a missing scope column).
-Scope-count failures embed the full unmatched candidate rows — the verifier
-already fetched them — and Mailpit's no-match failure names the nearest
-in-window candidate with its first field diffs. `VerificationVerdict.failures`
-exposes the structured list (run logs include it); `details` stays the
-human-readable flattening.
+1. **Plan.** Build the dependency graph from references and split entries into
+   strata. An entry is in stratum _k_ when everything it references is in
+   strata below _k_.
+2. **Per stratum, per resource type:**
+   1. Resolve references through observations bound in earlier strata, or
+      carried over from the precondition. A reference to an unbound or failed
+      entry fails the referencing entry (`unresolved` / `ambiguous_identity`)
+      instead of resolving through a declaration.
+   2. **Participants.** The entries are:
+      - this stratum's entries of the type;
+      - every entry of the type left unbound by an earlier stratum (its
+        constraints are already concrete).
+
+      A complete scope takes part, and its resources count as required, only
+      when no later stratum has entries of this type. Otherwise a later entry
+      could still be the one that covers a scope resource.
+
+   3. **Candidates.** Query the adapter for the union of the participants'
+      filters. Each participant (an entry, including an earlier unbound one,
+      or a participating scope) contributes the conjunction of its pushable
+      equalities. A participant with no pushable equality contributes every
+      resource of the type, which makes the query an unfiltered scan. An
+      adapter that cannot scan the type rejects such a manifest explicitly
+      when it is bound. The query is repeated in each stratum, so an earlier
+      unbound entry always sees fresh candidates.
+   4. **Reservations.** A resource is reserved when it is bound in this run or
+      is the carried location of an entry the policy skips. A reserved
+      resource leaves the graph, but it still counts for completeness: a
+      required resource that is reserved is already covered by the entry that
+      holds it. Only the required resources that are not reserved must be
+      covered by the remaining graph.
+   5. **Solve.** Require a valid assignment. Bind forced edges as defined
+      above. The other entries are verified, since a valid assignment exists,
+      but stay **unbound**.
+
+   Binding in an early stratum is sound. A later stratum only adds entries
+   and required resources. Every valid assignment of the larger problem,
+   restricted to the earlier entries, covers those entries, so an edge forced
+   earlier stays forced. Because unbound entries re-enter every later problem
+   of their type, the assignment stays injective across strata: three entries
+   can never pass against two resources.
+
+3. **After all strata**, for each resource type, solve once more with all of
+   its unbound entries and all of its complete scopes. Earlier bindings and
+   carried locations stay fixed, and they cover the required resources they
+   hold (step 2.4). Fail if no valid assignment exists, and bind the newly forced
+   edges. Check each absence constraint.
+
+Overlapping scopes need no special case: a resource required by two scopes
+is simply required. An earlier stratum never counts a resource that a later
+entry will claim, which was the legacy #57 limitation.
+
+Rejected cases are explicit errors, not best effort: a scope whose predicate
+references an unbound entry, an entry with no locator at all, and an entry
+whose key fields are all generated with no selector to find it.
+
+## 9. Setup and verification semantics
+
+Both evaluate the same IR. Their consistency is a tested property.
+
+**Setup** (per stratum, in order):
+
+1. Evaluate expressions. Rules are sampled with the run context, references
+   resolve through observations that setup materialized, literals stay as they
+   are.
+2. The adapter materializes the resource and returns the values it generated
+   (keys and defaults it reports).
+3. The core records **materialized** observations: what was written, and what
+   the store returned.
+
+A reference to a value that is not available after its target was materialized
+is an error. It is never silently omitted.
+
+**Verification**:
+
+- The **new layers** are every layer after the precondition's state, up to
+  and including the verified state. Without a precondition, every layer is
+  new.
+- A field written by a new layer is checked against its expression.
+- A field written at or above the precondition's state is checked against the
+  precondition's observation of it when there is one, and otherwise against
+  its expression. A new layer always wins, so an old observation can never
+  hide a newer expectation.
+- Delta depth (an explicit policy) verifies every entry that a new layer adds
+  or changes, not only the entries of the last layer. An entry that no new
+  layer touched is skipped only when the precondition located it. Its
+  location is then reserved, so no new entry can claim that resource, and
+  its snapshot entry is carried unchanged, with its original outcome and run.
+  An inherited entry the precondition did not locate (unbound) is verified
+  again even under delta depth.
+
+**Preconditions.** A precondition is valid only if all of the following hold:
+
+- it is a snapshot of a run that passed;
+- it has the same lineage;
+- its state is the verified state itself or one of its ancestors.
+
+A sibling's snapshot is rejected: it may hold observations of a contract the
+verified state does not inherit. When the precondition's state is an ancestor
+further up than the parent, the intermediate layers are new layers, so their
+changes are verified under every depth.
+
+## 10. Observations and snapshots
+
+A snapshot is the only thing that crosses from one run to the next (ADR 0005):
+
+```ts
+interface Snapshot {
+  runId: string
+  passed: boolean
+  lineage: LineageId // the state family (root manifest identity)
+  state: string // the state it was produced for
+  entries: Record<EntryKey, EntryObservation>
+}
+interface EntryObservation {
+  outcome: "materialized" | "verified" | "failed" | "unbound"
+  run: string // the run that established this outcome (earlier for carried entries)
+  location?: Location // where the resource is, when known
+  fields: Record<Field, { value: SeamValue; provenance: "materialized" | "observed" | "carried" }>
+}
+```
+
+- Failed entries carry their outcome and no field values.
+- Unbound entries carry no values for unidentified fields. An unbound value is
+  the absence of an observation, distinct from a literal `null`.
+- An entry skipped by a policy keeps its earlier outcome and `run`. The run's
+  report lists it as skipped. Skipping is never an outcome of its own, so a
+  later run can always tell a skipped verified entry from an unbound one.
+- `verify(state, { precondition })` validates the precondition (§9). A failed
+  run's snapshot is returned for diagnosis, but it is never accepted as a
+  precondition. Refs to unbound entries fail explicitly in any later run.
+- Snapshots are immutable values. Run-local mutable state lives in the run
+  context and never in the definition.
+
+## 11. Adapter protocol
+
+The core talks to stores only through this protocol (ADR 0006):
+
+```ts
+interface StoreAdapter<Types extends ResourceTypes> {
+  readonly resources: Types // value types, keys, generated fields
+  readonly capabilities: Capabilities // what this store supports
+  materialize?(op: Materialize): Promise<Materialized>
+  discover?(op: Discover): Promise<Candidate[]> // equality predicates in, normalized values out
+  events?(op: EventQuery): Promise<Candidate[]> // window-scoped resources
+  cleanup?(op: Cleanup): Promise<void>
+}
+```
+
+- **Resource kinds** (ADR 0006): `persistent` (rows, objects, documents),
+  `event` (messages, published events, outbound calls: verified only within the
+  run window and never satisfied by resources that setup itself created),
+  `mock` (configuration, set up only) and `runtime` (browser storage and the
+  like, set up and read through a runtime handle).
+- **Capabilities** are declared per resource type: `setup`, `discover`,
+  `generatedKeys`, `completeness`, `absence`, `cleanup`, `eventWindow`. Using a
+  capability that a resource type lacks is a validation error when the
+  manifest is bound to the instance.
+- **Values in, values out.** Adapters receive `SeamValue`s and return
+  `SeamValue`s. Pushed-down predicates are plain equalities on concrete values;
+  everything else (rules, references, scopes) is evaluated by the core.
+- **Relational stores** share one SQL adapter. Dialects (MySQL, PostgreSQL)
+  supply quoting, placeholders, generated-key retrieval (`insertId` vs
+  `RETURNING`) and type mapping. Schema adapters (Drizzle, DB metadata) supply
+  resource types. Any schema adapter combines with any dialect.
+
+## 12. Instances and run contexts
+
+There are no global registries (ADR 0006):
+
+```ts
+const seam = createSeam({
+  stores: { db: sql({ dialect: mysql(pool), schema: drizzleSchema(schema) }), mail: mailpit({ … }) },
+  clock, random,          // optional; defaults are explicit objects, not globals
+})
+const fixture = await seam.setup(states.draft)
+const result = await seam.verify(states.submitted, { precondition: fixture, window })
+```
+
+Each run gets its own context: clock, random source, observations, metadata
+caches and failures. Instances never share mutable state. A connection guard
+(an allow-list of hosts or databases) protects against seeding a non-test
+database.
+
+## 13. Type safety
+
+- A store adapter carries its resource types: field names, value types, key and
+  generated fields. The manifest builder is generic over the instance's store
+  map, so store names, resource types, fields, rule value types and reference
+  value types are checked.
+- Field inputs are shallow: `T | Expr<T>`. Structures with expressions inside go
+  through explicit `seam.object` / `seam.array`, typed per member, not through
+  deep conditional types.
+- Stores without static types validate at run time with the same resource
+  specs.
+- Type-checking cost is a design constraint (ADR 0007). The legacy builder's
+  deep conditional types ran the checker out of memory on small changes. CI
+  measures type-check time.
+
+## 14. Failures
+
+A failure is structured: `{ path, kind, message, expected?, actual?, hint? }`.
+Kinds include `cell_mismatch`, `missing`, `unexpected` (a resource in a complete
+scope or an absence constraint), `unpairable`, `ambiguous_identity`,
+`identity_conflict`, `unresolved`, `unsupported` (a capability or rule) and
+`store` (I/O). A configuration error (a missing test window, an unsupported
+rule for a field, a missing capability) is thrown when the manifest is bound or
+the run starts, before any I/O, so it never depends on live state.
+
+## 15. Packages
+
+Initial layout, split by dependency rather than by feature (ADR 0008):
+
+| Package                                     | Contents                                                                                                                 | Runtime dependencies           |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ------------------------------ |
+| `seam-core`                                 | IR, DSL, values, rules, planner, evaluators, observations, failures, memory store, conformance kit (`seam-core/testkit`) | none                           |
+| `seam-sql`                                  | relational adapter, MySQL and PostgreSQL dialects (subpath exports), DB-metadata schema                                  | optional peers: `mysql2`, `pg` |
+| `seam-drizzle`                              | Drizzle schema adapter                                                                                                   | peer: `drizzle-orm`            |
+| `seam-gcs`, `seam-mailpit`, `seam-firebase` | store adapters                                                                                                           | their client SDKs or HTTP only |
+
+More packages are split off only when a dependency requires it.
+
+## 16. Testing strategy
+
+- **Properties first.** The conformance kit encodes the guarantees of §3 as
+  generator-driven tests that run against the memory store and every adapter:
+  - round trip
+  - mutation detection
+  - completeness, missing and extra resources
+  - injectivity
+  - no guessing
+  - observation integrity
+  - order independence
+  - run isolation
+  - unsupported capabilities are rejected
+- **Legacy regression ledger.** Every bug found in drizzle-seam (#7, #20–#29,
+  plus those found while fixing them) has a reproduction on
+  `legacy/drizzle-seam`. Each is re-expressed as a property or a case in Seam's
+  suite. The ledger issue tracks them until each one is covered.
+- **Integration suites never skip in CI.** CI runs with
+  `SEAM_REQUIRE_INTEGRATION=1`, so an unreachable database or emulator fails
+  the job.
+
+## 17. Open questions
+
+- Explicit complete scopes are verbose for the common "children of a parent"
+  case. A `children(parent, via)` shorthand may be worth adding once the
+  explicit form is proven.
+- How much of the event model (§11) is needed before the first release: MailPit
+  needs window verification and setup-created exclusion now. Queues come later.
+- Snapshot persistence format (for sharing fixtures across processes): a
+  versioned JSON codec is planned, not designed yet.
