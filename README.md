@@ -15,6 +15,19 @@ backward compatibility with drizzle-seam.
   the decisions behind it in [docs/adr](./docs/adr), and the roadmap in
   [#19](https://github.com/yoshinoriishii/seam/issues/19).
 
+## Packages
+
+The packages are not published yet.
+
+| Package        | What it is                                                                                                                                                         |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `seam-core`    | States, values, rules, identity, observations, setup and verification; a memory store; the adapter conformance kit (`seam-core/testkit`). No runtime dependencies. |
+| `seam-sql`     | One relational store adapter, with MySQL (`seam-sql/mysql`) and PostgreSQL (`seam-sql/postgres`) dialects and schema introspection.                                |
+| `seam-drizzle` | Builds the relational schema from Drizzle table definitions, for either engine.                                                                                    |
+
+Adapters for GCS, MailPit, Firestore and Firebase Auth are being rebuilt on the
+new adapter protocol ([#69](https://github.com/yoshinoriishii/seam/issues/69)).
+
 ## What Seam does
 
 A **seam** is the boundary between two test scenarios. The state at that

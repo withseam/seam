@@ -25,7 +25,7 @@ jobs:
         image: mysql:8.4
         env:
           MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
-          MYSQL_DATABASE: drizzle_seam_test
+          MYSQL_DATABASE: seam_test
         ports:
           - 3306:3306
         options: >-
@@ -45,33 +45,13 @@ jobs:
           --health-interval=5s
           --health-timeout=5s
           --health-retries=30
-      mailpit:
-        image: axllent/mailpit
-        ports:
-          - 8025:8025
-          - 1025:1025
     env:
-      SEAM_TEST_MYSQL_URL: mysql://root@127.0.0.1:3306/drizzle_seam_test
+      SEAM_TEST_MYSQL_URL: mysql://root@127.0.0.1:3306/seam_test
       SEAM_TEST_POSTGRES_URL: postgres://postgres:postgres@127.0.0.1:5432/seam_test
-      # An unreachable emulator fails the run instead of skipping its suite.
+      # A missing database or emulator fails the run instead of skipping its suite.
       SEAM_REQUIRE_INTEGRATION: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # Service containers cannot pass command arguments, and fake-gcs-server
-      # needs `-scheme http`.
-      - name: Start fake-gcs-server
-        run: >-
-          docker run -d --name fake-gcs -p 4443:4443
-          fsouza/fake-gcs-server:1.56.1 -scheme http -public-host 127.0.0.1:4443
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: 21
-      - name: Start Firebase Auth emulator
-        run: |
-          nohup npx --yes firebase-tools@15.39.0 emulators:start --only auth \
-            --project demo-drizzle-seam --config .github/firebase-emulators.json \
-            > "$RUNNER_TEMP/firebase-emulator.log" 2>&1 &
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 12.29.0
@@ -82,17 +62,4 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run typecheck
       - run: pnpm run typecost
-      - run: pnpm run build
-      - name: Wait for emulators
-        run: |
-          for i in $(seq 1 90); do
-            curl -sf http://127.0.0.1:4443/storage/v1/b >/dev/null \
-              && curl -s -o /dev/null http://127.0.0.1:9099/ && exit 0
-            sleep 2
-          done
-          echo "emulators did not become ready"
-          cat "$RUNNER_TEMP/firebase-emulator.log" || true
-          exit 1
       - run: pnpm run test
-      - name: Check package contents
-        run: npm pack --dry-run

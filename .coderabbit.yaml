@@ -12,47 +12,24 @@ reviews:
     enabled: true
     drafts: false
     ignore_title_keywords: ["WIP"]
-    # release-please PRs only bump versions and the changelog.
-    ignore_usernames: ["github-actions[bot]"]
   path_filters:
-    - "!dist/**"
     - "!pnpm-lock.yaml"
-    - "!CHANGELOG.md"
   path_instructions:
-    - path: "src/**/*.ts"
+    - path: "packages/**/*.ts"
       instructions: |
-        drizzle-seam is a published library. Prioritize:
-        - Public API stability: everything consumers import comes from `src/index.ts`.
-          Flag new or changed exports, and changes to exported types, as API changes
-          that need README updates and a conventional-commit type (`feat`, `fix`,
-          or `!` for breaking).
-        - Type-level guarantees of the builders (`builders.ts`, `types.ts`): unknown
-          tables/columns/refs, value-type mismatches and duplicate state names must
-          stay compile errors; valid manifests must not need casts.
-        - Runtime/type parity: runtime validation (`merge.ts`) should reject what the
-          types reject when types are erased.
-        - Definitions are immutable; observations flow forward beside them
-          (see DESIGN.md).
-    - path: "src/__tests__/**"
+        Seam is a state contract engine for testing (see DESIGN.md and AGENTS.md).
+        Backward compatibility with drizzle-seam is not a goal: do not ask for
+        shims, deprecated aliases or compatibility paths. Prioritize, in order:
+        - Verification soundness: a verification must never pass when the state
+          does not satisfy the contract (DESIGN.md §3).
+        - Consistency between setup and verification.
+        - Agreement between TypeScript types and runtime behavior.
+        - Simplicity: prefer rejecting an unsafe case explicitly over a complex
+          special case in the core.
+        The core (`packages/core`) must not depend on any database, ORM or test
+        runner; adapters do I/O and value mapping only.
+    - path: "packages/**/__tests__/**"
       instructions: |
-        Type-only conformance cases live in `if (false) { ... }` blocks with
-        `@ts-expect-error`. Each directive must fail for the reason its comment
-        states, not an incidental one. Integration tests skip when their emulator or
-        `SEAM_TEST_*` endpoint is unavailable; do not make them hard-fail.
-    - path: ".github/workflows/**"
-      instructions: |
-        Keep least-privilege `permissions` per job and actions pinned to full commit
-        SHAs. `release-please.yml` is bound to npm Trusted Publishing by filename;
-        flag renames.
-    - path: "{README.md,DESIGN.md}"
-      instructions: |
-        Check that code examples match the current public API (`defineManifest`,
-        `extendManifest`, `.state()`, no `.done()`).
-
-knowledge_base:
-  code_guidelines:
-    enabled: true
-    filePatterns: ["DESIGN.md"]
-
-chat:
-  auto_reply: true
+        Tests that encode a Seam property must not be weakened. Integration
+        suites skip when their service is not configured, except in CI
+        (SEAM_REQUIRE_INTEGRATION=1), where they must fail instead.
