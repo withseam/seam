@@ -1,0 +1,207 @@
+/**
+ * Cloud Firestore as a Seam store, through the REST API. Each configured
+ * collection is a resource type keyed by document id. Values map losslessly:
+ * integers are bigint (int64), doubles are numbers, timestamps are Instants,
+ * bytes are Bytes. Types Seam has no value for (references, geo points) are
+ * refused, never converted.
+ */
+
+import {
+  Bytes,
+  Instant,
+  formatValue,
+  valueKind,
+  type Filter,
+  type Record_,
+  type ResourceSpec,
+  type SeamValue,
+  type StoreAdapter,
+} from "seam-core"
+
+export interface FirestoreOptions {
+  /** e.g. http://127.0.0.1:8080 for the emulator, https://firestore.googleapis.com otherwise. */
+  readonly url: string
+  readonly projectId: string
+  readonly database?: string
+  /** Collection paths to expose as resource types. */
+  readonly collections: readonly string[]
+  /** A bearer token; the emulator accepts "owner", which bypasses security rules. */
+  readonly token?: string
+}
+
+export interface FirestoreStore extends StoreAdapter {
+  /** Deletes every document (emulator only). */
+  clear(): Promise<void>
+}
+
+type Value =
+  | { nullValue: null }
+  | { booleanValue: boolean }
+  | { integerValue: string }
+  | { doubleValue: number }
+  | { timestampValue: string }
+  | { stringValue: string }
+  | { bytesValue: string }
+  | { arrayValue: { values?: Value[] } }
+  | { mapValue: { fields?: Record<string, Value> } }
+
+interface Document {
+  readonly name: string
+  readonly fields?: Record<string, Value>
+}
+
+export function toFirestore(value: SeamValue, path: string): Value {
+  switch (valueKind(value)) {
+    case "null":
+      return { nullValue: null }
+    case "boolean":
+      return { booleanValue: value as boolean }
+    case "string":
+      return { stringValue: value as string }
+    case "number":
+      return { doubleValue: value as number }
+    case "bigint":
+      return { integerValue: (value as bigint).toString() }
+    case "bytes":
+      return { bytesValue: (value as Bytes).toBase64() }
+    case "instant":
+      return { timestampValue: (value as Instant).toString() }
+    case "array":
+      return {
+        arrayValue: {
+          values: (value as readonly SeamValue[]).map((v, i) => toFirestore(v, `${path}[${i}]`)),
+        },
+      }
+    case "object":
+      return {
+        mapValue: {
+          fields: Object.fromEntries(
+            Object.entries(value as Record<string, SeamValue>).map(([k, v]) => [
+              k,
+              toFirestore(v, `${path}.${k}`),
+            ]),
+          ),
+        },
+      }
+    default:
+      throw new Error(`[seam-firebase] ${path}: Firestore has no type for ${formatValue(value)}`)
+  }
+}
+
+export function fromFirestore(value: Value, path: string): SeamValue {
+  if ("nullValue" in value) return null
+  if ("booleanValue" in value) return value.booleanValue
+  if ("integerValue" in value) return BigInt(value.integerValue)
+  if ("doubleValue" in value) return Number(value.doubleValue)
+  if ("timestampValue" in value) return Instant.parse(value.timestampValue)
+  if ("stringValue" in value) return value.stringValue
+  if ("bytesValue" in value) return Bytes.fromBase64(value.bytesValue)
+  if ("arrayValue" in value) {
+    return Object.freeze(
+      (value.arrayValue.values ?? []).map((v, i) => fromFirestore(v, `${path}[${i}]`)),
+    )
+  }
+  if ("mapValue" in value) {
+    return Object.freeze(
+      Object.fromEntries(
+        Object.entries(value.mapValue.fields ?? {}).map(([k, v]) => [
+          k,
+          fromFirestore(v, `${path}.${k}`),
+        ]),
+      ),
+    )
+  }
+  throw new Error(
+    `[seam-firebase] ${path}: Firestore type ${Object.keys(value)[0]} has no Seam value`,
+  )
+}
+
+const DOCUMENT: ResourceSpec = { key: ["id"], generated: ["id"] }
+
+export function firestoreStore(options: FirestoreOptions): FirestoreStore {
+  const base = options.url.replace(/\/$/, "")
+  const root = `projects/${options.projectId}/databases/${options.database ?? "(default)"}`
+  const headers = {
+    "content-type": "application/json",
+    authorization: `Bearer ${options.token ?? "owner"}`,
+  }
+  const call = async <T>(path: string, init: RequestInit = {}): Promise<T> => {
+    const response = await fetch(`${base}${path}`, { ...init, headers })
+    if (!response.ok)
+      throw new Error(`[seam-firebase] ${init.method ?? "GET"} ${path}: HTTP ${response.status}`)
+    return (await response.json()) as T
+  }
+  const collection = (resource: string) => {
+    if (!options.collections.includes(resource)) {
+      throw new Error(
+        `[seam-firebase] unknown collection "${resource}" (configured: ${options.collections.join(", ")})`,
+      )
+    }
+    return `/v1/${root}/documents/${resource.split("/").map(encodeURIComponent).join("/")}`
+  }
+  const read = (resource: string, document: Document): Record_ => {
+    const id = document.name.slice(document.name.lastIndexOf("/") + 1)
+    if (document.fields && Object.hasOwn(document.fields, "id")) {
+      throw new Error(
+        `[seam-firebase] ${resource}/${id}: a field named "id" collides with the document id`,
+      )
+    }
+    return Object.freeze({
+      id,
+      ...Object.fromEntries(
+        Object.entries(document.fields ?? {}).map(([k, v]) => [
+          k,
+          fromFirestore(v, `${resource}/${id}.${k}`),
+        ]),
+      ),
+    })
+  }
+
+  return {
+    resources: Object.fromEntries(options.collections.map((c) => [c, DOCUMENT])),
+    async materialize(resource, values) {
+      const { id, ...data } = values
+      if (id !== undefined && typeof id !== "string")
+        throw new Error(`[seam-firebase] ${resource}.id must be a string`)
+      const fields = Object.fromEntries(
+        Object.entries(data).map(([k, v]) => [k, toFirestore(v, `${resource}.${k}`)]),
+      )
+      const query = id === undefined ? "" : `?documentId=${encodeURIComponent(id)}`
+      const document = await call<Document>(`${collection(resource)}${query}`, {
+        method: "POST",
+        body: JSON.stringify({ fields }),
+      })
+      return read(resource, document)
+    },
+    async discover(resource, filters: readonly Filter[]) {
+      // A known id is a direct read; anything else lists the collection.
+      const ids = filters.map((f) => (typeof f.id === "string" ? f.id : undefined))
+      if (filters.length > 0 && ids.every((id) => id !== undefined)) {
+        const found: Record_[] = []
+        for (const id of new Set(ids as string[])) {
+          const response = await fetch(`${base}${collection(resource)}/${encodeURIComponent(id)}`, {
+            headers,
+          })
+          if (response.status === 404) continue
+          if (!response.ok)
+            throw new Error(`[seam-firebase] GET ${resource}/${id}: HTTP ${response.status}`)
+          found.push(read(resource, (await response.json()) as Document))
+        }
+        return found
+      }
+      const documents: Document[] = []
+      let pageToken: string | undefined
+      do {
+        const page = await call<{ documents?: Document[]; nextPageToken?: string }>(
+          `${collection(resource)}?pageSize=300${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ""}`,
+        )
+        documents.push(...(page.documents ?? []))
+        pageToken = page.nextPageToken
+      } while (pageToken)
+      return documents.map((d) => read(resource, d))
+    },
+    async clear() {
+      await fetch(`${base}/emulator/v1/${root}/documents`, { method: "DELETE" })
+    },
+  }
+}

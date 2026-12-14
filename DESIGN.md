@@ -403,6 +403,32 @@ interface StoreAdapter<Types extends ResourceTypes> {
   run window and never satisfied by resources that setup itself created),
   `mock` (configuration, set up only) and `runtime` (browser storage and the
   like, set up and read through a runtime handle).
+- **Events** (`kind: "event"`, with an `occurredAt` field). An event
+  satisfies an entry, a complete scope or an absence constraint only if
+  both of the following hold:
+  - it occurred inside the run's window, at the store's precision;
+  - setup did not create it. Setup-created events are excluded through the
+    precondition's materialized entries, and through the instance's own
+    record of what its setups created.
+
+  So an artificial history can serve as a fixture, but never as evidence
+  that the application produced the event.
+
+  An inherited event happened in an earlier run, so it is carried and
+  never verified again, whatever the depth. An inherited event that no
+  precondition located is refused. Verifying events always needs a window.
+  Events cannot be removed. Queues and pub/sub fit the same model: a
+  message with a publish time, verified inside the window.
+
+- **Secret fields** (`secrets`) are fields a store accepts but never
+  returns, such as passwords.
+  - Setup writes them.
+  - Verification asks the adapter (`checkSecret`). Firebase Auth answers by
+    signing in.
+  - They never appear in observations.
+  - Only a literal can be written to one.
+  - A store that declares one without `checkSecret` is refused when the state
+    is bound.
 - **Capabilities** are declared per resource type: `setup`, `discover`,
   `generatedKeys`, `completeness`, `absence`, `cleanup`, `eventWindow`. Using a
   capability that a resource type lacks is a validation error when the

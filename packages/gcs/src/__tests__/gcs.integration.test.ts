@@ -1,0 +1,114 @@
+import { beforeEach, describe, expect, test } from "vitest"
+import {
+  Bytes,
+  createSeam,
+  defineState,
+  expr,
+  memoryStore,
+  type Seam,
+  type StoreAdapter,
+} from "seam-core"
+import { conformanceSuite } from "seam-core/testkit"
+import { gcsStore } from "../index.js"
+
+const url = process.env.SEAM_TEST_GCS_URL
+if (!url && process.env.SEAM_REQUIRE_INTEGRATION === "1") {
+  throw new Error("[test] GCS (SEAM_TEST_GCS_URL) is required but not configured")
+}
+
+const text = (s: string) => new Bytes(Buffer.from(s))
+
+describe.skipIf(!url)("GCS adapter", () => {
+  // Built in a hook: a skipped suite's body still runs, and has no URL.
+  let gcs: StoreAdapter
+  let seam: Seam
+  const bucket = "seam-test"
+  const api = (path: string, init?: RequestInit) => fetch(`${url}${path}`, init)
+
+  beforeEach(async () => {
+    gcs = gcsStore({ url: url! })
+    await api("/storage/v1/b?project=test", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: bucket }),
+    })
+    const listed = (await (await api(`/storage/v1/b/${bucket}/o`)).json()) as {
+      items?: { name: string }[]
+    }
+    for (const item of listed.items ?? []) {
+      await api(`/storage/v1/b/${bucket}/o/${encodeURIComponent(item.name)}`, { method: "DELETE" })
+    }
+    seam = createSeam({
+      stores: { gcs, db: memoryStore({ users: { key: ["id"], generated: ["id"] } }) },
+    })
+  })
+
+  const uploaded = defineState("uploaded", (s) => {
+    s.entry("user", "db", "users", { id: expr.generated(), name: "alice" })
+    s.entry("avatar", "gcs", "objects", {
+      bucket,
+      name: "avatars/alice.png",
+      content: new Bytes([0x89, 0x50, 0x4e, 0x47, 0xff]),
+      contentType: "image/png",
+      metadata: expr.object({ owner: expr.ref("user", "name") }),
+    })
+    s.complete("gcs", "objects", { bucket })
+  })
+
+  test("setup and verification round-trip bytes, content type and metadata", async () => {
+    const fixture = await seam.setup(uploaded)
+    expect(fixture.entries.avatar!.location).toEqual({ bucket, name: "avatars/alice.png" })
+    expect(fixture.entries.avatar!.fields.size!.value).toBe(5n)
+    expect((await seam.verify(uploaded)).failures).toEqual([])
+  })
+
+  test("one different byte, a changed content type or an extra object fails", async () => {
+    await seam.setup(uploaded)
+    await api(
+      `/upload/storage/v1/b/${bucket}/o?uploadType=media&name=${encodeURIComponent("avatars/alice.png")}`,
+      {
+        method: "POST",
+        headers: { "content-type": "image/png" },
+        body: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0xfe]),
+      },
+    )
+    expect((await seam.verify(uploaded)).failures.map((f) => f.path)).toContain("avatar.content")
+    await api(`/upload/storage/v1/b/${bucket}/o?uploadType=media&name=extra.txt`, {
+      method: "POST",
+      headers: { "content-type": "text/plain" },
+      body: "x",
+    })
+    expect((await seam.verify(uploaded)).failures.map((f) => f.kind)).toContain("unexpected")
+  })
+
+  test("every page is read: an object beyond the first page breaks the complete scope", async () => {
+    const paged = gcsStore({ url: url!, pageSize: 2 })
+    const pagedSeam = createSeam({
+      stores: { gcs: paged, db: memoryStore({ users: { key: ["id"], generated: ["id"] } }) },
+    })
+    await pagedSeam.setup(uploaded)
+    for (const name of ["x1", "x2", "x3", "x4"]) {
+      await api(`/upload/storage/v1/b/${bucket}/o?uploadType=media&name=${name}`, {
+        method: "POST",
+        headers: { "content-type": "text/plain" },
+        body: name,
+      })
+    }
+    expect(await paged.discover("objects", [{ bucket }])).toHaveLength(5)
+    expect(
+      (await pagedSeam.verify(uploaded)).failures.filter((f) => f.kind === "unexpected"),
+    ).not.toEqual([])
+  })
+
+  test("an object entry without a bucket is refused, never scanned silently", async () => {
+    const state = defineState("s", (s) =>
+      s.entry("o", "gcs", "objects", { name: "x", content: text("x") }),
+    )
+    await expect(seam.verify(state)).rejects.toThrow(/must declare its bucket/)
+  })
+})
+
+// Persistent-state conformance for GCS needs integer keys and parent links,
+// which object stores do not have; the kit's shape is relational. GCS is
+// covered by the cases above, and #34 tracks a key-value variant of the kit.
+void conformanceSuite

@@ -1,0 +1,14 @@
+{
+  "name": "seam-mailpit",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Seam store adapter for MailPit: sent mail as event resources.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "seam-core": "workspace:*"
+  }
+}

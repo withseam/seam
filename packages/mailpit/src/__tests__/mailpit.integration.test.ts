@@ -1,0 +1,165 @@
+import { beforeEach, describe, expect, test } from "vitest"
+import { Instant, createSeam, defineState, expr, memoryStore, rule, type Seam } from "seam-core"
+import { mailpitStore, type MailpitStore } from "../index.js"
+
+const url = process.env.SEAM_TEST_MAILPIT_URL
+if (!url && process.env.SEAM_REQUIRE_INTEGRATION === "1") {
+  throw new Error("[test] MailPit (SEAM_TEST_MAILPIT_URL) is required but not configured")
+}
+
+const now = () => Instant.fromEpochMilliseconds(Date.now())
+const pause = () => new Promise((resolve) => setTimeout(resolve, 5))
+
+describe.skipIf(!url)("MailPit adapter", () => {
+  // Built in a hook: a skipped suite's body still runs, and has no URL.
+  let mail: MailpitStore
+  let db: ReturnType<typeof memoryStore>
+  let seam: Seam
+  /** The application under test sends a mail. */
+  const send = (to: string, subject: string, text = "Hello") =>
+    fetch(`${url}/api/v1/send`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        From: { Email: "app@example.test" },
+        To: [{ Email: to }],
+        Subject: subject,
+        Text: text,
+      }),
+    })
+
+  beforeEach(async () => {
+    mail = mailpitStore({ url: url! })
+    await mail.clear()
+    db = memoryStore({ users: { key: ["id"], generated: ["id"] } })
+    seam = createSeam({ stores: { db, mail } })
+  })
+
+  const signedUp = defineState("signedUp", (s) =>
+    s.entry("user", "db", "users", { id: expr.generated(), email: "new@example.test" }),
+  )
+  const welcomed = signedUp.extend("welcomed", (s) => {
+    s.entry("welcome", "mail", "messages", {
+      id: expr.generated(),
+      from: "app@example.test",
+      to: expr.array([expr.ref("user", "email")]),
+      subject: "Welcome",
+      text: rule.matches(/Hello/),
+    })
+    s.complete("mail", "messages", { to: expr.array([expr.ref("user", "email")]) })
+  })
+
+  // The same contract with a literal body, which setup can send as a fixture.
+  const seeded = signedUp.extend("seeded", (s) => {
+    s.entry("welcome", "mail", "messages", {
+      id: expr.generated(),
+      from: "app@example.test",
+      to: expr.array([expr.ref("user", "email")]),
+      subject: "Welcome",
+      text: "Hello",
+    })
+  })
+
+  test("a mail the application sends during the run verifies, across stores", async () => {
+    const fixture = await seam.setup(signedUp)
+    const start = now()
+    await send("new@example.test", "Welcome", "Hello and welcome")
+    await pause()
+    const result = await seam.verify(welcomed, {
+      precondition: fixture,
+      window: { start, end: now() },
+    })
+    expect(result.failures).toEqual([])
+    expect(typeof result.snapshot.entries.welcome!.fields.messageId!.value).toBe("string")
+  })
+
+  test("a mail setup sent never satisfies the application's mail", async () => {
+    const start = now()
+    const fixture = await seam.setup(seeded) // setup sends a real welcome mail
+    const again = seeded.extend("again", (s) =>
+      s.entry("second", "mail", "messages", {
+        id: expr.generated(),
+        from: "app@example.test",
+        to: expr.array([expr.ref("user", "email")]),
+        subject: "Welcome",
+      }),
+    )
+    await pause()
+    const result = await seam.verify(again, {
+      precondition: fixture,
+      window: { start, end: now() },
+    })
+    expect(result.passed).toBe(false)
+    expect(result.failures.map((f) => f.path)).toContain("second")
+  })
+
+  test("a mail sent before the window is not evidence", async () => {
+    const fixture = await seam.setup(signedUp)
+    await send("new@example.test", "Welcome")
+    await pause()
+    const start = now()
+    await pause()
+    const result = await seam.verify(welcomed, {
+      precondition: fixture,
+      window: { start, end: now() },
+    })
+    expect(result.failures.map((f) => [f.path, f.kind])).toEqual([["welcome", "missing"]])
+  })
+
+  test("an extra mail to the user breaks the complete scope", async () => {
+    const fixture = await seam.setup(signedUp)
+    const start = now()
+    await send("new@example.test", "Welcome")
+    await send("new@example.test", "Unexpected newsletter")
+    await pause()
+    const result = await seam.verify(welcomed, {
+      precondition: fixture,
+      window: { start, end: now() },
+    })
+    expect(result.failures.map((f) => f.kind)).toEqual(["unexpected"])
+  })
+
+  test("setup can seed mail as a fixture, and its own check passes", async () => {
+    const fixture = await seam.setup(seeded)
+    expect(fixture.entries.welcome).toMatchObject({ outcome: "materialized" })
+    expect(fixture.entries.welcome!.fields.to!.value).toEqual(["new@example.test"])
+  })
+
+  test("a state with an assertion-only rule cannot be set up", async () => {
+    await expect(seam.setup(welcomed)).rejects.toThrow(/assertion-only/)
+  })
+
+  test("every page is read: an extra mail beyond the first page breaks the complete scope", async () => {
+    const paged = mailpitStore({ url: url!, pageSize: 2 })
+    const pagedSeam = createSeam({ stores: { db, mail: paged } })
+    const fixture = await pagedSeam.setup(signedUp)
+    const start = now()
+    await send("new@example.test", "Welcome")
+    for (const subject of ["a", "b", "c", "d"]) await send("other@example.test", subject)
+    await send("new@example.test", "Late extra")
+    await pause()
+    expect(await paged.discover("messages", [{}])).toHaveLength(6)
+    const result = await pagedSeam.verify(welcomed, {
+      precondition: fixture,
+      window: { start, end: now() },
+    })
+    expect(result.failures.map((f) => f.kind)).toEqual(["unexpected"])
+  })
+
+  test("a sender MailPit's search language would rewrite is still found", async () => {
+    const odd = '"a,b"@example.test'
+    await fetch(`${url}/api/v1/send`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        From: { Email: odd },
+        To: [{ Email: "x@example.test" }],
+        Subject: "s",
+        Text: "t",
+      }),
+    })
+    await pause()
+    const found = await mail.discover("messages", [{ from: odd }])
+    expect(found.map((m) => m.subject)).toContain("s")
+  })
+})

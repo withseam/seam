@@ -19,14 +19,70 @@ backward compatibility with drizzle-seam.
 
 The packages are not published yet.
 
-| Package        | What it is                                                                                                                                                         |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `seam-core`    | States, values, rules, identity, observations, setup and verification; a memory store; the adapter conformance kit (`seam-core/testkit`). No runtime dependencies. |
-| `seam-sql`     | One relational store adapter, with MySQL (`seam-sql/mysql`) and PostgreSQL (`seam-sql/postgres`) dialects and schema introspection.                                |
-| `seam-drizzle` | Builds the relational schema from Drizzle table definitions, for either engine.                                                                                    |
+| Package         | What it is                                                                                                                                                         |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `seam-core`     | States, values, rules, identity, observations, setup and verification; a memory store; the adapter conformance kit (`seam-core/testkit`). No runtime dependencies. |
+| `seam-sql`      | One relational store adapter, with MySQL (`seam-sql/mysql`) and PostgreSQL (`seam-sql/postgres`) dialects and schema introspection.                                |
+| `seam-drizzle`  | Builds the relational schema from Drizzle table definitions, for either engine.                                                                                    |
+| `seam-mailpit`  | MailPit messages, as event resources.                                                                                                                              |
+| `seam-gcs`      | Google Cloud Storage objects (JSON API).                                                                                                                           |
+| `seam-firebase` | Firestore documents and Firebase Auth users (with the password as a secret field).                                                                                 |
 
-Adapters for GCS, MailPit, Firestore and Firebase Auth are being rebuilt on the
-new adapter protocol ([#69](https://github.com/yoshinoriishii/seam/issues/69)).
+## Getting started
+
+```ts
+import { createSeam, defineState, expr, rule } from "seam-core"
+import { sqlStore } from "seam-sql"
+import { postgresDialect } from "seam-sql/postgres"
+import { mailpitStore } from "seam-mailpit"
+
+const dialect = postgresDialect({ connectionString: process.env.DATABASE_URL! })
+const seam = createSeam({
+  stores: {
+    // The schema comes from the database itself; seam-drizzle can build it from Drizzle tables instead.
+    db: sqlStore({ dialect, tables: await dialect.introspect(["users"]) }),
+    mail: mailpitStore({ url: "http://127.0.0.1:8025" }),
+  },
+})
+
+// The state at a seam, declared once.
+const signedUp = defineState("signedUp", (s) => {
+  s.entry("user", "db", "users", { id: expr.generated(), email: "kim@example.test", plan: "free" })
+  s.entry("welcome", "mail", "messages", {
+    id: expr.generated(),
+    to: expr.array([expr.ref("user", "email")]),
+    subject: "Welcome",
+  })
+  s.complete("db", "users", { email: "kim@example.test" })
+})
+
+// Scenario A drives the real application, then checks the contract.
+const start = now()
+await signUpThroughTheUi("kim@example.test")
+const verified = await seam.verify(signedUp, { window: { start, end: now() } })
+verified.snapshot.entries.user.fields.id.value // the id the database generated
+
+// Scenario B starts at the same seam without replaying A.
+const fixture = await seam.setup(signedUp)
+```
+
+What the pieces mean:
+
+- **Values.** Plain values are literals, compared exactly and without loss:
+  `bigint`, `Decimal`, `Bytes`, `Instant` and the local date-time types are
+  their own kinds.
+- **Rules.** `rule.*` declares a set of acceptable values. Setup samples one
+  member; verification checks membership.
+- **References.** `expr.ref(entry, field)` resolves only through observed
+  values, even across stores.
+- **Constraints.** `complete` and `absent` declare what else must or must
+  not exist.
+
+A complete, runnable example is in
+[examples/signup-flow](./examples/signup-flow). It shows a sign-up scenario
+and an upgrade scenario stitched by one contract, across PostgreSQL and
+MailPit. The architecture is in [DESIGN.md](./DESIGN.md), and the guide for
+writing adapters is in [docs/adapters.md](./docs/adapters.md).
 
 ## What Seam does
 

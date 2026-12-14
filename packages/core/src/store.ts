@@ -22,6 +22,21 @@ export interface ResourceSpec {
    * literals, rules or references of another type, before any I/O.
    */
   readonly fields?: Readonly<Record<string, FieldSpec>>
+  /**
+   * `persistent` (default): state that setup can reconstruct and verification
+   * reads as it is now. `event`: something that happened (a sent message, a
+   * published event). An event satisfies a verification only if it occurred
+   * inside the run's window and setup did not create it.
+   */
+  readonly kind?: "persistent" | "event"
+  /** For events: the field holding when the event occurred (an instant). */
+  readonly occurredAt?: string
+  /**
+   * Fields the store accepts but never returns, such as passwords. Setup
+   * writes them; verification asks the adapter to check them (`checkSecret`).
+   * They never appear in observations.
+   */
+  readonly secrets?: readonly string[]
 }
 
 /** `json` accepts any JSON value: null, booleans, strings, numbers, objects, arrays. */
@@ -45,4 +60,11 @@ export interface StoreAdapter {
    * column, may be dropped): the core evaluates every constraint itself.
    */
   discover(resource: string, filters: readonly Filter[]): Promise<Record_[]>
+  /** Whether the resource at `location` holds `value` in a secret field. */
+  checkSecret?(
+    resource: string,
+    location: Record_,
+    field: string,
+    value: SeamValue,
+  ): Promise<boolean>
 }

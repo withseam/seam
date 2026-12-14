@@ -1,0 +1,14 @@
+{
+  "name": "seam-firebase",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Seam store adapters for Cloud Firestore documents and Firebase Auth users (REST; work with the emulators).",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "seam-core": "workspace:*"
+  }
+}

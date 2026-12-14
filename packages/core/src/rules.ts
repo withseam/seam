@@ -45,7 +45,7 @@ export interface TimePrecision {
 }
 
 /** The stored forms an instant can take, as a range: lowest and highest. */
-function storedRange(at: Instant, precision: TimePrecision | undefined): [Instant, Instant] {
+export function storedRange(at: Instant, precision: TimePrecision | undefined): [Instant, Instant] {
   if (!precision) return [at, at]
   const floor = at.quantize(precision.nanos, "truncate")
   const round = at.quantize(precision.nanos, "round")

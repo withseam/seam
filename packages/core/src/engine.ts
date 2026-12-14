@@ -16,7 +16,7 @@ import {
   refsOf,
 } from "./expr.js"
 import { failure, type Failure } from "./failure.js"
-import { evaluateMembership, type RuleContext } from "./rules.js"
+import { evaluateMembership, storedRange, type RuleContext } from "./rules.js"
 import {
   freezeSnapshot,
   type EntryObservation,
@@ -26,11 +26,11 @@ import {
 import type { EntryDef, State } from "./state.js"
 import type { Filter, Record_, ResourceSpec, StoreAdapter } from "./store.js"
 import {
+  Instant,
   formatValue,
   toSeamValue,
   valueEquals,
   valueKind,
-  type Instant,
   type SeamObject,
   type SeamValue,
 } from "./values.js"
@@ -41,6 +41,17 @@ export interface RunEnvironment {
   readonly stores: Readonly<Record<string, StoreAdapter>>
   readonly clock: Clock
   readonly random: Random
+  /**
+   * Locations of events this instance's setups created. They are never
+   * evidence, even when no precondition records them.
+   */
+  readonly materializedEvents: Set<string>
+  /**
+   * Event types where a setup write failed before its location was known:
+   * an event it may have created cannot be excluded, so verifying events of
+   * that type on this instance is refused from then on.
+   */
+  readonly unaccountedEvents: Set<string>
 }
 
 export interface VerifyOptions {
@@ -84,6 +95,25 @@ function specOf(env: RunEnvironment, entry: { store: string; resource: string })
 function bind(env: RunEnvironment, state: State): void {
   const entries = [...state.entries.values(), ...[...state.removals.values()].map((r) => r.entry)]
   const byKey = new Map(entries.map((entry) => [entry.key, entry]))
+  for (const [key, removal] of state.removals) {
+    if (specOf(env, removal.entry).kind === "event") {
+      throw new Error(`[seam] "${key}" is an event: an event that happened cannot be removed`)
+    }
+  }
+  // Every event type the state touches, through entries or constraints alone.
+  for (const used of [...entries, ...state.constraints]) {
+    const spec = specOf(env, used)
+    if (spec.kind === "event" && !spec.occurredAt) {
+      throw new Error(
+        `[seam] ${used.store}.${used.resource} is an event type without an occurredAt field`,
+      )
+    }
+    if (spec.secrets?.length && !env.stores[used.store]!.checkSecret) {
+      throw new Error(
+        `[seam] ${used.store}.${used.resource} declares secret fields, but the store cannot check them`,
+      )
+    }
+  }
   for (const entry of entries) {
     const spec = specOf(env, entry)
     for (const [field, def] of entry.fields) {
@@ -95,6 +125,18 @@ function bind(env: RunEnvironment, state: State): void {
         )
       }
       checkFieldType(env, spec, entry.resource, field, def.expr, path, byKey)
+      if (spec.secrets?.includes(field)) {
+        if (!env.stores[entry.store]!.checkSecret) {
+          throw new Error(
+            `[seam] ${path}: ${entry.resource}.${field} is secret, but the store cannot check it`,
+          )
+        }
+        if (!(def.expr instanceof Literal)) {
+          throw new Error(
+            `[seam] ${path}: a secret field can only hold a literal, which setup writes and verification checks`,
+          )
+        }
+      }
     }
   }
   for (const constraint of state.constraints) {
@@ -102,6 +144,9 @@ function bind(env: RunEnvironment, state: State): void {
     for (const [field, expr] of constraint.where) {
       const path = `${constraint.kind}(${constraint.resource}).${field}`
       checkFieldType(env, spec, constraint.resource, field, expr, path, byKey)
+      if (spec.secrets?.includes(field)) {
+        throw new Error(`[seam] ${path}: a secret field cannot select resources for a scope`)
+      }
     }
   }
 }
@@ -354,10 +399,20 @@ export async function setup(env: RunEnvironment, state: State): Promise<Snapshot
       }
       const values = Object.freeze(Object.fromEntries(written)) as Record_
       // A copy: the snapshot never shares values the adapter could change later.
-      const stored = toSeamValue(
-        await env.stores[entry.store]!.materialize(entry.resource, values),
-        `${entry.key} (stored)`,
-      ) as Record_
+      let raw: Record_
+      try {
+        raw = await env.stores[entry.store]!.materialize(entry.resource, values)
+      } catch (error) {
+        if (spec.kind === "event")
+          env.unaccountedEvents.add(JSON.stringify([entry.store, entry.resource]))
+        throw error
+      }
+      const stored = toSeamValue(raw, `${entry.key} (stored)`) as Record_
+      if (spec.kind === "event") {
+        env.materializedEvents.add(
+          locationId(entry.store, entry.resource, locationOf(spec, stored)),
+        )
+      }
       entries.set(entry.key, {
         outcome: "materialized",
         run: id,
@@ -375,6 +430,7 @@ export async function setup(env: RunEnvironment, state: State): Promise<Snapshot
       // still satisfies the declaration is a different fixture.
       const changed: Failure[] = []
       for (const [field, value] of written) {
+        if (spec.secrets?.includes(field)) continue // never returned; the self-check asks the store
         const kept = own(stored, field)
         if (kept === undefined || !valueEquals(kept, value)) {
           changed.push(
@@ -489,8 +545,28 @@ export async function verify(
   // Which entries to verify.
   const all = [...state.entries.values()]
   const isNew = (entry: EntryDef) => entry.touched.some((layer) => layer > preconditionLayer)
-  const toVerify = all.filter((entry) => depth === "full" || isNew(entry) || !located(entry.key))
+  const isEvent = (e: { store: string; resource: string }) =>
+    !selfCheck && specOf(env, e).kind === "event"
+  // An event happened in the run that observed it: an inherited event is
+  // carried, never verified again, whatever the depth.
+  for (const entry of all) {
+    if (isEvent(entry) && !isNew(entry) && !located(entry.key)) {
+      throw new Error(
+        `[seam] event "${entry.key}" is inherited, but no precondition observed it; verify the state that adds it first`,
+      )
+    }
+  }
+  const toVerify = all.filter((entry) =>
+    isEvent(entry) ? isNew(entry) : depth === "full" || isNew(entry) || !located(entry.key),
+  )
   const skipped = all.filter((entry) => !toVerify.includes(entry)).map((entry) => entry.key)
+  // Events setup created are never evidence that the application produced them.
+  const createdBySetup = new Set([
+    ...env.materializedEvents,
+    ...Object.values(precondition?.entries ?? {})
+      .filter((e) => e.outcome === "materialized" && e.location && isEvent(e))
+      .map((e) => locationId(e.store, e.resource, e.location!)),
+  ])
 
   // Expected expressions: fields written at or above the precondition's
   // state compare against its observations; newer layers win.
@@ -531,6 +607,21 @@ export async function verify(
   if (windowNeeded && !options.window) {
     throw new Error(`[seam] a rule in "${state.name}" judges time; pass { window } to verify()`)
   }
+  if (options.window && options.window.start.compare(options.window.end) > 0) {
+    throw new Error(`[seam] the window starts after it ends`)
+  }
+  for (const used of [...toVerify, ...state.constraints]) {
+    if (isEvent(used) && env.unaccountedEvents.has(JSON.stringify([used.store, used.resource]))) {
+      throw new Error(
+        `[seam] a setup on this instance may have created ${used.store}.${used.resource} events it could not record; their verification is refused`,
+      )
+    }
+  }
+  if (!options.window && (toVerify.some(isEvent) || state.constraints.some(isEvent))) {
+    throw new Error(
+      `[seam] "${state.name}" verifies events, which must occur during the run; pass { window } to verify()`,
+    )
+  }
 
   const now = internal.now ?? env.clock.now()
   const ruleContext = (spec: ResourceSpec, field: string): RuleContext => ({
@@ -540,11 +631,32 @@ export async function verify(
     precision: spec.precision?.[field],
   })
 
-  /** Discovery, with every record copied so the run never shares adapter-owned values. */
-  const discover = async (store: string, resource: string, filters: readonly Filter[]) =>
-    (await env.stores[store]!.discover(resource, filters)).map(
+  /**
+   * Discovery through one gate. Every record is copied, so the run never
+   * shares adapter-owned values. For events, only those that occurred inside
+   * the window (at the store's precision) and that setup did not create.
+   */
+  const discover = async (store: string, resource: string, filters: readonly Filter[]) => {
+    const records = (await env.stores[store]!.discover(resource, filters)).map(
       (record) => toSeamValue(record, `${store}.${resource}`) as Record_,
     )
+    if (!isEvent({ store, resource })) return records
+    const spec = specOf(env, { store, resource })
+    const window = options.window!
+    const precision = spec.precision?.[spec.occurredAt!]
+    // The same stored forms instantInWindow accepts, for the declared mode.
+    const start = storedRange(window.start, precision)[0]
+    const end = storedRange(window.end, precision)[1]
+    return records.filter((record) => {
+      const at = record[spec.occurredAt!]
+      return (
+        at instanceof Instant &&
+        at.compare(start) >= 0 &&
+        at.compare(end) <= 0 &&
+        !createdBySetup.has(locationId(store, resource, locationOf(spec, record)))
+      )
+    })
+  }
 
   const failures: Failure[] = []
   const bound = new Map<string, Record_>() // entry -> resource record
@@ -652,25 +764,29 @@ export async function verify(
     return [`${path}: unresolved expression`]
   }
 
+  // Secret fields are never returned by the store: they are checked through
+  // the adapter (see solveType), not compared here.
   const satisfies = (
     spec: ResourceSpec,
     fields: ReadonlyMap<string, Expr>,
     record: Record_,
     path: string,
   ) =>
-    [...fields].flatMap(([field, expr]) =>
-      mismatches(
-        expr,
-        Object.hasOwn(record, field) ? record[field] : undefined,
-        `${path}.${field}`,
-        ruleContext(spec, field),
-      ),
-    )
+    [...fields]
+      .filter(([field]) => !spec.secrets?.includes(field))
+      .flatMap(([field, expr]) =>
+        mismatches(
+          expr,
+          Object.hasOwn(record, field) ? record[field] : undefined,
+          `${path}.${field}`,
+          ruleContext(spec, field),
+        ),
+      )
 
-  const filterOf = (fields: ReadonlyMap<string, Expr>): Filter =>
+  const filterOf = (fields: ReadonlyMap<string, Expr>, spec?: ResourceSpec): Filter =>
     Object.fromEntries(
       [...fields]
-        .filter(([, expr]) => expr instanceof Literal)
+        .filter(([field, expr]) => expr instanceof Literal && !spec?.secrets?.includes(field))
         .map(([f, expr]) => [f, (expr as Literal).value]),
     )
 
@@ -708,6 +824,7 @@ export async function verify(
   }
 
   const explained = new Set<string>()
+  const secretMismatch = new Set<string>()
 
   /**
    * Explains why no resource satisfies an entry. Diagnostics only: the
@@ -731,7 +848,7 @@ export async function verify(
       valueEquals(locationOf(spec, a) as SeamObject, locationOf(spec, b) as SeamObject)
     // Without a key, each literal is left out once: a resource that differs
     // in one field shows up in one of those queries.
-    const literal = filterOf(p.fields)
+    const literal = filterOf(p.fields, spec)
     const relaxed = key
       ? [key]
       : Object.keys(literal).map((left) =>
@@ -739,7 +856,7 @@ export async function verify(
         )
     const nearby = relaxed.length > 0 ? await discover(store, resource, relaxed) : []
     // A location index keeps the merge linear, in discovery order.
-    const records = [...discovered]
+    let records = [...discovered]
     const seen = new Set(records.map((r) => locationId(store, resource, locationOf(spec, r))))
     for (const record of nearby) {
       const id = locationId(store, resource, locationOf(spec, record))
@@ -748,6 +865,9 @@ export async function verify(
         records.push(record)
       }
     }
+    // Setup's check explains against the row setup wrote, as it decides.
+    const writtenAt = selfCheck ? written.get(p.entry.key) : undefined
+    if (writtenAt) records = records.filter((r) => sameLocation(r, writtenAt))
     if (records.length === 0) {
       return [
         failure(
@@ -775,6 +895,11 @@ export async function verify(
     const { record, problems } = closest[0]!
     const rid = locationId(store, resource, locationOf(spec, record))
     explained.add(rid)
+    if (problems.length === 0 && secretMismatch.has(`${p.entry.key}|${rid}`)) {
+      return [
+        failure(p.entry.key, "cell_mismatch", `${p.entry.key}: a secret field does not match`),
+      ]
+    }
     if (problems.length === 0) {
       return [
         failure(
@@ -814,7 +939,7 @@ export async function verify(
     }
     if (participants.length === 0 && scopes.length === 0) return
     const filters = [
-      ...participants.map((p) => filterOf(p.fields)),
+      ...participants.map((p) => filterOf(p.fields, spec)),
       ...scopes.map((s) => filterOf(s.fields)),
     ]
     const records = await discover(store, resource, filters)
@@ -840,6 +965,23 @@ export async function verify(
           .filter(([, record]) => satisfies(spec, p.fields, record, p.entry.key).length === 0)
           .map(([rid]) => rid),
       )
+      // Secret fields: the adapter checks each remaining candidate.
+      for (const [field, expr] of p.fields) {
+        if (!spec.secrets?.includes(field)) continue
+        for (const rid of [...ok]) {
+          const record = byId.get(rid)!
+          const matches = await env.stores[store]!.checkSecret!(
+            resource,
+            locationOf(spec, record),
+            field,
+            (expr as Literal).value,
+          )
+          if (!matches) {
+            ok.delete(rid)
+            secretMismatch.add(`${p.entry.key}|${rid}`)
+          }
+        }
+      }
       if (ok.size > 0) {
         edges.set(p.entry.key, ok)
         live.push(p)
