@@ -81,17 +81,13 @@ export function mailpitStore(options: MailpitOptions): MailpitStore {
   // Every page is read: a verification that missed a message could pass a
   // complete scope or an absence it should fail.
   const pageSize = options.pageSize ?? 500
-  const list = async (query?: string): Promise<Summary[]> => {
+  const list = async (): Promise<Summary[]> => {
     const all: Summary[] = []
     for (let start = 0; ; start += pageSize) {
-      const page = `limit=${pageSize}&start=${start}`
-      const path = query
-        ? `/api/v1/search?${page}&query=${encodeURIComponent(query)}`
-        : `/api/v1/messages?${page}`
       const { messages, messages_count: total } = await call<{
         messages: Summary[]
         messages_count: number
-      }>(path)
+      }>(`/api/v1/messages?limit=${pageSize}&start=${start}`)
       all.push(...messages)
       if (messages.length === 0 || all.length >= total) return all
     }
@@ -124,15 +120,11 @@ export function mailpitStore(options: MailpitOptions): MailpitStore {
       if (!summary) throw new Error(`[seam-mailpit] the sent message ${ID} is not listed`)
       return read(summary)
     },
-    async discover(resource, filters: readonly Filter[]) {
+    async discover(resource, _filters: readonly Filter[]) {
       checkResource(resource)
-      // A search narrows by sender when every filter names one; otherwise all
-      // messages are listed. Either way the core checks every field.
-      const senders = filters.map((f) => (typeof f.from === "string" ? f.from : undefined))
-      const summaries =
-        filters.length > 0 && senders.every((s) => s !== undefined)
-          ? (await Promise.all([...new Set(senders)].map((s) => list(`from:${s}`)))).flat()
-          : await list()
+      // Every message is listed: MailPit's search language rewrites some
+      // addresses, so a pushed-down search could miss a matching message.
+      const summaries = await list()
       const unique = [...new Map(summaries.map((s) => [s.ID, s])).values()]
       return Promise.all(unique.map(read))
     },

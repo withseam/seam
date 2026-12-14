@@ -10,8 +10,8 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest"
 import { Instant, createSeam, type Seam, type Snapshot } from "seam-core"
-import { mailpitStore } from "seam-mailpit"
-import { sqlStore } from "seam-sql"
+import { mailpitStore, type MailpitStore } from "seam-mailpit"
+import { sqlStore, type Dialect } from "seam-sql"
 import { postgresDialect } from "seam-sql/postgres"
 import { SCHEMA, startApp, type App } from "../app.js"
 import { signedUp, upgraded } from "../states.js"
@@ -26,14 +26,17 @@ const now = () => Instant.fromEpochMilliseconds(Date.now())
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
 
 describe.skipIf(!databaseUrl || !mailpitUrl)("sign-up flow, stitched by state contracts", () => {
-  const dialect = postgresDialect({ connectionString: databaseUrl! })
-  const mail = mailpitStore({ url: mailpitUrl! })
+  // Built in a hook: a skipped suite's body still runs, and has no URLs.
+  let dialect: Dialect
+  let mail: MailpitStore
   let app: App
   let seam: Seam
   const call = async (path: string, body: unknown) =>
     (await fetch(`${app.url}${path}`, { method: "POST", body: JSON.stringify(body) })).json()
 
   beforeAll(async () => {
+    dialect = postgresDialect({ connectionString: databaseUrl! })
+    mail = mailpitStore({ url: mailpitUrl! })
     for (const statement of SCHEMA) await dialect.query(statement, [])
     app = await startApp({ databaseUrl: databaseUrl!, mailpitUrl: mailpitUrl! })
   })

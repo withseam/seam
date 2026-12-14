@@ -1,6 +1,11 @@
 import { beforeEach, describe, expect, test } from "vitest"
 import { Bytes, Instant, createSeam, defineState, expr, type Seam } from "seam-core"
-import { firebaseAuthStore, firestoreStore } from "../index.js"
+import {
+  firebaseAuthStore,
+  firestoreStore,
+  type FirebaseAuthStore,
+  type FirestoreStore,
+} from "../index.js"
 
 const firestoreUrl = process.env.SEAM_TEST_FIRESTORE_URL
 const authUrl = process.env.SEAM_TEST_FIREBASE_AUTH_URL
@@ -12,14 +17,13 @@ if ((!firestoreUrl || !authUrl) && process.env.SEAM_REQUIRE_INTEGRATION === "1")
 
 describe.skipIf(!firestoreUrl || !authUrl)("Firestore and Firebase Auth adapters", () => {
   const projectId = "demo-seam"
-  const docs = firestoreStore({
-    url: firestoreUrl!,
-    projectId,
-    collections: ["profiles", "orders"],
-  })
-  const auth = firebaseAuthStore({ url: authUrl!, projectId })
+  // Built in a hook: a skipped suite's body still runs, and has no URLs.
+  let docs: FirestoreStore
+  let auth: FirebaseAuthStore
   let seam: Seam
   beforeEach(async () => {
+    docs = firestoreStore({ url: firestoreUrl!, projectId, collections: ["profiles", "orders"] })
+    auth = firebaseAuthStore({ url: authUrl!, projectId })
     await docs.clear()
     await auth.clear()
     seam = createSeam({ stores: { docs, auth } })

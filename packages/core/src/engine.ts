@@ -16,7 +16,7 @@ import {
   refsOf,
 } from "./expr.js"
 import { failure, type Failure } from "./failure.js"
-import { evaluateMembership, type RuleContext } from "./rules.js"
+import { evaluateMembership, storedRange, type RuleContext } from "./rules.js"
 import {
   freezeSnapshot,
   type EntryObservation,
@@ -94,13 +94,17 @@ function bind(env: RunEnvironment, state: State): void {
       throw new Error(`[seam] "${key}" is an event: an event that happened cannot be removed`)
     }
   }
-  for (const entry of entries) {
-    const spec = specOf(env, entry)
+  // Every event type the state touches, through entries or constraints alone.
+  for (const used of [...entries, ...state.constraints]) {
+    const spec = specOf(env, used)
     if (spec.kind === "event" && !spec.occurredAt) {
       throw new Error(
-        `[seam] ${entry.store}.${entry.resource} is an event type without an occurredAt field`,
+        `[seam] ${used.store}.${used.resource} is an event type without an occurredAt field`,
       )
     }
+  }
+  for (const entry of entries) {
+    const spec = specOf(env, entry)
     for (const [field, def] of entry.fields) {
       const path = `${entry.key}.${field}`
       rejectNestedGenerated(def.expr, path, true)
@@ -614,8 +618,9 @@ export async function verify(
     const spec = specOf(env, { store, resource })
     const window = options.window!
     const precision = spec.precision?.[spec.occurredAt!]
-    const start = precision ? window.start.quantize(precision.nanos, "truncate") : window.start
-    const end = precision ? window.end.quantize(precision.nanos, "round") : window.end
+    // The same stored forms instantInWindow accepts, for the declared mode.
+    const start = storedRange(window.start, precision)[0]
+    const end = storedRange(window.end, precision)[1]
     return records.filter((record) => {
       const at = record[spec.occurredAt!]
       return (

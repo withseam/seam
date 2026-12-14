@@ -65,8 +65,14 @@ export function gcsStore(options: GcsOptions): StoreAdapter {
   const objectPath = (bucket: string, name: string) =>
     `/storage/v1/b/${encodeURIComponent(bucket)}/o/${encodeURIComponent(name)}`
   const read = async (object: GcsObject): Promise<Record_> => {
+    // Read the generation that was listed: if the object was overwritten in
+    // between, the request fails instead of mixing two states.
     const content = new Uint8Array(
-      await (await call(`${objectPath(object.bucket, object.name)}?alt=media`)).arrayBuffer(),
+      await (
+        await call(
+          `${objectPath(object.bucket, object.name)}?alt=media&generation=${encodeURIComponent(object.generation)}`,
+        )
+      ).arrayBuffer(),
     )
     return Object.freeze({
       bucket: object.bucket,

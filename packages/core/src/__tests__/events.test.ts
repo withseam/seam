@@ -184,6 +184,75 @@ describe("events are evidence only when the application produced them during the
       w.seam.verify(removed, { window: { start: t("10:00:00"), end: t("10:01:00") } }),
     ).rejects.toThrow(/cannot be removed/)
   })
+
+  test("an event type without occurredAt is refused, even when only a constraint uses it", async () => {
+    const db = memoryStore({ mails: { key: ["id"], generated: ["id"], kind: "event" } })
+    db.insert("mails", { subject: "x" })
+    const seam = createSeam({ stores: { db } })
+    const state = defineState("s", (s) => s.absent("db", "mails", {}))
+    await expect(
+      seam.verify(state, { window: { start: t("10:00:00"), end: t("10:01:00") } }),
+    ).rejects.toThrow(/event type without an occurredAt field/)
+  })
+
+  test("the event window honours the store's rounding mode at its bounds", async () => {
+    for (const [mode, inside] of [
+      ["truncate", false],
+      ["round", true],
+      ["either", true],
+    ] as const) {
+      const db = memoryStore({
+        mails: {
+          key: ["id"],
+          generated: ["id"],
+          kind: "event",
+          occurredAt: "sentAt",
+          precision: { sentAt: { nanos: 1_000_000n, mode } },
+        },
+      })
+      const seam = createSeam({ stores: { db } })
+      // No instant in [.001100, .001800] truncates to .002, but one rounds to it.
+      db.insert("mails", { subject: "x", sentAt: Instant.parse("2026-06-01T10:00:00.002Z") })
+      const state = defineState("s", (s) =>
+        s.entry("m", "db", "mails", { id: expr.generated(), subject: "x" }),
+      )
+      const window = {
+        start: Instant.parse("2026-06-01T10:00:00.0011Z"),
+        end: Instant.parse("2026-06-01T10:00:00.0018Z"),
+      }
+      expect((await seam.verify(state, { window })).passed, mode).toBe(inside)
+    }
+  })
+
+  test("setup and verification on one instance never interleave", async () => {
+    const w = world()
+    const order: string[] = []
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    const slow: StoreAdapter = {
+      ...w.store,
+      async discover(resource, filters) {
+        order.push("discover:start")
+        await gate
+        order.push("discover:end")
+        return w.store.discover(resource, filters)
+      },
+      async materialize(resource, values) {
+        order.push("materialize")
+        return w.store.materialize(resource, values)
+      },
+    }
+    const seam = createSeam({ stores: { db: slow }, random: seededRandom(2) })
+    const verifying = seam.verify(signedUp)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    const settingUp = seam.setup(signedUp)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    expect(order).toEqual(["discover:start"])
+    release()
+    await verifying
+    await settingUp.catch(() => undefined)
+    expect(order.indexOf("materialize")).toBeGreaterThan(order.indexOf("discover:end"))
+  })
 })
 
 void fixedClock

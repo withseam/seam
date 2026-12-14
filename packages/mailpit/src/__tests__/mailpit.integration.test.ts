@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from "vitest"
 import { Instant, createSeam, defineState, expr, memoryStore, rule, type Seam } from "seam-core"
-import { mailpitStore } from "../index.js"
+import { mailpitStore, type MailpitStore } from "../index.js"
 
 const url = process.env.SEAM_TEST_MAILPIT_URL
 if (!url && process.env.SEAM_REQUIRE_INTEGRATION === "1") {
@@ -11,7 +11,8 @@ const now = () => Instant.fromEpochMilliseconds(Date.now())
 const pause = () => new Promise((resolve) => setTimeout(resolve, 5))
 
 describe.skipIf(!url)("MailPit adapter", () => {
-  const mail = mailpitStore({ url: url! })
+  // Built in a hook: a skipped suite's body still runs, and has no URL.
+  let mail: MailpitStore
   let db: ReturnType<typeof memoryStore>
   let seam: Seam
   /** The application under test sends a mail. */
@@ -28,6 +29,7 @@ describe.skipIf(!url)("MailPit adapter", () => {
     })
 
   beforeEach(async () => {
+    mail = mailpitStore({ url: url! })
     await mail.clear()
     db = memoryStore({ users: { key: ["id"], generated: ["id"] } })
     seam = createSeam({ stores: { db, mail } })
@@ -142,5 +144,22 @@ describe.skipIf(!url)("MailPit adapter", () => {
       window: { start, end: now() },
     })
     expect(result.failures.map((f) => f.kind)).toEqual(["unexpected"])
+  })
+
+  test("a sender MailPit's search language would rewrite is still found", async () => {
+    const odd = '"a,b"@example.test'
+    await fetch(`${url}/api/v1/send`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        From: { Email: odd },
+        To: [{ Email: "x@example.test" }],
+        Subject: "s",
+        Text: "t",
+      }),
+    })
+    await pause()
+    const found = await mail.discover("messages", [{ from: odd }])
+    expect(found.map((m) => m.subject)).toContain("s")
   })
 })

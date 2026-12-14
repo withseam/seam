@@ -36,8 +36,17 @@ export function createSeam(options: SeamOptions): Seam {
     random: options.random ?? cryptoRandom,
     materializedEvents: new Set<string>(),
   })
+  // Runs of one instance never overlap: a verification must know every event
+  // the instance's setups created, so a setup cannot interleave with it.
+  let queue: Promise<unknown> = Promise.resolve()
+  const serial = <T>(run: () => Promise<T>): Promise<T> => {
+    const next = queue.then(run, run)
+    queue = next.catch(() => undefined)
+    return next
+  }
   return Object.freeze({
-    setup: (state: State) => setup(env, state),
-    verify: (state: State, verifyOptions?: VerifyOptions) => verify(env, state, verifyOptions),
+    setup: (state: State) => serial(() => setup(env, state)),
+    verify: (state: State, verifyOptions?: VerifyOptions) =>
+      serial(() => verify(env, state, verifyOptions)),
   })
 }

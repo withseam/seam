@@ -1,5 +1,13 @@
 import { beforeEach, describe, expect, test } from "vitest"
-import { Bytes, createSeam, defineState, expr, memoryStore, type Seam } from "seam-core"
+import {
+  Bytes,
+  createSeam,
+  defineState,
+  expr,
+  memoryStore,
+  type Seam,
+  type StoreAdapter,
+} from "seam-core"
 import { conformanceSuite } from "seam-core/testkit"
 import { gcsStore } from "../index.js"
 
@@ -11,12 +19,14 @@ if (!url && process.env.SEAM_REQUIRE_INTEGRATION === "1") {
 const text = (s: string) => new Bytes(Buffer.from(s))
 
 describe.skipIf(!url)("GCS adapter", () => {
-  const gcs = gcsStore({ url: url! })
+  // Built in a hook: a skipped suite's body still runs, and has no URL.
+  let gcs: StoreAdapter
   let seam: Seam
   const bucket = "seam-test"
   const api = (path: string, init?: RequestInit) => fetch(`${url}${path}`, init)
 
   beforeEach(async () => {
+    gcs = gcsStore({ url: url! })
     await api("/storage/v1/b?project=test", {
       method: "POST",
       headers: { "content-type": "application/json" },
