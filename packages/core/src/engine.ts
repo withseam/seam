@@ -76,23 +76,101 @@ function specOf(env: RunEnvironment, entry: { store: string; resource: string })
   return spec
 }
 
-/** Binds the state to the instance: every store, resource type and generated field exists. */
+/**
+ * Binds the state to the instance: every store, resource type and generated
+ * field exists, and, where the store declares field types, every literal,
+ * rule and reference has the field's type.
+ */
 function bind(env: RunEnvironment, state: State): void {
-  for (const entry of [
-    ...state.entries.values(),
-    ...[...state.removals.values()].map((r) => r.entry),
-  ]) {
+  const entries = [...state.entries.values(), ...[...state.removals.values()].map((r) => r.entry)]
+  const byKey = new Map(entries.map((entry) => [entry.key, entry]))
+  for (const entry of entries) {
     const spec = specOf(env, entry)
     for (const [field, def] of entry.fields) {
-      rejectNestedGenerated(def.expr, `${entry.key}.${field}`, true)
+      const path = `${entry.key}.${field}`
+      rejectNestedGenerated(def.expr, path, true)
       if (def.expr instanceof GeneratedExpr && !(spec.generated ?? []).includes(field)) {
         throw new Error(
-          `[seam] ${entry.key}.${field}: generated() needs a field the store generates (${entry.resource} generates: ${(spec.generated ?? []).join(", ") || "none"})`,
+          `[seam] ${path}: generated() needs a field the store generates (${entry.resource} generates: ${(spec.generated ?? []).join(", ") || "none"})`,
         )
       }
+      checkFieldType(env, spec, entry.resource, field, def.expr, path, byKey)
     }
   }
-  for (const constraint of state.constraints) specOf(env, constraint)
+  for (const constraint of state.constraints) {
+    const spec = specOf(env, constraint)
+    for (const [field, expr] of constraint.where) {
+      const path = `${constraint.kind}(${constraint.resource}).${field}`
+      checkFieldType(env, spec, constraint.resource, field, expr, path, byKey)
+    }
+  }
+}
+
+const JSON_KINDS = new Set(["null", "boolean", "string", "number", "object", "array"])
+
+function checkFieldType(
+  env: RunEnvironment,
+  spec: ResourceSpec,
+  resource: string,
+  field: string,
+  expr: Expr,
+  path: string,
+  entries: ReadonlyMap<string, EntryDef>,
+): void {
+  if (!spec.fields) return
+  const declared = spec.fields[field]
+  if (!declared) {
+    throw new Error(
+      `[seam] ${path}: ${resource} has no field "${field}" (fields: ${Object.keys(spec.fields).join(", ")})`,
+    )
+  }
+  const wrong = (what: string) =>
+    new Error(
+      `[seam] ${path}: ${what}, but ${resource}.${field} holds ${declared.type}${declared.nullable ? " or null" : ""}`,
+    )
+  if (expr instanceof Literal) {
+    const kind = valueKind(expr.value)
+    const ok =
+      kind === "null"
+        ? declared.nullable
+        : declared.type === "json"
+          ? jsonOnly(expr.value)
+          : kind === declared.type
+    if (!ok) {
+      const hint =
+        kind === "number" && declared.type === "bigint" ? ` (write ${String(expr.value)}n)` : ""
+      throw wrong(`the literal is a ${kind}${hint}`)
+    }
+  } else if (expr instanceof RuleExpr) {
+    if (expr.rule.valueType !== declared.type)
+      throw wrong(`${expr.rule.id} produces ${expr.rule.valueType}`)
+  } else if (expr instanceof RefExpr) {
+    const target = entries.get(expr.entry)
+    const targetSpec = target && specOf(env, target)
+    const targetType = targetSpec?.fields?.[expr.field]
+    if (targetSpec?.fields && !targetType) {
+      throw new Error(
+        `[seam] ${path}: ref("${expr.entry}", "${expr.field}"): ${target!.resource} has no field "${expr.field}"`,
+      )
+    }
+    if (targetType && targetType.type !== declared.type) {
+      throw wrong(`ref("${expr.entry}", "${expr.field}") is ${targetType.type}`)
+    }
+  } else if (
+    (expr instanceof ObjectExpr || expr instanceof ArrayExpr) &&
+    declared.type !== "json"
+  ) {
+    throw wrong("a structure is only allowed in a json field")
+  }
+}
+
+/** A JSON value: no bigint, decimal, bytes or time values anywhere inside. */
+function jsonOnly(value: SeamValue): boolean {
+  const kind = valueKind(value)
+  if (!JSON_KINDS.has(kind)) return false
+  if (kind === "array") return (value as readonly SeamValue[]).every(jsonOnly)
+  if (kind === "object") return Object.values(value as SeamObject).every(jsonOnly)
+  return true
 }
 
 /** generated() names a whole field the store assigns; it never appears inside a structure. */
@@ -632,11 +710,19 @@ export async function verify(
       : written.get(p.entry.key)
     const sameLocation = (a: Record_, b: Record_) =>
       valueEquals(locationOf(spec, a) as SeamObject, locationOf(spec, b) as SeamObject)
-    const byKey = key ? await discover(store, resource, [key]) : []
-    const records = [
-      ...discovered,
-      ...byKey.filter((r) => !discovered.some((d) => sameLocation(d, r))),
-    ]
+    // Without a key, each literal is left out once: a resource that differs
+    // in one field shows up in one of those queries.
+    const literal = filterOf(p.fields)
+    const relaxed = key
+      ? [key]
+      : Object.keys(literal).map((left) =>
+          Object.fromEntries(Object.entries(literal).filter(([field]) => field !== left)),
+        )
+    const nearby = relaxed.length > 0 ? await discover(store, resource, relaxed) : []
+    const records = [...discovered]
+    for (const record of nearby) {
+      if (!records.some((d) => sameLocation(d, record))) records.push(record)
+    }
     if (records.length === 0) {
       return [
         failure(
@@ -884,7 +970,13 @@ export async function verify(
   }
   for (const [key, removal] of removalsToCheck) {
     const location = carried(key)!.location!
-    const records = await discover(removal.entry.store, removal.entry.resource, [location])
+    const spec = specOf(env, removal.entry)
+    // An adapter may return more than the filter: compare locations.
+    const records = (
+      await discover(removal.entry.store, removal.entry.resource, [location])
+    ).filter((record) =>
+      valueEquals(locationOf(spec, record) as SeamObject, location as SeamObject),
+    )
     if (records.length > 0)
       failures.push(failure(key, "unexpected", `${key}: removed, but its resource still exists`))
   }

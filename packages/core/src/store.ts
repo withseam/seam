@@ -4,7 +4,7 @@
  * `SeamValue`s, and they never evaluate rules or compare values.
  */
 
-import type { TimePrecision } from "./rules.js"
+import type { TimePrecision, ValueType } from "./rules.js"
 import type { SeamValue } from "./values.js"
 
 export type Record_ = Readonly<Record<string, SeamValue>>
@@ -16,6 +16,20 @@ export interface ResourceSpec {
   readonly generated?: readonly string[]
   /** Time precision of instant fields, used by rules that judge time. */
   readonly precision?: Readonly<Record<string, TimePrecision>>
+  /**
+   * The resource's fields and their value types, when the store knows them.
+   * With fields declared, binding a state rejects unknown fields and
+   * literals, rules or references of another type, before any I/O.
+   */
+  readonly fields?: Readonly<Record<string, FieldSpec>>
+}
+
+/** `json` accepts any JSON value: null, booleans, strings, numbers, objects, arrays. */
+export type FieldType = ValueType | "json"
+
+export interface FieldSpec {
+  readonly type: FieldType
+  readonly nullable: boolean
 }
 
 /** A conjunction of equalities. An empty filter matches every resource. */
@@ -25,6 +39,10 @@ export interface StoreAdapter {
   readonly resources: Readonly<Record<string, ResourceSpec>>
   /** Writes a resource and returns it as stored, generated fields included. */
   materialize(resource: string, values: Record_): Promise<Record_>
-  /** Every resource of the type that matches at least one filter. */
+  /**
+   * The resources of the type that match at least one filter. An adapter may
+   * return more (a filter it cannot push down, such as equality on a JSON
+   * column, may be dropped): the core evaluates every constraint itself.
+   */
   discover(resource: string, filters: readonly Filter[]): Promise<Record_[]>
 }
