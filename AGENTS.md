@@ -1,0 +1,57 @@
+# Agent guide
+
+Instructions for coding agents (and humans) working in this repository.
+
+## Direction
+
+- This repository is **Seam**, an ORM-independent state contract engine for
+  testing. It was formerly `drizzle-seam`.
+- **There is no backward compatibility.** Do not keep, wrap, shim or deprecate
+  drizzle-seam APIs, data formats, registries or behavior. Do not make internals
+  more complex to avoid an API change. Change the API instead.
+- The legacy implementation is frozen on `legacy/drizzle-seam`
+  (`2c93f0c637f1747c4ce5a97730db5e9e0e8812dd`). Read it for lessons and
+  regression cases; never update it, and never port its fixes mechanically.
+  Re-derive behavior from DESIGN.md.
+- What must be preserved is the set of **properties** in DESIGN.md §3, not any
+  existing code. Reuse existing code only when it fits the new design.
+- Record design decisions as ADRs in `docs/adr/`. Do not edit an accepted ADR;
+  supersede it.
+
+## Priorities when choosing between designs
+
+1. Verification soundness
+2. Consistency between setup and verification
+3. Simplicity
+4. Type safety
+5. Extensibility
+6. Developer experience
+7. Performance
+
+Backward compatibility is not a criterion. Prefer rejecting an unsafe case
+explicitly over supporting it with a complex special case. Avoid speculative
+abstractions and extension points nobody uses yet.
+
+## Tests
+
+- Tests that encode a Seam property (DESIGN.md §3, the conformance kit, the
+  legacy regression ledger) must be kept. Never weaken an assertion to make a
+  test pass.
+- Tests that only pin a legacy API or format may be rewritten or deleted.
+- Every bug fix comes with a test that fails without the fix.
+- Integration suites must not skip silently in CI (`SEAM_REQUIRE_INTEGRATION=1`).
+
+## Releases
+
+- Automatic publishing is stopped until Seam's release pipeline exists.
+- Never publish or deprecate `drizzle-seam` on npm, and never delete its
+  versions or the `v0.1.x` tags.
+- Seam's packages and tags must use a version line that cannot be confused
+  with drizzle-seam's.
+
+## Tooling
+
+- Use `vp` for package scripts (`vp run test`, `vp run typecheck`); do not call
+  `pnpm` directly. `vp fmt` needs `-c .oxfmtrc.json`.
+- Code review: CodeRabbit. Address soundness and precision findings. Findings
+  that only argue for compatibility with drizzle-seam can be declined.
