@@ -23,3 +23,11 @@ export const rule = {
   matches: (pattern: RegExp) => new RuleExpr(rules.matches(pattern)),
   instantInWindow: () => new RuleExpr(rules.instantInWindow()),
 }
+export * from "./assignment.js"
+export * from "./failure.js"
+export * from "./snapshot.js"
+export * from "./state.js"
+export * from "./store.js"
+export * from "./memory-store.js"
+export * from "./seam.js"
+export type { VerifyOptions, VerifyResult } from "./engine.js"

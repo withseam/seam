@@ -1,0 +1,196 @@
+/**
+ * States and their composition (DESIGN.md §5). A state is its parent plus a
+ * delta. Every field and constraint remembers the layer that wrote it, which
+ * drives precondition inheritance and delta verification (§9).
+ */
+
+import { Expr, GeneratedExpr, refsOf, toExpr } from "./expr.js"
+
+export interface FieldDef {
+  readonly expr: Expr
+  /** Index into `State.layers` of the layer that wrote the field. */
+  readonly layer: number
+}
+
+export interface EntryDef {
+  readonly key: string
+  readonly store: string
+  readonly resource: string
+  readonly fields: ReadonlyMap<string, FieldDef>
+  /** Layers that added or changed the entry. */
+  readonly touched: readonly number[]
+}
+
+export interface ConstraintDef {
+  readonly kind: "complete" | "absent"
+  readonly store: string
+  readonly resource: string
+  readonly where: ReadonlyMap<string, Expr>
+  readonly layer: number
+}
+
+export interface RemovalDef {
+  readonly entry: EntryDef
+  readonly layer: number
+}
+
+export interface StateBuilder {
+  /** Declares a new entry. */
+  entry(key: string, store: string, resource: string, fields: Record<string, unknown>): void
+  /** Changes fields of an inherited entry. */
+  update(key: string, fields: Record<string, unknown>): void
+  /** Removes an inherited entry: the resource must no longer exist. */
+  remove(key: string): void
+  /** The resources matching `where` are exactly the state's entries among them. */
+  complete(store: string, resource: string, where: Record<string, unknown>): void
+  /** No resource matches `where`. */
+  absent(store: string, resource: string, where: Record<string, unknown>): void
+}
+
+let lineageCounter = 0
+
+export class State {
+  /** Names of the layers from the root to this state. */
+  readonly layers: readonly string[]
+
+  private constructor(
+    readonly name: string,
+    readonly lineage: string,
+    layers: readonly string[],
+    readonly entries: ReadonlyMap<string, EntryDef>,
+    readonly removals: ReadonlyMap<string, RemovalDef>,
+    readonly constraints: readonly ConstraintDef[],
+  ) {
+    this.layers = Object.freeze([...layers])
+    Object.freeze(this)
+  }
+
+  /** @internal */
+  static define(name: string, build: (s: StateBuilder) => void): State {
+    const lineage = `lineage-${++lineageCounter}-${crypto.randomUUID()}`
+    return State.compose(name, lineage, [], new Map(), new Map(), [], build)
+  }
+
+  /** A child state: this state plus a delta. */
+  extend(name: string, build: (s: StateBuilder) => void): State {
+    if (this.layers.includes(name))
+      throw new Error(`[seam] state "${name}" already exists in this lineage`)
+    return State.compose(
+      name,
+      this.lineage,
+      this.layers,
+      this.entries,
+      this.removals,
+      this.constraints,
+      build,
+    )
+  }
+
+  private static compose(
+    name: string,
+    lineage: string,
+    parentLayers: readonly string[],
+    parentEntries: ReadonlyMap<string, EntryDef>,
+    parentRemovals: ReadonlyMap<string, RemovalDef>,
+    parentConstraints: readonly ConstraintDef[],
+    build: (s: StateBuilder) => void,
+  ): State {
+    const layer = parentLayers.length
+    const entries = new Map(parentEntries)
+    const removals = new Map(parentRemovals)
+    const constraints = [...parentConstraints]
+    const at = (key: string) => `[seam] state "${name}", entry "${key}"`
+    const toFields = (key: string, fields: Record<string, unknown>) =>
+      new Map(
+        Object.entries(fields).map(([field, value]) => [
+          field,
+          Object.freeze({ expr: toExpr(value, `${key}.${field}`), layer }),
+        ]),
+      )
+    const toWhere = (where: Record<string, unknown>) =>
+      new Map(Object.entries(where).map(([field, value]) => [field, toExpr(value, field)]))
+    const freezeEntry = (entry: EntryDef): EntryDef =>
+      Object.freeze({ ...entry, touched: Object.freeze([...entry.touched]) })
+
+    build({
+      entry(key, store, resource, fields) {
+        if (entries.has(key) || removals.has(key)) throw new Error(`${at(key)}: already declared`)
+        entries.set(
+          key,
+          freezeEntry({ key, store, resource, fields: toFields(key, fields), touched: [layer] }),
+        )
+      },
+      update(key, fields) {
+        const entry = entries.get(key)
+        if (!entry) throw new Error(`${at(key)}: update() needs an inherited entry`)
+        entries.set(
+          key,
+          freezeEntry({
+            ...entry,
+            fields: new Map([...entry.fields, ...toFields(key, fields)]),
+            touched: entry.touched.includes(layer) ? entry.touched : [...entry.touched, layer],
+          }),
+        )
+      },
+      remove(key) {
+        const entry = entries.get(key)
+        if (!entry) throw new Error(`${at(key)}: remove() needs an inherited entry`)
+        entries.delete(key)
+        removals.set(key, Object.freeze({ entry, layer }))
+      },
+      complete(store, resource, where) {
+        constraints.push(
+          Object.freeze({ kind: "complete", store, resource, where: toWhere(where), layer }),
+        )
+      },
+      absent(store, resource, where) {
+        constraints.push(
+          Object.freeze({ kind: "absent", store, resource, where: toWhere(where), layer }),
+        )
+      },
+    })
+
+    for (const entry of entries.values()) {
+      if ([...entry.fields.values()].every((field) => field.expr instanceof GeneratedExpr)) {
+        throw new Error(
+          `${at(entry.key)}: every field is generated, so nothing can locate the resource`,
+        )
+      }
+      for (const field of entry.fields.values()) checkRefs(field.expr, entries, at(entry.key))
+    }
+    for (const constraint of constraints) {
+      for (const expr of constraint.where.values()) {
+        checkRefs(
+          expr,
+          entries,
+          `[seam] state "${name}", ${constraint.kind} ${constraint.resource}`,
+        )
+        if (expr instanceof GeneratedExpr) {
+          throw new Error(`[seam] state "${name}": generated() is not a constraint`)
+        }
+      }
+    }
+    return new State(
+      name,
+      lineage,
+      [...parentLayers, name],
+      entries,
+      removals,
+      Object.freeze(constraints),
+    )
+  }
+}
+
+function checkRefs(expr: Expr, entries: ReadonlyMap<string, EntryDef>, where: string): void {
+  for (const ref of refsOf(expr)) {
+    if (!entries.has(ref.entry)) {
+      throw new Error(
+        `${where}: ref("${ref.entry}", "${ref.field}") targets no entry of this state`,
+      )
+    }
+  }
+}
+
+export function defineState(name: string, build: (s: StateBuilder) => void): State {
+  return State.define(name, build)
+}

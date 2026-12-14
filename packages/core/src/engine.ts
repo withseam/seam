@@ -1,0 +1,782 @@
+/**
+ * Setup and verification (DESIGN.md §8–§10). Both evaluate the same state
+ * IR; the stores only write and return values.
+ */
+
+import { solveAssignment, type AssignmentProblem } from "./assignment.js"
+import type { Clock, Random, TimeWindow } from "./context.js"
+import {
+  ArrayExpr,
+  Expr,
+  GeneratedExpr,
+  Literal,
+  ObjectExpr,
+  RefExpr,
+  RuleExpr,
+  refsOf,
+} from "./expr.js"
+import { failure, type Failure } from "./failure.js"
+import { evaluateMembership, type RuleContext } from "./rules.js"
+import {
+  freezeSnapshot,
+  type EntryObservation,
+  type FieldObservation,
+  type Snapshot,
+} from "./snapshot.js"
+import type { EntryDef, State } from "./state.js"
+import type { Filter, Record_, ResourceSpec, StoreAdapter } from "./store.js"
+import { formatValue, valueEquals, valueKind, type SeamObject, type SeamValue } from "./values.js"
+
+export interface RunEnvironment {
+  readonly stores: Readonly<Record<string, StoreAdapter>>
+  readonly clock: Clock
+  readonly random: Random
+}
+
+export interface VerifyOptions {
+  /** A snapshot of a passed run of this state or one of its ancestors. */
+  readonly precondition?: Snapshot
+  /** When the application ran. Required when a rule judges time. */
+  readonly window?: TimeWindow
+  /**
+   * `full` verifies every entry. `delta` verifies the entries that a layer
+   * after the precondition added or changed, plus inherited entries the
+   * precondition did not locate.
+   */
+  readonly depth?: "full" | "delta"
+}
+
+export interface VerifyResult {
+  readonly passed: boolean
+  readonly failures: readonly Failure[]
+  /** Entries carried from the precondition without being verified. */
+  readonly skipped: readonly string[]
+  readonly snapshot: Snapshot
+}
+
+// ---------------------------------------------------------------------------
+// Shared helpers
+
+function specOf(env: RunEnvironment, entry: { store: string; resource: string }): ResourceSpec {
+  const store = env.stores[entry.store]
+  if (!store) throw new Error(`[seam] unknown store "${entry.store}"`)
+  const spec = store.resources[entry.resource]
+  if (!spec)
+    throw new Error(`[seam] store "${entry.store}" has no resource type "${entry.resource}"`)
+  return spec
+}
+
+/** Binds the state to the instance: every store, resource type and generated field exists. */
+function bind(env: RunEnvironment, state: State): void {
+  for (const entry of [
+    ...state.entries.values(),
+    ...[...state.removals.values()].map((r) => r.entry),
+  ]) {
+    const spec = specOf(env, entry)
+    for (const [field, def] of entry.fields) {
+      if (def.expr instanceof GeneratedExpr && !(spec.generated ?? []).includes(field)) {
+        throw new Error(
+          `[seam] ${entry.key}.${field}: generated() needs a field the store generates (${entry.resource} generates: ${(spec.generated ?? []).join(", ") || "none"})`,
+        )
+      }
+    }
+  }
+  for (const constraint of state.constraints) specOf(env, constraint)
+}
+
+/** Reference strata: an entry comes after everything it references. */
+function strata(entries: readonly EntryDef[]): EntryDef[][] {
+  const byKey = new Map(entries.map((entry) => [entry.key, entry]))
+  const depth = new Map<string, number>()
+  const visiting = new Set<string>()
+  const visit = (entry: EntryDef): number => {
+    const known = depth.get(entry.key)
+    if (known !== undefined) return known
+    if (visiting.has(entry.key)) throw new Error(`[seam] reference cycle through "${entry.key}"`)
+    visiting.add(entry.key)
+    let level = 0
+    for (const field of entry.fields.values()) {
+      for (const ref of refsOf(field.expr)) {
+        const target = byKey.get(ref.entry)
+        if (target) level = Math.max(level, visit(target) + 1)
+      }
+    }
+    visiting.delete(entry.key)
+    depth.set(entry.key, level)
+    return level
+  }
+  const result: EntryDef[][] = []
+  for (const entry of [...entries].sort((a, b) => (a.key < b.key ? -1 : 1))) {
+    const level = visit(entry)
+    ;(result[level] ??= []).push(entry)
+  }
+  return result.filter(Boolean)
+}
+
+function locationOf(spec: ResourceSpec, record: Record_): Record_ {
+  return Object.freeze(Object.fromEntries(spec.key.map((field) => [field, record[field]!])))
+}
+
+function locationId(store: string, resource: string, location: Record_): string {
+  return `${store}/${resource}/${formatValue(location as SeamObject)}`
+}
+
+function runId(): string {
+  return crypto.randomUUID()
+}
+
+// ---------------------------------------------------------------------------
+// Setup
+
+const OMIT = Symbol("omit")
+
+export async function setup(env: RunEnvironment, state: State): Promise<Snapshot> {
+  bind(env, state)
+  const id = runId()
+  const ctx: RuleContext = { now: env.clock.now(), random: env.random }
+  const entries: Record<string, EntryObservation> = {}
+
+  const evaluate = (expr: Expr, path: string, topLevel: boolean): SeamValue | typeof OMIT => {
+    if (expr instanceof Literal) return expr.value
+    if (expr instanceof RuleExpr) {
+      if (!expr.rule.sample) {
+        throw new Error(
+          `[seam] setup ${path}: ${expr.rule.id} is assertion-only and cannot be set up`,
+        )
+      }
+      return expr.rule.sample(ctx)
+    }
+    if (expr instanceof RefExpr) {
+      const value = entries[expr.entry]?.fields[expr.field]
+      if (!value) {
+        throw new Error(
+          `[seam] setup ${path}: ref("${expr.entry}", "${expr.field}") is not available after "${expr.entry}" was materialized`,
+        )
+      }
+      return value.value
+    }
+    if (expr instanceof GeneratedExpr) {
+      if (!topLevel)
+        throw new Error(`[seam] setup ${path}: generated() is only allowed for a field`)
+      return OMIT
+    }
+    if (expr instanceof ObjectExpr) {
+      return Object.freeze(
+        Object.fromEntries(
+          Object.entries(expr.fields).map(([key, item]) => [
+            key,
+            evaluate(item, `${path}.${key}`, false) as SeamValue,
+          ]),
+        ),
+      )
+    }
+    if (expr instanceof ArrayExpr) {
+      return Object.freeze(
+        expr.items.map((item, i) => evaluate(item, `${path}[${i}]`, false) as SeamValue),
+      )
+    }
+    throw new Error(`[seam] setup ${path}: unknown expression`)
+  }
+
+  for (const stratum of strata([...state.entries.values()])) {
+    for (const entry of stratum) {
+      const spec = specOf(env, entry)
+      const values: Record<string, SeamValue> = {}
+      for (const [field, def] of entry.fields) {
+        const value = evaluate(def.expr, `${entry.key}.${field}`, true)
+        if (value !== OMIT) values[field] = value
+      }
+      const stored = await env.stores[entry.store]!.materialize(
+        entry.resource,
+        Object.freeze(values),
+      )
+      for (const [field, def] of entry.fields) {
+        if (def.expr instanceof GeneratedExpr && !(field in stored)) {
+          throw new Error(
+            `[seam] setup ${entry.key}.${field}: the store did not return the generated value`,
+          )
+        }
+      }
+      const fields: Record<string, FieldObservation> = {}
+      for (const [field, value] of Object.entries(stored))
+        fields[field] = { value, provenance: "materialized" }
+      entries[entry.key] = {
+        outcome: "materialized",
+        run: id,
+        store: entry.store,
+        resource: entry.resource,
+        location: locationOf(spec, stored),
+        fields,
+      }
+    }
+  }
+  return freezeSnapshot({
+    runId: id,
+    passed: true,
+    lineage: state.lineage,
+    state: state.name,
+    entries,
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Verification
+
+type Resolved = { ok: true; expr: Expr } | { ok: false; failure: Failure }
+
+interface Participant {
+  readonly entry: EntryDef
+  readonly fields: ReadonlyMap<string, Expr>
+}
+
+export async function verify(
+  env: RunEnvironment,
+  state: State,
+  options: VerifyOptions = {},
+): Promise<VerifyResult> {
+  bind(env, state)
+  const id = runId()
+  const depth = options.depth ?? "full"
+  const precondition = options.precondition
+
+  // Preconditions: a passed run, same lineage, this state or an ancestor.
+  let preconditionLayer = -1
+  if (precondition) {
+    if (!precondition.passed)
+      throw new Error(`[seam] the precondition comes from a run that did not pass`)
+    if (precondition.lineage !== state.lineage)
+      throw new Error(`[seam] the precondition belongs to another lineage`)
+    preconditionLayer = state.layers.indexOf(precondition.state)
+    if (preconditionLayer < 0) {
+      throw new Error(
+        `[seam] the precondition's state "${precondition.state}" is not "${state.name}" or one of its ancestors`,
+      )
+    }
+  } else if (depth === "delta") {
+    throw new Error(`[seam] depth "delta" needs a precondition`)
+  }
+  const carried = (key: string): EntryObservation | undefined => precondition?.entries[key]
+  const located = (key: string): boolean => {
+    const entry = carried(key)
+    return (
+      entry !== undefined &&
+      entry.location !== undefined &&
+      entry.outcome !== "unbound" &&
+      entry.outcome !== "failed"
+    )
+  }
+
+  // Which entries to verify.
+  const all = [...state.entries.values()]
+  const isNew = (entry: EntryDef) => entry.touched.some((layer) => layer > preconditionLayer)
+  const toVerify = all.filter((entry) => depth === "full" || isNew(entry) || !located(entry.key))
+  const skipped = all.filter((entry) => !toVerify.includes(entry)).map((entry) => entry.key)
+
+  // Expected expressions: fields written at or above the precondition's
+  // state compare against its observations; newer layers win.
+  const expected = new Map<string, Map<string, Expr>>()
+  for (const entry of toVerify) {
+    const fields = new Map<string, Expr>()
+    const observed = carried(entry.key)
+    for (const [field, def] of entry.fields) {
+      const fact = observed?.fields[field]
+      fields.set(field, def.layer <= preconditionLayer && fact ? new Literal(fact.value) : def.expr)
+    }
+    expected.set(entry.key, fields)
+  }
+
+  // Configuration errors before any I/O.
+  const needsWindow = (expr: Expr): boolean =>
+    (expr instanceof RuleExpr && expr.rule.needsWindow === true) ||
+    (expr instanceof ObjectExpr && Object.values(expr.fields).some(needsWindow)) ||
+    (expr instanceof ArrayExpr && expr.items.some(needsWindow))
+  const windowNeeded =
+    [...expected.values()].some((fields) => [...fields.values()].some(needsWindow)) ||
+    state.constraints.some((c) => [...c.where.values()].some(needsWindow))
+  if (windowNeeded && !options.window) {
+    throw new Error(`[seam] a rule in "${state.name}" judges time; pass { window } to verify()`)
+  }
+
+  const now = env.clock.now()
+  const ruleContext = (spec: ResourceSpec, field: string): RuleContext => ({
+    now,
+    random: env.random,
+    window: options.window,
+    precision: spec.precision?.[field],
+  })
+
+  const failures: Failure[] = []
+  const bound = new Map<string, Record_>() // entry -> resource record
+  const unbound = new Map<string, Participant>()
+  const failed = new Set<string>()
+  const reserved = new Set<string>()
+  for (const key of skipped) {
+    const entry = carried(key)!
+    reserved.add(locationId(entry.store, entry.resource, entry.location!))
+  }
+
+  // References resolve through observations only: bound in this run, or carried.
+  const resolve = (expr: Expr, path: string): Resolved => {
+    if (expr instanceof RefExpr) {
+      const fromRun = bound.get(expr.entry)
+      const fromCarried = skipped.includes(expr.entry)
+        ? carried(expr.entry)?.fields[expr.field]?.value
+        : undefined
+      const value = fromRun ? fromRun[expr.field] : fromCarried
+      if (value !== undefined) return { ok: true, expr: new Literal(value) }
+      if (unbound.has(expr.entry)) {
+        return {
+          ok: false,
+          failure: failure(
+            path,
+            "ambiguous_identity",
+            `ref("${expr.entry}", "${expr.field}"): "${expr.entry}" matches several resources, so its value is unknown`,
+          ),
+        }
+      }
+      return {
+        ok: false,
+        failure: failure(
+          path,
+          "unresolved",
+          `ref("${expr.entry}", "${expr.field}") has no observed value`,
+        ),
+      }
+    }
+    if (expr instanceof ObjectExpr || expr instanceof ArrayExpr) {
+      for (const ref of refsOf(expr)) {
+        const r = resolve(ref, path)
+        if (!r.ok) return r
+      }
+      const substitute = (e: Expr): unknown =>
+        e instanceof RefExpr
+          ? (resolve(e, path) as { expr: Expr }).expr
+          : e instanceof ObjectExpr
+            ? new ObjectExpr(
+                Object.fromEntries(Object.entries(e.fields).map(([k, v]) => [k, substitute(v)])),
+              )
+            : e instanceof ArrayExpr
+              ? new ArrayExpr(e.items.map(substitute))
+              : e
+      return { ok: true, expr: substitute(expr) as Expr }
+    }
+    return { ok: true, expr }
+  }
+
+  /** Why `actual` does not satisfy `expr`; empty when it does. */
+  const mismatches = (
+    expr: Expr,
+    actual: SeamValue | undefined,
+    path: string,
+    ctx: RuleContext,
+  ): string[] => {
+    if (actual === undefined) return [`${path}: missing`]
+    if (expr instanceof GeneratedExpr) return []
+    if (expr instanceof Literal) {
+      return valueEquals(expr.value, actual)
+        ? []
+        : [`${path}: expected ${formatValue(expr.value)}, got ${formatValue(actual)}`]
+    }
+    if (expr instanceof RuleExpr) {
+      const verdict = evaluateMembership(expr.rule, actual, ctx)
+      return verdict.ok ? [] : [`${path}: ${verdict.reason}`]
+    }
+    if (expr instanceof ObjectExpr) {
+      if (valueKind(actual) !== "object")
+        return [`${path}: expected an object, got ${formatValue(actual)}`]
+      const object = actual as SeamObject
+      const keys = new Set([...Object.keys(expr.fields), ...Object.keys(object)])
+      return [...keys].flatMap((key) =>
+        key in expr.fields
+          ? mismatches(
+              expr.fields[key]!,
+              Object.hasOwn(object, key) ? object[key] : undefined,
+              `${path}.${key}`,
+              ctx,
+            )
+          : [`${path}.${key}: unexpected`],
+      )
+    }
+    if (expr instanceof ArrayExpr) {
+      if (!Array.isArray(actual)) return [`${path}: expected an array, got ${formatValue(actual)}`]
+      const list = actual as readonly SeamValue[]
+      if (list.length !== expr.items.length)
+        return [`${path}: expected ${expr.items.length} items, got ${list.length}`]
+      return expr.items.flatMap((item, i) => mismatches(item, list[i], `${path}[${i}]`, ctx))
+    }
+    return [`${path}: unresolved expression`]
+  }
+
+  const satisfies = (
+    spec: ResourceSpec,
+    fields: ReadonlyMap<string, Expr>,
+    record: Record_,
+    path: string,
+  ) =>
+    [...fields].flatMap(([field, expr]) =>
+      mismatches(
+        expr,
+        Object.hasOwn(record, field) ? record[field] : undefined,
+        `${path}.${field}`,
+        ruleContext(spec, field),
+      ),
+    )
+
+  const filterOf = (fields: ReadonlyMap<string, Expr>): Filter =>
+    Object.fromEntries(
+      [...fields]
+        .filter(([, expr]) => expr instanceof Literal)
+        .map(([f, expr]) => [f, (expr as Literal).value]),
+    )
+
+  const groups = strata(toVerify)
+  const typeKey = (e: { store: string; resource: string }) => `${e.store}/${e.resource}`
+  const lastStratum = new Map<string, number>()
+  const stratumOf = new Map<string, number>()
+  groups.forEach((group, index) =>
+    group.forEach((entry) => {
+      lastStratum.set(typeKey(entry), index)
+      stratumOf.set(entry.key, index)
+    }),
+  )
+  // A type's complete scopes take part in its last stratum when everything
+  // they reference is observed by then; otherwise in the final pass.
+  const scopesReadyAt = (type: string, index: number): boolean =>
+    state.constraints
+      .filter((c) => c.kind === "complete" && typeKey(c) === type)
+      .every((c) =>
+        [...c.where.values()]
+          .flatMap(refsOf)
+          .every((ref) => (stratumOf.get(ref.entry) ?? -1) < index),
+      )
+  const scopesDone = new Set<string>()
+
+  /** Resolves a complete scope's predicate, or reports why it cannot be. */
+  const resolveScope = (where: ReadonlyMap<string, Expr>, path: string) => {
+    const fields = new Map<string, Expr>()
+    for (const [field, expr] of where) {
+      const r = resolve(expr, `${path}.${field}`)
+      if (!r.ok) return { ok: false as const, failure: r.failure }
+      fields.set(field, r.expr)
+    }
+    return { ok: true as const, fields }
+  }
+
+  const explained = new Set<string>()
+
+  /**
+   * Explains why no resource satisfies an entry. Diagnostics only: the
+   * verdict is already decided. When one resource is uniquely closest (fewest
+   * mismatching fields), its mismatches are reported field by field.
+   */
+  const diagnose = async (
+    spec: ResourceSpec,
+    p: Participant,
+    discovered: Record_[],
+    store: string,
+    resource: string,
+  ): Promise<Failure[]> => {
+    // The candidate query filtered on every literal, so a resource that
+    // differs in one field is not among the discovered ones. With a known
+    // key, fetch that resource to compare against.
+    const key = spec.key.every((f) => p.fields.get(f) instanceof Literal)
+      ? Object.fromEntries(spec.key.map((f) => [f, (p.fields.get(f) as Literal).value]))
+      : undefined
+    const sameLocation = (a: Record_, b: Record_) =>
+      valueEquals(locationOf(spec, a) as SeamObject, locationOf(spec, b) as SeamObject)
+    const byKey = key ? await env.stores[store]!.discover(resource, [key]) : []
+    const records = [
+      ...discovered,
+      ...byKey.filter((r) => !discovered.some((d) => sameLocation(d, r))),
+    ]
+    if (records.length === 0) {
+      return [
+        failure(
+          p.entry.key,
+          "missing",
+          `${p.entry.key}: no ${store}.${resource} resource satisfies the entry`,
+        ),
+      ]
+    }
+    const scored = records.map((record) => ({
+      record,
+      problems: satisfies(spec, p.fields, record, p.entry.key),
+    }))
+    const best = Math.min(...scored.map((c) => c.problems.length))
+    const closest = scored.filter((c) => c.problems.length === best)
+    if (closest.length !== 1 || best >= p.fields.size) {
+      return [
+        failure(
+          p.entry.key,
+          "missing",
+          `${p.entry.key}: no ${store}.${resource} resource satisfies the entry`,
+        ),
+      ]
+    }
+    const { record, problems } = closest[0]!
+    const rid = locationId(store, resource, locationOf(spec, record))
+    explained.add(rid)
+    if (problems.length === 0) {
+      return [
+        failure(
+          p.entry.key,
+          "identity_conflict",
+          `${p.entry.key}: its resource ${rid} is already held by another entry`,
+        ),
+      ]
+    }
+    return problems.map((message) =>
+      failure(message.slice(0, message.indexOf(": ")), "cell_mismatch", message),
+    )
+  }
+
+  /** Solves one resource type: binds forced entries, keeps the rest unbound. */
+  const solveType = async (
+    store: string,
+    resource: string,
+    participants: Participant[],
+    withScopes: boolean,
+  ) => {
+    const spec = specOf(env, { store, resource })
+    const scopes: { fields: ReadonlyMap<string, Expr>; path: string }[] = []
+    if (withScopes) {
+      for (const constraint of state.constraints) {
+        if (
+          constraint.kind !== "complete" ||
+          constraint.store !== store ||
+          constraint.resource !== resource
+        )
+          continue
+        const path = `complete(${store}.${resource})`
+        const scope = resolveScope(constraint.where, path)
+        if (!scope.ok) failures.push(scope.failure)
+        else scopes.push({ fields: scope.fields, path })
+      }
+    }
+    if (participants.length === 0 && scopes.length === 0) return
+    const filters = [
+      ...participants.map((p) => filterOf(p.fields)),
+      ...scopes.map((s) => filterOf(s.fields)),
+    ]
+    const records = await env.stores[store]!.discover(resource, filters)
+    const byId = new Map<string, Record_>()
+    const required = new Set<string>()
+    for (const record of records) {
+      const rid = locationId(store, resource, locationOf(spec, record))
+      const inScope = scopes.some((s) => satisfies(spec, s.fields, record, s.path).length === 0)
+      if (reserved.has(rid)) continue // held by a bound or skipped entry: covered
+      byId.set(rid, record)
+      if (inScope) required.add(rid)
+    }
+
+    // Entries no resource satisfies fail on their own, with a diagnosis. The
+    // resource a diagnosis points at is not reported again as unexpected.
+    const edges = new Map<string, Set<string>>()
+    const live: Participant[] = []
+    for (const p of participants) {
+      const ok = new Set(
+        [...byId]
+          .filter(([, record]) => satisfies(spec, p.fields, record, p.entry.key).length === 0)
+          .map(([rid]) => rid),
+      )
+      if (ok.size > 0) {
+        edges.set(p.entry.key, ok)
+        live.push(p)
+        continue
+      }
+      failed.add(p.entry.key)
+      unbound.delete(p.entry.key)
+      failures.push(...(await diagnose(spec, p, records, store, resource)))
+    }
+
+    // Independent components are solved separately, so one conflict does not
+    // decide unrelated identities.
+    const parent = new Map<string, string>()
+    const find = (x: string): string => {
+      while (parent.get(x) !== x) x = parent.get(x)!
+      return x
+    }
+    const add = (x: string) => parent.has(x) || parent.set(x, x)
+    for (const [entry, rs] of edges) {
+      add(`e:${entry}`)
+      for (const r of rs) {
+        add(`r:${r}`)
+        parent.set(find(`r:${r}`), find(`e:${entry}`))
+      }
+    }
+    for (const r of explained) required.delete(r)
+    for (const r of required) add(`r:${r}`)
+    const components = new Map<
+      string,
+      AssignmentProblem & { edges: Map<string, Set<string>>; required: Set<string> }
+    >()
+    const component = (root: string) => {
+      let c = components.get(root)
+      if (!c) components.set(root, (c = { edges: new Map(), required: new Set() }))
+      return c
+    }
+    for (const [entry, rs] of edges) component(find(`e:${entry}`)).edges.set(entry, rs)
+    for (const r of required) component(find(`r:${r}`)).required.add(r)
+
+    for (const problem of components.values()) {
+      let result = solveAssignment(problem)
+      if (!result.valid && result.uncoveredEntries.length === 0) {
+        const extra = [...problem.required].sort()
+        failures.push(
+          failure(
+            `complete(${store}.${resource})`,
+            "unexpected",
+            `resources in a complete scope that no entry can account for, among: ${extra.join(", ")}`,
+          ),
+        )
+        result = solveAssignment({ edges: problem.edges, required: new Set() })
+      }
+      if (!result.valid) {
+        const keys = [...problem.edges.keys()].sort()
+        for (const key of keys) {
+          failed.add(key)
+          unbound.delete(key)
+        }
+        failures.push(
+          failure(
+            keys.join(", "),
+            "identity_conflict",
+            `entries ${keys.join(", ")} cannot each have their own resource`,
+          ),
+        )
+        continue
+      }
+      for (const [entry, rid] of result.bound) {
+        bound.set(entry, byId.get(rid)!)
+        unbound.delete(entry)
+        reserved.add(rid)
+      }
+      for (const entry of result.unbound) {
+        unbound.set(
+          entry,
+          live.find((p) => p.entry.key === entry)!,
+        )
+      }
+    }
+  }
+
+  for (const [index, group] of groups.entries()) {
+    const byType = new Map<string, Participant[]>()
+    for (const entry of group) {
+      const fields = new Map<string, Expr>()
+      let ok = true
+      for (const [field, expr] of expected.get(entry.key)!) {
+        const r = resolve(expr, `${entry.key}.${field}`)
+        if (!r.ok) {
+          failures.push(r.failure)
+          ok = false
+          break
+        }
+        fields.set(field, r.expr)
+      }
+      if (!ok) {
+        failed.add(entry.key)
+        continue
+      }
+      const list = byType.get(typeKey(entry)) ?? []
+      list.push({ entry, fields })
+      byType.set(typeKey(entry), list)
+    }
+    // Entries left unbound by earlier strata take part again.
+    for (const p of unbound.values()) {
+      const list = byType.get(typeKey(p.entry))
+      if (list && !list.some((q) => q.entry.key === p.entry.key)) list.push(p)
+    }
+    for (const [type, participants] of [...byType].sort(([a], [b]) => (a < b ? -1 : 1))) {
+      const { store, resource } = participants[0]!.entry
+      const withScopes = lastStratum.get(type) === index && scopesReadyAt(type, index)
+      if (withScopes) scopesDone.add(type)
+      await solveType(store, resource, participants, withScopes)
+    }
+  }
+
+  // Final pass: complete scopes not yet decided, with the type's unbound entries.
+  const scoped = new Map(
+    state.constraints.filter((c) => c.kind === "complete").map((c) => [typeKey(c), c] as const),
+  )
+  for (const [type, { store, resource }] of [...scoped].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    if (scopesDone.has(type)) continue
+    const participants = [...unbound.values()].filter((p) => typeKey(p.entry) === type)
+    await solveType(store, resource, participants, true)
+  }
+
+  // Absence constraints and removals.
+  for (const constraint of state.constraints) {
+    if (constraint.kind !== "absent") continue
+    const path = `absent(${constraint.store}.${constraint.resource})`
+    const scope = resolveScope(constraint.where, path)
+    if (!scope.ok) {
+      failures.push(scope.failure)
+      continue
+    }
+    const spec = specOf(env, constraint)
+    const records = await env.stores[constraint.store]!.discover(constraint.resource, [
+      filterOf(scope.fields),
+    ])
+    for (const record of records) {
+      if (satisfies(spec, scope.fields, record, path).length === 0) {
+        failures.push(
+          failure(
+            path,
+            "unexpected",
+            `${path}: found ${formatValue(locationOf(spec, record) as SeamObject)}`,
+          ),
+        )
+      }
+    }
+  }
+  for (const [key, removal] of state.removals) {
+    const observed = carried(key)
+    if (!observed?.location) continue // never located: nothing to look for
+    const records = await env.stores[removal.entry.store]!.discover(removal.entry.resource, [
+      observed.location,
+    ])
+    if (records.length > 0)
+      failures.push(failure(key, "unexpected", `${key}: removed, but its resource still exists`))
+  }
+
+  // The snapshot: facts only.
+  const entries: Record<string, EntryObservation> = {}
+  for (const entry of all) {
+    if (skipped.includes(entry.key)) {
+      entries[entry.key] = carried(entry.key)!
+      continue
+    }
+    const base = { run: id, store: entry.store, resource: entry.resource }
+    const record = bound.get(entry.key)
+    if (record && !failed.has(entry.key)) {
+      const spec = specOf(env, entry)
+      const fields: Record<string, FieldObservation> = {}
+      for (const [field, value] of Object.entries(record))
+        fields[field] = { value, provenance: "observed" }
+      entries[entry.key] = {
+        ...base,
+        outcome: "verified",
+        location: locationOf(spec, record),
+        fields,
+      }
+    } else if (unbound.has(entry.key) && !failed.has(entry.key)) {
+      entries[entry.key] = { ...base, outcome: "unbound", fields: {} }
+    } else {
+      entries[entry.key] = { ...base, outcome: "failed", fields: {} }
+    }
+  }
+  const passed = failures.length === 0
+  return Object.freeze({
+    passed,
+    failures: Object.freeze(failures),
+    skipped: Object.freeze([...skipped].sort()),
+    snapshot: freezeSnapshot({
+      runId: id,
+      passed,
+      lineage: state.lineage,
+      state: state.name,
+      entries,
+    }),
+  })
+}
