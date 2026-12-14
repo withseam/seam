@@ -1,0 +1,14 @@
+{
+  "name": "seam-example-signup-flow",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Seam example: a sign-up and upgrade flow across PostgreSQL and MailPit.",
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "pg": "^8.23.1",
+    "seam-core": "workspace:*",
+    "seam-mailpit": "workspace:*",
+    "seam-sql": "workspace:*"
+  }
+}

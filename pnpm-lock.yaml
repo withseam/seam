@@ -30,6 +30,21 @@ importers:
         specifier: 5.1.2
         version: 5.1.2(@types/node@25.9.12)(vite@8.4.2(@types/node@25.9.12))
 
+  examples/signup-flow:
+    dependencies:
+      pg:
+        specifier: ^8.23.1
+        version: 8.23.1
+      seam-core:
+        specifier: workspace:*
+        version: link:../../packages/core
+      seam-mailpit:
+        specifier: workspace:*
+        version: link:../../packages/mailpit
+      seam-sql:
+        specifier: workspace:*
+        version: link:../../packages/sql
+
   packages/core: {}
 
   packages/drizzle:
