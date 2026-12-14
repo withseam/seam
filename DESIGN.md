@@ -252,13 +252,21 @@ matching entries alone.
       when no later stratum has entries of this type. Otherwise a later entry
       could still be the one that covers a scope resource.
 
-   3. **Candidates.** Query the adapter with the union of the pushed-down
-      equality predicates of every participant: the entries, including the
-      earlier unbound ones, and the participating scopes. The query is
-      repeated in each stratum, so an earlier unbound entry always sees fresh
-      candidates. Remove reserved resources: those bound in this run, and the
-      carried locations of entries the policy skips.
-   4. **Solve.** Require a valid assignment. Bind forced edges as defined
+   3. **Candidates.** Query the adapter for the union of the participants'
+      filters. Each participant (an entry, including an earlier unbound one,
+      or a participating scope) contributes the conjunction of its pushable
+      equalities. A participant with no pushable equality contributes every
+      resource of the type, which makes the query an unfiltered scan. An
+      adapter that cannot scan the type rejects such a manifest explicitly
+      when it is bound. The query is repeated in each stratum, so an earlier
+      unbound entry always sees fresh candidates.
+   4. **Reservations.** A resource is reserved when it is bound in this run or
+      is the carried location of an entry the policy skips. A reserved
+      resource leaves the graph, but it still counts for completeness: a
+      required resource that is reserved is already covered by the entry that
+      holds it. Only the required resources that are not reserved must be
+      covered by the remaining graph.
+   5. **Solve.** Require a valid assignment. Bind forced edges as defined
       above. The other entries are verified, since a valid assignment exists,
       but stay **unbound**.
 
@@ -270,8 +278,9 @@ matching entries alone.
    can never pass against two resources.
 
 3. **After all strata**, for each resource type, solve once more with all of
-   its entries and all of its complete scopes, keeping earlier bindings
-   fixed. Fail if no valid assignment exists, and bind the newly forced
+   its unbound entries and all of its complete scopes. Earlier bindings and
+   carried locations stay fixed, and they cover the required resources they
+   hold (step 2.4). Fail if no valid assignment exists, and bind the newly forced
    edges. Check each absence constraint.
 
 Overlapping scopes need no special case: a resource required by two scopes

@@ -22,9 +22,9 @@ drizzle-seam inferred everything from direct `ref()` columns: the locator, the c
   - Entries sit on one side, resources on the other. A resource is required when it lies in a complete scope.
   - A valid assignment is a matching that covers every entry and every required resource. Completeness is part of validity, not a later check.
   - An entry is bound only when every valid assignment gives it the same resource.
-  - Per stratum, earlier unbound entries take part again. The adapter is queried with the predicates of every participant.
+  - Per stratum, earlier unbound entries take part again. The adapter is queried with the union of every participant's filter. A participant without a pushable equality makes the query an unfiltered scan, or is rejected by an adapter that cannot scan.
   - Complete scopes take part once no later stratum has entries of their type. A final solve covers all entries and all scopes.
-  - Reserved resources are excluded: those bound in this run, and the carried locations of skipped entries.
+  - Reserved resources leave the graph: those bound in this run, and the carried locations of skipped entries. They still count as covering the required resources they hold.
 - Unsupported combinations are rejected explicitly. Examples: a scope predicate that depends on an unbound entry, or an entry without any locator.
 
 ## Consequences
