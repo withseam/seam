@@ -77,12 +77,20 @@ export function firebaseAuthStore(options: FirebaseAuthOptions): FirebaseAuthSto
       disabled: user.disabled ?? false,
       createdAt: Instant.fromEpochMilliseconds(Number(user.createdAt)),
     })
-  const users = async (): Promise<UserInfo[]> =>
-    (
-      await post<{ userInfo?: UserInfo[] }>(`${project}/accounts:query`, {
-        returnUserInfo: true,
-      })
-    ).userInfo ?? []
+  // The query must return every user; if it reports more than it returned,
+  // verification refuses to continue rather than miss users silently.
+  const users = async (): Promise<UserInfo[]> => {
+    const { userInfo = [], recordsCount } = await post<{
+      userInfo?: UserInfo[]
+      recordsCount?: string
+    }>(`${project}/accounts:query`, { returnUserInfo: true })
+    if (recordsCount !== undefined && Number(recordsCount) !== userInfo.length) {
+      throw new Error(
+        `[seam-firebase] the user query returned ${userInfo.length} of ${recordsCount} users; refusing an incomplete listing`,
+      )
+    }
+    return userInfo
+  }
   const check = (resource: string) => {
     if (resource !== "users") throw new Error(`[seam-firebase] unknown resource type "${resource}"`)
   }

@@ -19,6 +19,8 @@ export interface GcsOptions {
   readonly url: string
   /** A bearer token for real GCS; omit for an emulator. */
   readonly token?: string
+  /** Objects per page when listing (default 1000). Every page is read. */
+  readonly pageSize?: number
 }
 
 const OBJECTS: ResourceSpec = {
@@ -77,14 +79,21 @@ export function gcsStore(options: GcsOptions): StoreAdapter {
       created: Instant.parse(object.timeCreated),
     })
   }
+  // Every page is read: a missed object could pass a complete scope.
   const list = async (bucket: string, prefix?: string): Promise<GcsObject[]> => {
-    const query = prefix === undefined ? "" : `?prefix=${encodeURIComponent(prefix)}`
-    const body = (await (
-      await call(`/storage/v1/b/${encodeURIComponent(bucket)}/o${query}`)
-    ).json()) as {
-      items?: GcsObject[]
-    }
-    return body.items ?? []
+    const all: GcsObject[] = []
+    let pageToken: string | undefined
+    do {
+      const params = new URLSearchParams({ maxResults: String(options.pageSize ?? 1000) })
+      if (prefix !== undefined) params.set("prefix", prefix)
+      if (pageToken) params.set("pageToken", pageToken)
+      const body = (await (
+        await call(`/storage/v1/b/${encodeURIComponent(bucket)}/o?${params}`)
+      ).json()) as { items?: GcsObject[]; nextPageToken?: string }
+      all.push(...(body.items ?? []))
+      pageToken = body.nextPageToken
+    } while (pageToken)
+    return all
   }
   const string = (value: SeamValue | undefined, field: string): string => {
     if (typeof value !== "string") throw new Error(`[seam-gcs] objects.${field} must be a string`)

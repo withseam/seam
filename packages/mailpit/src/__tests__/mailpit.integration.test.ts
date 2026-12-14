@@ -126,4 +126,21 @@ describe.skipIf(!url)("MailPit adapter", () => {
   test("a state with an assertion-only rule cannot be set up", async () => {
     await expect(seam.setup(welcomed)).rejects.toThrow(/assertion-only/)
   })
+
+  test("every page is read: an extra mail beyond the first page breaks the complete scope", async () => {
+    const paged = mailpitStore({ url: url!, pageSize: 2 })
+    const pagedSeam = createSeam({ stores: { db, mail: paged } })
+    const fixture = await pagedSeam.setup(signedUp)
+    const start = now()
+    await send("new@example.test", "Welcome")
+    for (const subject of ["a", "b", "c", "d"]) await send("other@example.test", subject)
+    await send("new@example.test", "Late extra")
+    await pause()
+    expect(await paged.discover("messages", [{}])).toHaveLength(6)
+    const result = await pagedSeam.verify(welcomed, {
+      precondition: fixture,
+      window: { start, end: now() },
+    })
+    expect(result.failures.map((f) => f.kind)).toEqual(["unexpected"])
+  })
 })

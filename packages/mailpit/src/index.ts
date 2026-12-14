@@ -9,6 +9,8 @@ import { Instant, type Filter, type Record_, type ResourceSpec, type StoreAdapte
 export interface MailpitOptions {
   /** e.g. http://127.0.0.1:8025 */
   readonly url: string
+  /** Messages per page when listing (default 500). Every page is read. */
+  readonly pageSize?: number
 }
 
 export interface MailpitStore extends StoreAdapter {
@@ -76,11 +78,23 @@ export function mailpitStore(options: MailpitOptions): MailpitStore {
       created: Instant.parse(summary.Created),
     })
   }
+  // Every page is read: a verification that missed a message could pass a
+  // complete scope or an absence it should fail.
+  const pageSize = options.pageSize ?? 500
   const list = async (query?: string): Promise<Summary[]> => {
-    const path = query
-      ? `/api/v1/search?limit=1000&query=${encodeURIComponent(query)}`
-      : "/api/v1/messages?limit=1000"
-    return (await call<{ messages: Summary[] }>(path)).messages
+    const all: Summary[] = []
+    for (let start = 0; ; start += pageSize) {
+      const page = `limit=${pageSize}&start=${start}`
+      const path = query
+        ? `/api/v1/search?${page}&query=${encodeURIComponent(query)}`
+        : `/api/v1/messages?${page}`
+      const { messages, messages_count: total } = await call<{
+        messages: Summary[]
+        messages_count: number
+      }>(path)
+      all.push(...messages)
+      if (messages.length === 0 || all.length >= total) return all
+    }
   }
   const checkResource = (resource: string) => {
     if (resource !== "messages")

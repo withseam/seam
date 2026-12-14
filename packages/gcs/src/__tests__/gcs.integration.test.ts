@@ -71,6 +71,25 @@ describe.skipIf(!url)("GCS adapter", () => {
     expect((await seam.verify(uploaded)).failures.map((f) => f.kind)).toContain("unexpected")
   })
 
+  test("every page is read: an object beyond the first page breaks the complete scope", async () => {
+    const paged = gcsStore({ url: url!, pageSize: 2 })
+    const pagedSeam = createSeam({
+      stores: { gcs: paged, db: memoryStore({ users: { key: ["id"], generated: ["id"] } }) },
+    })
+    await pagedSeam.setup(uploaded)
+    for (const name of ["x1", "x2", "x3", "x4"]) {
+      await api(`/upload/storage/v1/b/${bucket}/o?uploadType=media&name=${name}`, {
+        method: "POST",
+        headers: { "content-type": "text/plain" },
+        body: name,
+      })
+    }
+    expect(await paged.discover("objects", [{ bucket }])).toHaveLength(5)
+    expect(
+      (await pagedSeam.verify(uploaded)).failures.filter((f) => f.kind === "unexpected"),
+    ).not.toEqual([])
+  })
+
   test("an object entry without a bucket is refused, never scanned silently", async () => {
     const state = defineState("s", (s) =>
       s.entry("o", "gcs", "objects", { name: "x", content: text("x") }),
