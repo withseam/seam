@@ -7,10 +7,11 @@
 
 /** Bytes, compared byte for byte. Never decoded as text. */
 export class Bytes {
-  private readonly bytes: Uint8Array
+  /** JS-private: a typed array cannot be frozen, so it must be unreachable. */
+  readonly #bytes: Uint8Array
 
   constructor(bytes: ArrayLike<number>) {
-    this.bytes = Uint8Array.from(bytes)
+    this.#bytes = Uint8Array.from(bytes)
     Object.freeze(this)
   }
 
@@ -23,20 +24,20 @@ export class Bytes {
   }
 
   get length(): number {
-    return this.bytes.length
+    return this.#bytes.length
   }
 
   /** A copy: callers can never mutate the value. */
   toUint8Array(): Uint8Array {
-    return Uint8Array.from(this.bytes)
+    return Uint8Array.from(this.#bytes)
   }
 
   toBase64(): string {
-    return Buffer.from(this.bytes).toString("base64")
+    return Buffer.from(this.#bytes).toString("base64")
   }
 
   equals(other: Bytes): boolean {
-    return Buffer.from(this.bytes).equals(Buffer.from(other.bytes))
+    return Buffer.from(this.#bytes).equals(Buffer.from(other.#bytes))
   }
 
   toString(): string {
@@ -75,7 +76,11 @@ export class Decimal {
 
 const NANOS_PER_MILLI = 1_000_000n
 const NANOS_PER_SECOND = 1_000_000_000n
-const INSTANT = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})$/
+const INSTANT =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(?:(Z)|([+-])(\d{2}):(\d{2}))$/
+
+/** How a store maps an instant onto its precision. */
+export type RoundingMode = "truncate" | "round"
 
 /** An absolute point in time with nanosecond precision. */
 export class Instant {
@@ -100,21 +105,47 @@ export class Instant {
     return Instant.fromEpochMilliseconds(date.getTime())
   }
 
-  /** Parses an ISO-8601 string with an explicit offset; up to 9 fraction digits. */
+  /**
+   * Parses an ISO-8601 string with an explicit offset, up to 9 fraction
+   * digits. Every component is range-checked: a nonexistent date or time is
+   * rejected, never rolled over into another one.
+   */
   static parse(text: string): Instant {
     const match = INSTANT.exec(text)
     if (!match) throw new Error(`[seam] not an ISO instant with an offset: ${JSON.stringify(text)}`)
-    const [, base, fraction = "", offset] = match
-    const millis = Date.parse(`${base}${offset}`)
-    if (Number.isNaN(millis)) throw new Error(`[seam] invalid instant: ${JSON.stringify(text)}`)
+    const [, y, mo, d, hh, mm, ss, fraction = "", zulu, sign, oh, om] = match
+    assertValidDate(Number(y), Number(mo), Number(d), text)
+    if (Number(hh) > 23 || Number(mm) > 59 || Number(ss) > 59) {
+      throw new Error(`[seam] invalid time: ${JSON.stringify(text)}`)
+    }
+    if (!zulu && (Number(oh) > 23 || Number(om) > 59)) {
+      throw new Error(`[seam] invalid offset: ${JSON.stringify(text)}`)
+    }
+    const offsetMinutes = zulu ? 0 : (sign === "-" ? -1 : 1) * (Number(oh) * 60 + Number(om))
+    const utcMillis =
+      Date.UTC(Number(y), Number(mo) - 1, Number(d), Number(hh), Number(mm), Number(ss)) -
+      offsetMinutes * 60_000
     const subSecond = BigInt(fraction.padEnd(9, "0") || "0")
-    return new Instant(BigInt(millis) * NANOS_PER_MILLI + subSecond)
+    return new Instant(BigInt(utcMillis) * NANOS_PER_MILLI + subSecond)
   }
 
   /** Rounds down to a multiple of `precisionNanos`. */
   floor(precisionNanos: bigint): Instant {
     const remainder = ((this.epochNanoseconds % precisionNanos) + precisionNanos) % precisionNanos
     return new Instant(this.epochNanoseconds - remainder)
+  }
+
+  /**
+   * Maps the instant onto a store's precision: `truncate` rounds down, and
+   * `round` rounds half up (as MySQL does for fractional seconds).
+   */
+  quantize(precisionNanos: bigint, mode: RoundingMode): Instant {
+    if (precisionNanos <= 0n) throw new Error(`[seam] precision must be positive`)
+    return mode === "truncate"
+      ? this.floor(precisionNanos)
+      : Instant.fromEpochNanoseconds(this.epochNanoseconds + precisionNanos / 2n).floor(
+          precisionNanos,
+        )
   }
 
   compare(other: Instant): number {
@@ -274,11 +305,13 @@ export function toSeamValue(input: unknown, path = "value"): SeamValue {
       `[seam] ${path}: a ${name} instance is not a value. Expressions inside a structure need seam.object() or seam.array().`,
     )
   }
-  const result: Record<string, SeamValue> = {}
-  for (const [key, item] of Object.entries(object)) {
-    result[key] = toSeamValue(item, `${path}.${key}`)
-  }
-  return Object.freeze(result)
+  // Object.fromEntries defines own properties, so a "__proto__" key stays data
+  // instead of replacing the prototype.
+  return Object.freeze(
+    Object.fromEntries(
+      Object.entries(object).map(([key, item]) => [key, toSeamValue(item, `${path}.${key}`)]),
+    ),
+  )
 }
 
 /** The type name of a value, as used in failure messages and rule checks. */

@@ -98,4 +98,55 @@ describe("values are lossless (ADR 0002)", () => {
     expect(valueEquals(toSeamValue({ a: 1 }), toSeamValue({ a: 1, b: null }))).toBe(false)
     expect(valueEquals(toSeamValue({ a: 1, b: [2] }), toSeamValue({ b: [2], a: 1 }))).toBe(true)
   })
+
+  test("a __proto__ key is ordinary data, not a prototype", () => {
+    const input = JSON.parse('{"__proto__": {"polluted": true}, "a": 1}') as object
+    const value = toSeamValue(input) as Record<string, SeamValue>
+    expect(Object.getPrototypeOf(value)).toBe(Object.prototype)
+    expect(Object.keys(value).sort()).toEqual(["__proto__", "a"])
+    expect(Object.getOwnPropertyDescriptor(value, "__proto__")?.value).toEqual({ polluted: true })
+    expect(valueEquals(value, toSeamValue({ a: 1 }))).toBe(false)
+    expect(
+      valueEquals(value, toSeamValue(JSON.parse('{"a": 1, "__proto__": {"polluted": true}}'))),
+    ).toBe(true)
+  })
+
+  test("a nonexistent date or time is rejected, never rolled over", () => {
+    for (const text of [
+      "2026-02-30T00:00:00Z",
+      "2026-02-29T00:00:00Z",
+      "2026-04-31T00:00:00Z",
+      "2026-13-01T00:00:00Z",
+      "2026-01-01T24:00:00Z",
+      "2026-01-01T23:60:00Z",
+      "2026-01-01T23:59:60Z",
+      "2026-01-01T00:00:00+24:00",
+    ]) {
+      expect(() => Instant.parse(text), text).toThrow(/invalid/)
+    }
+    expect(Instant.parse("2024-02-29T23:59:59.5-01:30").toString()).toBe("2024-03-01T01:29:59.5Z")
+  })
+
+  test("instants map onto a store precision by truncating or rounding half up", () => {
+    const t = Instant.parse("2026-01-01T00:00:00.5Z")
+    expect(t.quantize(1_000_000_000n, "truncate").toString()).toBe("2026-01-01T00:00:00Z")
+    expect(t.quantize(1_000_000_000n, "round").toString()).toBe("2026-01-01T00:00:01Z")
+    expect(
+      Instant.parse("2026-01-01T00:00:00.499Z").quantize(1_000_000_000n, "round").toString(),
+    ).toBe("2026-01-01T00:00:00Z")
+  })
+
+  test("special values cannot be changed after construction", () => {
+    const bytes = new Bytes([1, 2])
+    expect(Object.keys(bytes)).toEqual([])
+    expect((bytes as unknown as { bytes?: unknown }).bytes).toBeUndefined()
+    const decimal = new Decimal("1.5")
+    expect(() => {
+      ;(decimal as { canonical: string }).canonical = "2"
+    }).toThrow(TypeError)
+    const instant = Instant.parse("2026-01-01T00:00:00Z")
+    expect(() => {
+      ;(instant as { epochNanoseconds: bigint }).epochNanoseconds = 0n
+    }).toThrow(TypeError)
+  })
 })

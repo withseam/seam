@@ -18,16 +18,24 @@ export abstract class Expr<T = SeamValue> {
 
 /** Concrete data. Whatever its shape, it is compared as data. */
 export class Literal<T extends SeamValue = SeamValue> extends Expr<T> {
-  constructor(readonly value: T) {
+  readonly value: T
+
+  /** Copies and freezes the value, so later changes to the input never leak in. */
+  constructor(value: T) {
     super()
+    this.value = toSeamValue(value) as T
     Object.freeze(this)
   }
 }
 
 /** A value rule: setup samples a member, verification checks membership. */
 export class RuleExpr<T extends SeamValue = SeamValue> extends Expr<T> {
-  constructor(readonly rule: Rule<T>) {
+  readonly rule: Rule<T>
+
+  /** Freezes a copy of the rule definition: its methods cannot be replaced. */
+  constructor(rule: Rule<T>) {
     super()
+    this.rule = Object.freeze({ ...rule })
     Object.freeze(this)
   }
 }
@@ -60,9 +68,10 @@ export class ObjectExpr extends Expr<{ readonly [key: string]: SeamValue }> {
 
   constructor(fields: Record<string, unknown>) {
     super()
-    const converted: Record<string, Expr> = {}
-    for (const [key, item] of Object.entries(fields)) converted[key] = toExpr(item, key)
-    this.fields = Object.freeze(converted)
+    // Own properties only: a "__proto__" key is a field, not a prototype.
+    this.fields = Object.freeze(
+      Object.fromEntries(Object.entries(fields).map(([key, item]) => [key, toExpr(item, key)])),
+    )
     Object.freeze(this)
   }
 }

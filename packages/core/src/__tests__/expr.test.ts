@@ -1,16 +1,21 @@
 import { describe, expect, test } from "vitest"
 import {
   Expr,
+  Instant,
   Literal,
   RefExpr,
   RuleExpr,
   expr,
   refsOf,
   rule,
+  seededRandom,
   toExpr,
-  valueEquals,
   toSeamValue,
+  valueEquals,
+  type SeamValue,
 } from "../index.js"
+
+const ctx = { now: Instant.parse("2026-01-01T00:00:00Z"), random: seededRandom(0) }
 
 describe("expressions are not data (ADR 0001)", () => {
   test("JSON shaped like a rule or a reference is a literal (#24)", () => {
@@ -54,6 +59,45 @@ describe("expressions are not data (ADR 0001)", () => {
     const e = toExpr(input) as Literal
     input.list.push(2)
     expect(valueEquals(e.value, toSeamValue({ list: [1] }))).toBe(true)
+  })
+
+  test("an ObjectExpr keeps a __proto__ field", () => {
+    const e = expr.object(JSON.parse('{"__proto__": 1, "a": 2}') as Record<string, unknown>)
+    expect(Object.keys(e.fields).sort()).toEqual(["__proto__", "a"])
+    expect(Object.getPrototypeOf(e.fields)).toBe(Object.prototype)
+  })
+
+  test("expressions cannot be changed after the manifest is defined", () => {
+    const input = { list: [1] }
+    const literal = new Literal(input)
+    input.list.push(2)
+    expect(valueEquals(literal.value, toSeamValue({ list: [1] }))).toBe(true)
+    expect(() => {
+      ;(literal as { value: unknown }).value = 3
+    }).toThrow(TypeError)
+
+    const custom = {
+      id: "even",
+      valueType: "number" as const,
+      member: (v: SeamValue) =>
+        (v as number) % 2 === 0 ? { ok: true as const } : { ok: false as const, reason: "odd" },
+    }
+    const ruled = expr.rule(custom)
+    custom.member = () => ({ ok: true })
+    expect(ruled.rule.member(3, ctx)).toEqual({ ok: false, reason: "odd" })
+    expect(() => {
+      ;(ruled.rule as { member: unknown }).member = () => ({ ok: true })
+    }).toThrow(TypeError)
+    expect(Object.isFrozen(rule.token().rule)).toBe(true)
+
+    const object = expr.object({ a: 1 })
+    expect(() => {
+      ;(object.fields as Record<string, unknown>).b = toExpr(2)
+    }).toThrow(TypeError)
+    const array = expr.array([1])
+    expect(() => {
+      ;(array.items as unknown[]).push(toExpr(2))
+    }).toThrow(TypeError)
   })
 })
 

@@ -50,13 +50,78 @@ describe("rules are defined once (ADR 0003)", () => {
 
   test("a store truncating to seconds still writes a member of the window (#27)", () => {
     const r = rules.instantInWindow()
+    const seconds = { nanos: 1_000_000_000n, mode: "truncate" } as const
     const truncated = now.floor(1_000_000_000n)
     expect(evaluateMembership(r, truncated, ctx(0)).ok).toBe(false)
-    expect(evaluateMembership(r, truncated, ctx(0, { precisionNanos: 1_000_000_000n })).ok).toBe(
-      true,
-    )
+    expect(evaluateMembership(r, truncated, ctx(0, { precision: seconds })).ok).toBe(true)
     const before = Instant.parse("2026-06-01T09:59:59.999Z")
-    expect(evaluateMembership(r, before, ctx(0, { precisionNanos: 1_000_000_000n })).ok).toBe(false)
+    expect(evaluateMembership(r, before, ctx(0, { precision: seconds })).ok).toBe(false)
+  })
+
+  test("a store rounding half up can write past the window's end, and that is a member", () => {
+    const r = rules.instantInWindow()
+    const w = { start: now, end: Instant.parse("2026-06-01T10:00:05.600Z") }
+    const rounded = Instant.parse("2026-06-01T10:00:06Z")
+    const round = { nanos: 1_000_000_000n, mode: "round" } as const
+    const truncate = { nanos: 1_000_000_000n, mode: "truncate" } as const
+    expect(evaluateMembership(r, rounded, ctx(0, { window: w, precision: round })).ok).toBe(true)
+    expect(evaluateMembership(r, rounded, ctx(0, { window: w, precision: truncate })).ok).toBe(
+      false,
+    )
+    // Rounding moves the start up: 10:00:00.250 rounds to 10:00:00, which a
+    // write at the start can produce, but 09:59:59 is outside.
+    const early = Instant.parse("2026-06-01T09:59:59Z")
+    expect(evaluateMembership(r, early, ctx(0, { window: w, precision: round })).ok).toBe(false)
+  })
+
+  test("whatever instant in the window is written, the stored value is a member", () => {
+    const r = rules.instantInWindow()
+    const span = window.end.epochNanoseconds - window.start.epochNanoseconds
+    const random = seededRandom(7)
+    for (const nanos of [1n, 1_000n, 1_000_000n, 1_000_000_000n]) {
+      for (const mode of ["truncate", "round"] as const) {
+        for (let i = 0; i < 200; i++) {
+          const offset = (span * BigInt(Math.floor(random.next() * 1_000_000))) / 1_000_000n
+          const written = Instant.fromEpochNanoseconds(window.start.epochNanoseconds + offset)
+          const stored = written.quantize(nanos, mode)
+          expect(
+            evaluateMembership(r, stored, ctx(0, { precision: { nanos, mode } })).ok,
+            `${written} ${mode} ${nanos}`,
+          ).toBe(true)
+        }
+      }
+    }
+  })
+
+  test("oneOf keeps its meaning when the caller changes the array afterwards", () => {
+    const values = ["a", "b"]
+    const r = rules.oneOf(values)
+    values.push("c")
+    values[0] = "z"
+    const seen = new Set<string>()
+    for (let seed = 0; seed < 100; seed++) seen.add(r.sample!(ctx(seed)))
+    expect([...seen].sort()).toEqual(["a", "b"])
+    expect(evaluateMembership(r, "a", ctx(0)).ok).toBe(true)
+    expect(evaluateMembership(r, "z", ctx(0)).ok).toBe(false)
+    expect(evaluateMembership(r, "c", ctx(0)).ok).toBe(false)
+  })
+
+  test("matches gives the same verdict every time, whatever the flags", () => {
+    for (const pattern of [/a/y, /a/g, /a/gy]) {
+      const r = rules.matches(pattern)
+      const verdicts = Array.from({ length: 4 }, () => evaluateMembership(r, "a", ctx(0)).ok)
+      expect(verdicts, String(pattern)).toEqual([true, true, true, true])
+      expect(pattern.lastIndex).toBe(0)
+    }
+  })
+
+  test("built-in rule definitions cannot be changed", () => {
+    const r = rules.integer({ min: 1, max: 3 })
+    expect(Object.isFrozen(r)).toBe(true)
+    expect(() => {
+      ;(r as { member: unknown }).member = () => ({ ok: true })
+    }).toThrow(TypeError)
+    expect(Object.isFrozen(rules)).toBe(true)
   })
 
   test("a rule that judges time throws without a window, before reading the value", () => {

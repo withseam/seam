@@ -6,6 +6,7 @@ export {
   type Rule,
   type RuleContext,
   type RuleVerdict,
+  type TimePrecision,
   type ValueType,
 } from "./rules.js"
 export * from "./expr.js"

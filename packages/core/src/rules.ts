@@ -5,7 +5,7 @@
  */
 
 import type { Random, TimeWindow } from "./context.js"
-import { Instant, valueKind, type SeamValue } from "./values.js"
+import { Instant, valueKind, type RoundingMode, type SeamValue } from "./values.js"
 
 /** The kinds of value a rule produces and accepts (see `valueKind`). */
 export type ValueType =
@@ -25,8 +25,18 @@ export interface RuleContext {
   readonly random: Random
   /** When the application ran. Required by rules that set `needsWindow`. */
   readonly window?: TimeWindow
-  /** The finest time unit the field's store keeps, in nanoseconds (default 1). */
-  readonly precisionNanos?: bigint
+  /** How the field's store keeps time (default: nanoseconds, truncated). */
+  readonly precision?: TimePrecision
+}
+
+/**
+ * A store's time precision. The unit and the rounding mode are separate:
+ * MySQL `DATETIME(0)` keeps seconds but rounds half up, while other stores
+ * truncate.
+ */
+export interface TimePrecision {
+  readonly nanos: bigint
+  readonly mode: RoundingMode
 }
 
 export type RuleVerdict = { readonly ok: true } | { readonly ok: false; readonly reason: string }
@@ -119,7 +129,9 @@ function integer(options: { min: number; max: number }): Rule<number> {
 }
 
 /** One of the listed strings. */
-function oneOf<const T extends string>(values: readonly T[]): Rule<T> {
+function oneOf<const T extends string>(input: readonly T[]): Rule<T> {
+  // A frozen copy: changing the caller's array later changes nothing.
+  const values = Object.freeze([...input])
   if (values.length === 0) throw new Error(`[seam] rule.oneOf: needs at least one value`)
   const allowed = new Set<string>(values)
   return {
@@ -140,7 +152,9 @@ function oneOf<const T extends string>(values: readonly T[]): Rule<T> {
  * sampler, so setup rejects it.
  */
 function matches(pattern: RegExp): Rule<string> {
-  const anchored = new RegExp(pattern.source, pattern.flags.replace("g", ""))
+  // Without `g` and `y`, `test` keeps no `lastIndex` state, so the same input
+  // always gets the same verdict. A copy: the caller's RegExp is not shared.
+  const anchored = new RegExp(pattern.source, pattern.flags.replace(/[gy]/g, ""))
   return {
     id: "matches",
     valueType: "string",
@@ -153,9 +167,11 @@ function matches(pattern: RegExp): Rule<string> {
 
 /**
  * An instant written while the application ran. Setup samples the run's
- * reference time. Verification accepts the window, with its start rounded
- * down to the store's precision so a truncated write inside the window is a
- * member.
+ * reference time. A store keeps the value at its own precision, so
+ * verification accepts what the store can hold for any instant in the window:
+ * the window's bounds mapped with the same precision and rounding mode.
+ * Truncation can move a write below the start, and rounding can move it
+ * above the end; both stay members.
  */
 function instantInWindow(): Rule<Instant> {
   return {
@@ -163,14 +179,30 @@ function instantInWindow(): Rule<Instant> {
     valueType: "instant",
     needsWindow: true,
     sample: ({ now }) => now,
-    member: (value, { window, precisionNanos = 1n }) => {
+    member: (value, { window, precision }) => {
       const instant = value as Instant
-      const start = window!.start.floor(precisionNanos)
-      return instant.compare(start) >= 0 && instant.compare(window!.end) <= 0
+      const start = precision
+        ? window!.start.quantize(precision.nanos, precision.mode)
+        : window!.start
+      const end = precision ? window!.end.quantize(precision.nanos, precision.mode) : window!.end
+      return instant.compare(start) >= 0 && instant.compare(end) <= 0
         ? OK
-        : no(`expected an instant in [${start}, ${window!.end}], got ${instant}`)
+        : no(`expected an instant in [${start}, ${end}], got ${instant}`)
     },
   }
 }
 
-export const rules = { token, uuid, integer, oneOf, matches, instantInWindow }
+const frozen =
+  <A extends unknown[], R extends object>(factory: (...args: A) => R) =>
+  (...args: A): R =>
+    Object.freeze(factory(...args))
+
+/** Built-in rules. Every definition is frozen: its methods cannot be replaced. */
+export const rules = Object.freeze({
+  token: frozen(token),
+  uuid: frozen(uuid),
+  integer: frozen(integer),
+  oneOf: <const T extends string>(values: readonly T[]): Rule<T> => Object.freeze(oneOf(values)),
+  matches: frozen(matches),
+  instantInWindow: frozen(instantInWindow),
+})
