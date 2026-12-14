@@ -1,0 +1,296 @@
+/**
+ * The adapter conformance kit (#34): the guarantees of DESIGN.md §3 as
+ * generator-driven tests that run against any store adapter. An adapter
+ * provides three resource types with the same logical shape and a way to
+ * play the application; the kit does the rest.
+ *
+ * Resource types `kit_a`, `kit_b` and `kit_c` each have:
+ * - `id`: an integer key the store generates (a `number`);
+ * - `label`: a string;
+ * - `code`: a nullable string;
+ * - `parent`: a nullable integer (`number`).
+ */
+
+import { cryptoRandom, fixedClock, seededRandom, type Random } from "../context.js"
+import { RuleExpr, expr } from "../expr.js"
+import { rules } from "../rules.js"
+import { createSeam, type Seam } from "../seam.js"
+import { defineState, type StateBuilder } from "../state.js"
+import type { Record_, StoreAdapter } from "../store.js"
+import { Instant, valueEquals, type SeamValue } from "../values.js"
+
+export const KIT_RESOURCES = ["kit_a", "kit_b", "kit_c"] as const
+
+export interface ConformanceHarness {
+  readonly store: StoreAdapter
+  /** Empties the kit's resource types. */
+  reset(): Promise<void>
+  /** Plays the application: writes a resource directly, bypassing Seam. */
+  insert(resource: string, values: Record<string, SeamValue>): Promise<void>
+  update(resource: string, location: Record_, changes: Record<string, SeamValue>): Promise<void>
+  remove(resource: string, location: Record_): Promise<void>
+}
+
+/** The parts of a test runner the kit uses (Vitest, Jest and node:test fit). */
+export interface TestApi {
+  describe(name: string, body: () => void): void
+  test(name: string, body: () => Promise<void>, timeout?: number): void
+}
+
+export interface ConformanceOptions {
+  /** Random cases per property (default 100). */
+  readonly cases?: number
+  /** Per-test timeout in milliseconds. */
+  readonly timeout?: number
+}
+
+type Decl = (s: StateBuilder) => void
+
+interface Generated {
+  readonly decls: Decl[]
+  readonly entries: { key: string; resource: string }[]
+}
+
+function generate(random: Random): Generated {
+  const pick = <T>(items: readonly T[]): T => items[Math.floor(random.next() * items.length)]!
+  const decls: Decl[] = []
+  const entries: { key: string; resource: string }[] = []
+  const count = 1 + Math.floor(random.next() * 5)
+  for (let i = 0; i < count; i++) {
+    const key = `e${i}`
+    const resource = pick(KIT_RESOURCES)
+    const fields: Record<string, unknown> = {
+      id: expr.generated(),
+      label: `${key}-${Math.floor(random.next() * 3)}`,
+    }
+    if (random.next() < 0.5) fields.code = new RuleExpr(rules.token({ length: 6 }))
+    if (entries.length > 0 && random.next() < 0.6) {
+      const parent = pick(entries).key
+      fields.parent = expr.ref(parent, "id")
+      if (random.next() < 0.5) {
+        decls.push((s) => s.complete("db", resource, { parent: expr.ref(parent, "id") }))
+      }
+    }
+    decls.push((s) => s.entry(key, "db", resource, fields))
+    entries.push({ key, resource })
+  }
+  return { decls, entries }
+}
+
+function shuffled<T>(items: readonly T[], random: Random): T[] {
+  const copy = [...items]
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(random.next() * (i + 1))
+    ;[copy[i], copy[j]] = [copy[j]!, copy[i]!]
+  }
+  return copy
+}
+
+const state = (decls: readonly Decl[]) => defineState("kit", (s) => decls.forEach((d) => d(s)))
+
+class PropertyFailure extends Error {}
+
+function check(condition: boolean, message: string): void {
+  if (!condition) throw new PropertyFailure(message)
+}
+
+export function conformanceSuite(
+  name: string,
+  harness: ConformanceHarness,
+  api: TestApi,
+  options: ConformanceOptions = {},
+): void {
+  const cases = options.cases ?? 100
+  const seamFor = (sandbox = "kit"): Seam =>
+    createSeam({
+      sandbox,
+      stores: { db: harness.store },
+      clock: fixedClock(Instant.parse("2026-06-01T10:00:00Z")),
+      random: cryptoRandom,
+    })
+  const forEachCase = async (body: (random: Random, seed: number) => Promise<void>) => {
+    for (let seed = 0; seed < cases; seed++) {
+      await harness.reset()
+      try {
+        await body(seededRandom(seed), seed)
+      } catch (error) {
+        if (error instanceof Error) error.message = `[seed ${seed}] ${error.message}`
+        throw error
+      }
+    }
+  }
+  const test = (title: string, body: () => Promise<void>) => api.test(title, body, options.timeout)
+
+  api.describe(`${name}: Seam conformance`, () => {
+    test("a state that was set up verifies (round trip)", () =>
+      forEachCase(async (random) => {
+        const s = state(generate(random).decls)
+        const seam = seamFor()
+        await seam.setup(s)
+        const result = await seam.verify(s)
+        check(result.passed, `round trip failed: ${JSON.stringify(result.failures)}`)
+      }))
+
+    test("changing a declared value fails verification (mutation detection)", () =>
+      forEachCase(async (random) => {
+        const { decls, entries } = generate(random)
+        const seam = seamFor()
+        const fixture = await seam.setup(state(decls))
+        const target = entries[Math.floor(random.next() * entries.length)]!
+        await harness.update(target.resource, fixture.entries[target.key]!.location!, {
+          label: "mutated",
+        })
+        check(!(await seam.verify(state(decls))).passed, `a changed label of ${target.key} passed`)
+      }))
+
+    test("removing a declared resource fails verification", () =>
+      forEachCase(async (random) => {
+        const { decls, entries } = generate(random)
+        const seam = seamFor()
+        const fixture = await seam.setup(state(decls))
+        // Remove a leaf (nothing references it), so the store's constraints allow it.
+        const target = entries[entries.length - 1]!
+        await harness.remove(target.resource, fixture.entries[target.key]!.location!)
+        check(!(await seam.verify(state(decls))).passed, `a removed ${target.key} passed`)
+      }))
+
+    test("the verdict and outcomes do not depend on declaration order", () =>
+      forEachCase(async (random) => {
+        const { decls } = generate(random)
+        const seam = seamFor()
+        await seam.setup(state(decls))
+        for (const resource of KIT_RESOURCES) {
+          if (random.next() < 0.5) await harness.insert(resource, { label: "noise", parent: 1 })
+        }
+        const summary = async (order: readonly Decl[]) => {
+          const result = await seam.verify(state(order))
+          return JSON.stringify({
+            passed: result.passed,
+            kinds: result.failures.map((f) => f.kind).sort(),
+            outcomes: Object.entries(result.snapshot.entries)
+              .map(([key, entry]) => `${key}:${entry.outcome}`)
+              .sort(),
+          })
+        }
+        const first = await summary(decls)
+        for (let k = 0; k < 2; k++) {
+          const again = await summary(shuffled(decls, random))
+          check(again === first, `order changed the result: ${first} vs ${again}`)
+        }
+      }))
+
+    test("observations are facts: verified entries hold what the store holds, others hold nothing", () =>
+      forEachCase(async (random) => {
+        const { decls, entries } = generate(random)
+        const seam = seamFor()
+        await seam.setup(state(decls))
+        if (random.next() < 0.5) {
+          const target = entries[Math.floor(random.next() * entries.length)]!
+          const located = (await seam.verify(state(decls))).snapshot.entries[target.key]!.location
+          if (located) await harness.update(target.resource, located, { label: "broken" })
+        }
+        const result = await seam.verify(state(decls))
+        for (const [key, entry] of Object.entries(result.snapshot.entries)) {
+          if (entry.outcome !== "verified") {
+            check(
+              Object.keys(entry.fields).length === 0,
+              `${key} is ${entry.outcome} but carries values`,
+            )
+            continue
+          }
+          const [stored] = (await harness.store.discover(entry.resource, [entry.location!])).filter(
+            (r) => Object.entries(entry.location!).every(([f, v]) => valueEquals(r[f]!, v)),
+          )
+          check(stored !== undefined, `${key} was verified, but its resource is gone`)
+          for (const [field, observation] of Object.entries(entry.fields)) {
+            check(
+              observation.provenance === "observed" &&
+                valueEquals(observation.value, stored![field]!),
+              `${key}.${field}: the observation differs from the store`,
+            )
+          }
+        }
+      }))
+
+    test("one resource never satisfies two entries, and twins stay unbound", async () => {
+      await harness.reset()
+      const twins = state([
+        (s) => s.entry("x", "db", "kit_a", { id: expr.generated(), label: "twin" }),
+        (s) => s.entry("y", "db", "kit_a", { id: expr.generated(), label: "twin" }),
+      ])
+      const seam = seamFor()
+      await harness.insert("kit_a", { label: "twin" })
+      check(!(await seam.verify(twins)).passed, "two entries passed against one resource")
+      await harness.insert("kit_a", { label: "twin" })
+      const result = await seam.verify(twins)
+      check(result.passed, `twins failed: ${JSON.stringify(result.failures)}`)
+      check(
+        result.snapshot.entries.x!.outcome === "unbound" &&
+          result.snapshot.entries.y!.outcome === "unbound",
+        "an indistinguishable entry was bound by guessing",
+      )
+    })
+
+    test("a reference to an unbound entry fails instead of guessing", async () => {
+      await harness.reset()
+      await harness.insert("kit_a", { label: "twin" })
+      await harness.insert("kit_a", { label: "twin" })
+      const s = state([
+        (s) => s.entry("x", "db", "kit_a", { id: expr.generated(), label: "twin" }),
+        (s) => s.entry("y", "db", "kit_a", { id: expr.generated(), label: "twin" }),
+        (s) =>
+          s.entry("child", "db", "kit_b", {
+            id: expr.generated(),
+            label: "c",
+            parent: expr.ref("x", "id"),
+          }),
+      ])
+      await harness.insert("kit_b", { label: "c", parent: null })
+      const result = await seamFor().verify(s)
+      check(
+        result.failures.some((f) => f.kind === "ambiguous_identity"),
+        `expected ambiguous_identity, got ${JSON.stringify(result.failures)}`,
+      )
+    })
+
+    test("a complete scope detects an extra resource", async () => {
+      await harness.reset()
+      const s = state([
+        (s) => s.entry("p", "db", "kit_a", { id: expr.generated(), label: "parent" }),
+        (s) =>
+          s.entry("c", "db", "kit_b", {
+            id: expr.generated(),
+            label: "child",
+            parent: expr.ref("p", "id"),
+          }),
+        (s) => s.complete("db", "kit_b", { parent: expr.ref("p", "id") }),
+      ])
+      const seam = seamFor()
+      const fixture = await seam.setup(s)
+      await harness.insert("kit_b", { label: "extra", parent: fixture.entries.p!.fields.id!.value })
+      const result = await seam.verify(s)
+      check(
+        result.failures.some((f) => f.kind === "unexpected"),
+        "an extra resource in a complete scope passed",
+      )
+    })
+
+    test("snapshots do not cross sandboxes", async () => {
+      await harness.reset()
+      const s = state([(s) => s.entry("p", "db", "kit_a", { id: expr.generated(), label: "p" })])
+      const next = s.extend("next", () => {})
+      const fixture = await seamFor("one").setup(s)
+      let refused = false
+      try {
+        await seamFor("two").verify(next, { precondition: fixture })
+      } catch {
+        refused = true
+      }
+      check(refused, "a snapshot from another sandbox was accepted")
+      check(
+        (await seamFor("one").verify(next, { precondition: fixture })).passed,
+        "the same sandbox failed",
+      )
+    })
+  })
+}
