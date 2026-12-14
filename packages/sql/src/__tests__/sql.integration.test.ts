@@ -205,6 +205,20 @@ for (const database of databases) {
       expect((await seam.verify(state)).failures).toEqual([])
     })
 
+    if (database.name === "mysql") {
+      test("a column mysql2 cannot read back is refused before anything is written", async () => {
+        await dialect.query("DROP TABLE IF EXISTS blog_odd", [])
+        await dialect.query(
+          "CREATE TABLE blog_odd (id INT PRIMARY KEY, `__proto__` VARCHAR(10) NULL)",
+          [],
+        )
+        const odd = sqlStore({ dialect, tables: await dialect.introspect(["blog_odd"]) })
+        await expect(odd.materialize("blog_odd", { id: 1 })).rejects.toThrow(/__proto__/)
+        expect(await sql("SELECT COUNT(*) AS n FROM blog_odd")).toEqual([{ n: "0" }]) // COUNT is a BIGINT, read as text
+        await dialect.query("DROP TABLE blog_odd", [])
+      })
+    }
+
     if (database.name === "postgres") {
       test("a constraint with the same name on another table is not part of the key", async () => {
         await dialect.query("DROP TABLE IF EXISTS blog_children, blog_parents", [])

@@ -93,6 +93,11 @@ export function mysqlDialect(options: MysqlOptions): Dialect {
         columns.length === 0
           ? `INSERT INTO ${quote(table.name)} () VALUES ()`
           : `INSERT INTO ${quote(table.name)} (${columns.map(quote).join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`
+      // mysql2 cannot read a result column named __proto__, so the row could
+      // not be read back: refuse the table before anything is written.
+      if (table.columns.some((c) => c.name === "__proto__")) {
+        throw new Error(`[seam-sql] ${table.name}: mysql2 cannot read a column named __proto__`)
+      }
       // MySQL reports only the auto-increment counter; any other omitted key
       // could not be read back, so it is refused before anything is written.
       const omitted = table.primaryKey.filter((name) => !Object.hasOwn(row, name))

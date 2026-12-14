@@ -738,9 +738,15 @@ export async function verify(
           Object.fromEntries(Object.entries(literal).filter(([field]) => field !== left)),
         )
     const nearby = relaxed.length > 0 ? await discover(store, resource, relaxed) : []
+    // A location index keeps the merge linear, in discovery order.
     const records = [...discovered]
+    const seen = new Set(records.map((r) => locationId(store, resource, locationOf(spec, r))))
     for (const record of nearby) {
-      if (!records.some((d) => sameLocation(d, record))) records.push(record)
+      const id = locationId(store, resource, locationOf(spec, record))
+      if (!seen.has(id)) {
+        seen.add(id)
+        records.push(record)
+      }
     }
     if (records.length === 0) {
       return [
