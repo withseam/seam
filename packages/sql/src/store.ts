@@ -42,10 +42,13 @@ export function sqlStore({ dialect, tables }: SqlStoreOptions): SqlStore {
     resources: Object.fromEntries(tables.map((table) => [table.name, resourceSpec(table)])),
     async materialize(resource, values) {
       const table = tableOf(resource)
-      const row: Row = {}
-      for (const [name, value] of Object.entries(values)) {
-        row[name] = dialect.toDriver(value, columnOf(table, name))
-      }
+      // Own properties only: a column named __proto__ stays a column.
+      const row: Row = Object.fromEntries(
+        Object.entries(values).map(([name, value]) => [
+          name,
+          dialect.toDriver(value, columnOf(table, name)),
+        ]),
+      )
       return read(table, await dialect.insert(table, row))
     },
     async discover(resource, filters: readonly Filter[]) {

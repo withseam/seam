@@ -93,23 +93,26 @@ export function mysqlDialect(options: MysqlOptions): Dialect {
         columns.length === 0
           ? `INSERT INTO ${quote(table.name)} () VALUES ()`
           : `INSERT INTO ${quote(table.name)} (${columns.map(quote).join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`
-      const [result] = await pool.query(sql, Object.values(row))
-      const key: Row = {}
-      for (const name of table.primaryKey) {
-        if (name in row) {
-          key[name] = row[name]
-          continue
-        }
+      // MySQL reports only the auto-increment counter; any other omitted key
+      // could not be read back, so it is refused before anything is written.
+      const omitted = table.primaryKey.filter((name) => !Object.hasOwn(row, name))
+      for (const name of omitted) {
         const column = table.columns.find((c) => c.name === name)!
-        // MySQL reports only the auto-increment counter; any other generated
-        // key cannot be read back, so such a table is refused.
         if (!column.autoIncrement || table.primaryKey.length !== 1) {
           throw new Error(
             `[seam-sql] MySQL cannot report the generated key ${table.name}.${name}; declare it in the entry`,
           )
         }
-        key[name] = String((result as { insertId: number | string }).insertId)
       }
+      const [result] = await pool.query(sql, Object.values(row))
+      const key: Row = Object.fromEntries(
+        table.primaryKey.map((name) => [
+          name,
+          Object.hasOwn(row, name)
+            ? row[name]
+            : String((result as { insertId: number | string }).insertId),
+        ]),
+      )
       const where = Object.keys(key)
         .map((name) => `${quote(name)} = ?`)
         .join(" AND ")
@@ -117,7 +120,12 @@ export function mysqlDialect(options: MysqlOptions): Dialect {
         `SELECT * FROM ${quote(table.name)} WHERE ${where}`,
         Object.values(key),
       )
-      return (rows as Row[])[0]!
+      const stored = (rows as Row[])[0]
+      if (!stored)
+        throw new Error(
+          `[seam-sql] the row written to ${table.name} cannot be read back by its key`,
+        )
+      return stored
     },
     toDriver(value: SeamValue, column) {
       if (column.type === "instant" && value instanceof Instant) {

@@ -10,7 +10,7 @@ const bytea = pg.customType<{ data: Buffer }>({ dataType: () => "bytea" })
 
 // The fixture schema of the SQL suite, written as Drizzle tables.
 const mysqlSchema = (() => {
-  const authors = my.mysqlTable("authors", {
+  const blog_authors = my.mysqlTable("blog_authors", {
     id: my.bigint("id", { mode: "bigint" }).autoincrement().primaryKey(),
     name: my.varchar("name", { length: 100 }).notNull(),
     balance: my.decimal("balance", { precision: 12, scale: 2 }).notNull().default("0"),
@@ -22,25 +22,25 @@ const mysqlSchema = (() => {
     big: my.bigint("big", { mode: "bigint" }),
     active: my.boolean("active").notNull().default(true),
   })
-  const posts = my.mysqlTable("posts", {
+  const blog_posts = my.mysqlTable("blog_posts", {
     id: my.int("id").autoincrement().primaryKey(),
     author_id: my
       .bigint("author_id", { mode: "bigint" })
       .notNull()
-      .references(() => authors.id),
+      .references(() => blog_authors.id),
     title: my.varchar("title", { length: 100 }).notNull(),
     status: my.varchar("status", { length: 20 }).notNull().default("draft"),
   })
-  const post_tags = my.mysqlTable(
-    "post_tags",
+  const blog_post_tags = my.mysqlTable(
+    "blog_post_tags",
     { post_id: my.int("post_id").notNull(), tag: my.varchar("tag", { length: 50 }).notNull() },
     (t) => [my.primaryKey({ columns: [t.post_id, t.tag] })],
   )
-  return [authors, posts, post_tags]
+  return [blog_authors, blog_posts, blog_post_tags]
 })()
 
 const pgSchema = (() => {
-  const authors = pg.pgTable("authors", {
+  const blog_authors = pg.pgTable("blog_authors", {
     id: pg.bigint("id", { mode: "bigint" }).generatedByDefaultAsIdentity().primaryKey(),
     name: pg.varchar("name", { length: 100 }).notNull(),
     balance: pg.numeric("balance", { precision: 12, scale: 2 }).notNull().default("0"),
@@ -55,21 +55,21 @@ const pgSchema = (() => {
     big: pg.bigint("big", { mode: "bigint" }),
     active: pg.boolean("active").notNull().default(true),
   })
-  const posts = pg.pgTable("posts", {
+  const blog_posts = pg.pgTable("blog_posts", {
     id: pg.integer("id").generatedByDefaultAsIdentity().primaryKey(),
     author_id: pg
       .bigint("author_id", { mode: "bigint" })
       .notNull()
-      .references(() => authors.id),
+      .references(() => blog_authors.id),
     title: pg.varchar("title", { length: 100 }).notNull(),
     status: pg.varchar("status", { length: 20 }).notNull().default("draft"),
   })
-  const post_tags = pg.pgTable(
-    "post_tags",
+  const blog_post_tags = pg.pgTable(
+    "blog_post_tags",
     { post_id: pg.integer("post_id").notNull(), tag: pg.varchar("tag", { length: 50 }).notNull() },
     (t) => [pg.primaryKey({ columns: [t.post_id, t.tag] })],
   )
-  return [authors, posts, post_tags]
+  return [blog_authors, blog_posts, blog_post_tags]
 })()
 
 const comparable = (tables: SqlTable[]) =>
@@ -102,7 +102,11 @@ for (const database of databases) {
     })
 
     test("Drizzle tables describe the database exactly as introspection does", async () => {
-      const introspected = await dialect.introspect(["authors", "posts", "post_tags"])
+      const introspected = await dialect.introspect([
+        "blog_authors",
+        "blog_posts",
+        "blog_post_tags",
+      ])
       expect(comparable(drizzleTables(schema))).toEqual(comparable(introspected))
     })
 
@@ -111,13 +115,13 @@ for (const database of databases) {
         stores: { db: sqlStore({ dialect, tables: drizzleTables(schema) }) },
       })
       const state = defineState("draft", (s) => {
-        s.entry("author", "db", "authors", { id: expr.generated(), name: "drizzle" })
-        s.entry("post", "db", "posts", {
+        s.entry("author", "db", "blog_authors", { id: expr.generated(), name: "drizzle" })
+        s.entry("post", "db", "blog_posts", {
           id: expr.generated(),
           author_id: expr.ref("author", "id"),
           title: "t",
         })
-        s.entry("tag", "db", "post_tags", { post_id: expr.ref("post", "id"), tag: "x" })
+        s.entry("tag", "db", "blog_post_tags", { post_id: expr.ref("post", "id"), tag: "x" })
       })
       await seam.setup(state)
       expect((await seam.verify(state)).failures).toEqual([])

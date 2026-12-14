@@ -124,25 +124,37 @@ function checkFieldType(
       `[seam] ${path}: ${resource} has no field "${field}" (fields: ${Object.keys(spec.fields).join(", ")})`,
     )
   }
+  checkExpr(env, declared.type, declared.nullable, expr, path, `${resource}.${field}`, entries)
+}
+
+const JSON_SCALARS = new Set<string>(["string", "number", "boolean"])
+
+/** A value of type `source` can be stored where `target` is expected. */
+function assignable(source: string, target: string): boolean {
+  return source === target || (target === "json" && (JSON_SCALARS.has(source) || source === "json"))
+}
+
+/** Checks an expression against a field type, descending into JSON structures. */
+function checkExpr(
+  env: RunEnvironment,
+  type: string,
+  nullable: boolean,
+  expr: Expr,
+  path: string,
+  where: string,
+  entries: ReadonlyMap<string, EntryDef>,
+): void {
   const wrong = (what: string) =>
-    new Error(
-      `[seam] ${path}: ${what}, but ${resource}.${field} holds ${declared.type}${declared.nullable ? " or null" : ""}`,
-    )
+    new Error(`[seam] ${path}: ${what}, but ${where} holds ${type}${nullable ? " or null" : ""}`)
   if (expr instanceof Literal) {
     const kind = valueKind(expr.value)
-    const ok =
-      kind === "null"
-        ? declared.nullable
-        : declared.type === "json"
-          ? jsonOnly(expr.value)
-          : kind === declared.type
+    const ok = kind === "null" ? nullable : type === "json" ? jsonOnly(expr.value) : kind === type
     if (!ok) {
-      const hint =
-        kind === "number" && declared.type === "bigint" ? ` (write ${String(expr.value)}n)` : ""
+      const hint = kind === "number" && type === "bigint" ? ` (write ${String(expr.value)}n)` : ""
       throw wrong(`the literal is a ${kind}${hint}`)
     }
   } else if (expr instanceof RuleExpr) {
-    if (expr.rule.valueType !== declared.type)
+    if (!assignable(expr.rule.valueType, type))
       throw wrong(`${expr.rule.id} produces ${expr.rule.valueType}`)
   } else if (expr instanceof RefExpr) {
     const target = entries.get(expr.entry)
@@ -153,14 +165,21 @@ function checkFieldType(
         `[seam] ${path}: ref("${expr.entry}", "${expr.field}"): ${target!.resource} has no field "${expr.field}"`,
       )
     }
-    if (targetType && targetType.type !== declared.type) {
+    if (targetType && !assignable(targetType.type, type)) {
       throw wrong(`ref("${expr.entry}", "${expr.field}") is ${targetType.type}`)
     }
-  } else if (
-    (expr instanceof ObjectExpr || expr instanceof ArrayExpr) &&
-    declared.type !== "json"
-  ) {
-    throw wrong("a structure is only allowed in a json field")
+  } else if (expr instanceof ObjectExpr || expr instanceof ArrayExpr) {
+    if (type !== "json") throw wrong("a structure is only allowed in a json field")
+    // Every leaf of a JSON structure must itself be JSON (null included).
+    if (expr instanceof ObjectExpr) {
+      for (const [key, item] of Object.entries(expr.fields)) {
+        checkExpr(env, "json", true, item, `${path}.${key}`, where, entries)
+      }
+    } else {
+      expr.items.forEach((item, i) =>
+        checkExpr(env, "json", true, item, `${path}[${i}]`, where, entries),
+      )
+    }
   }
 }
 

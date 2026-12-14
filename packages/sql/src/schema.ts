@@ -32,6 +32,13 @@ export function resourceSpec(table: SqlTable): ResourceSpec {
       `[seam-sql] table "${table.name}" has no primary key; Seam needs one to locate rows`,
     )
   }
+  for (const name of table.primaryKey) {
+    if (table.columns.find((c) => c.name === name)?.approximate) {
+      throw new Error(
+        `[seam-sql] ${table.name}.${name}: an approximate (single-precision) key cannot be read back reliably`,
+      )
+    }
+  }
   const precision = Object.fromEntries(
     table.columns.filter((c) => c.precision).map((c) => [c.name, c.precision!]),
   )

@@ -53,7 +53,8 @@ export function fromDriverValue(raw: unknown, column: SqlColumn, formats: TimeFo
       if (raw instanceof Uint8Array) return new Bytes(raw)
       throw fail()
     case "json":
-      return toSeamValue(typeof raw === "string" ? JSON.parse(raw) : raw, column.name)
+      // Both drivers decode JSON already: a string here is a JSON string.
+      return toSeamValue(raw, column.name)
     case "instant":
       if (typeof raw === "string") return formats.instant(raw)
       throw fail()

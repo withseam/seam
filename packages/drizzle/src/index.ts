@@ -13,7 +13,8 @@ type Engine = "mysql" | "postgres"
 
 /** Maps a column's SQL type, as Drizzle renders it, to a Seam field type. */
 function fieldType(sqlType: string, engine: Engine): SqlColumn["type"] {
-  const t = sqlType.toLowerCase()
+  // Modifiers that do not change the value's kind: "bigint unsigned", "int zerofill".
+  const t = sqlType.toLowerCase().replace(/\s+(unsigned|zerofill)\b/g, "")
   const base = t.replace(/\s*\(.*?\)/g, "").trim()
   if (engine === "mysql" && /^tinyint\(1\)$/.test(t)) return "boolean"
   switch (base) {
@@ -82,14 +83,17 @@ function column(c: Column, engine: Engine): SqlColumn {
     autoIncrement?: boolean
     generatedIdentity?: unknown
     generated?: unknown
+    default?: unknown
   }
-  const autoIncrement = meta.autoIncrement === true || /serial/i.test(sqlType)
+  const autoIncrement = meta.autoIncrement === true || /^(small|big)?serial$/i.test(sqlType.trim())
   return {
     name: c.name,
     type,
     nullable: !c.notNull,
+    // Only defaults the database applies: $defaultFn/$onUpdateFn run in the
+    // application, which Seam bypasses, so they do not make a column generated.
     generated:
-      c.hasDefault ||
+      meta.default !== undefined ||
       autoIncrement ||
       meta.generatedIdentity !== undefined ||
       meta.generated !== undefined,
@@ -123,6 +127,11 @@ export function drizzleTables(tables: readonly Table[]): SqlTable[] {
     const columns = Object.values(getTableColumns(table))
     const config =
       engine === "mysql" ? mysqlConfig(table as MySqlTable) : pgConfig(table as PgTable)
+    if (config.schema !== undefined) {
+      throw new Error(
+        `[seam-drizzle] ${getTableName(table)}: tables in an explicit schema ("${config.schema}") are not supported yet`,
+      )
+    }
     const composite = config.primaryKeys[0]?.columns.map((c) => c.name)
     const primaryKey = composite ?? columns.filter((c) => c.primary).map((c) => c.name)
     return {
