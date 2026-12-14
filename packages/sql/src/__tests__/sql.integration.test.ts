@@ -7,7 +7,7 @@ import {
   LocalDateTime,
   SetupError,
   createSeam,
-  defineState,
+  defineManifest,
   expr,
   rule,
   valueEquals,
@@ -48,7 +48,7 @@ for (const database of databases) {
       seam = createSeam({ stores: { db: store } })
     })
 
-    const blog = defineState("draft", (s) => {
+    const blog = defineManifest("draft", (s) => {
       s.entry("author", "db", "blog_authors", { id: expr.generated(), name: "alice" })
       s.entry("post", "db", "blog_posts", {
         id: expr.generated(),
@@ -148,22 +148,22 @@ for (const database of databases) {
         last_seen: new LocalDateTime("2026-06-01T10:00:00.125"),
         big: 9007199254740993n,
       }
-      const state = defineState("typed", (s) =>
+      const manifest = defineManifest("typed", (s) =>
         s.entry("author", "db", "blog_authors", { id: expr.generated(), name: "typed", ...values }),
       )
-      const fixture = await seam.setup(state)
+      const fixture = await seam.setup(manifest)
       for (const [field, value] of Object.entries(values)) {
         expect(valueEquals(fixture.entries.author!.fields[field]!.value, value), field).toBe(true)
       }
       expect(fixture.entries.author!.fields.balance!.value).toEqual(new Decimal("12.5"))
-      expect((await seam.verify(state)).failures).toEqual([])
+      expect((await seam.verify(manifest)).failures).toEqual([])
       // One different byte is a mismatch.
       await sql("UPDATE blog_authors SET avatar = ?", [Buffer.from([0xff, 0xfe, 0x00, 0x02])])
-      expect((await seam.verify(state)).failures.map((f) => f.path)).toEqual(["author.avatar"])
+      expect((await seam.verify(manifest)).failures.map((f) => f.path)).toEqual(["author.avatar"])
     })
 
     test("a database timestamp written by the application is in the window", async () => {
-      const state = defineState("stamped", (s) =>
+      const manifest = defineManifest("stamped", (s) =>
         s.entry("author", "db", "blog_authors", {
           id: expr.generated(),
           name: "t",
@@ -173,36 +173,36 @@ for (const database of databases) {
       const start = Instant.fromEpochMilliseconds(Date.now())
       await sql("INSERT INTO blog_authors (name) VALUES (?)", ["t"])
       const end = Instant.fromEpochMilliseconds(Date.now())
-      expect((await seam.verify(state, { window: { start, end } })).failures).toEqual([])
+      expect((await seam.verify(manifest, { window: { start, end } })).failures).toEqual([])
     })
 
     test("literals of another type are refused before any I/O", async () => {
-      const state = defineState("typed", (s) =>
+      const manifest = defineManifest("typed", (s) =>
         s.entry("author", "db", "blog_authors", { id: 1, name: "x" }),
       )
-      await expect(seam.verify(state)).rejects.toThrow(/the literal is a number \(write 1n\)/)
+      await expect(seam.verify(manifest)).rejects.toThrow(/the literal is a number \(write 1n\)/)
     })
 
     test("existing rows in a complete scope fail setup", async () => {
-      const state = defineState("s", (s) => {
+      const manifest = defineManifest("s", (s) => {
         s.entry("author", "db", "blog_authors", { id: 1n, name: "alice" })
         s.complete("db", "blog_authors", { name: "alice" })
       })
       await sql("INSERT INTO blog_authors (id, name) VALUES (?, ?)", ["2", "alice"])
-      await expect(seam.setup(state)).rejects.toBeInstanceOf(SetupError)
+      await expect(seam.setup(manifest)).rejects.toBeInstanceOf(SetupError)
     })
 
     test("a JSON string value is a string, not parsed again", async () => {
-      const state = defineState("j", (s) =>
+      const manifest = defineManifest("j", (s) =>
         s.entry("author", "db", "blog_authors", {
           id: expr.generated(),
           name: "j",
           profile: "hello",
         }),
       )
-      const fixture = await seam.setup(state)
+      const fixture = await seam.setup(manifest)
       expect(fixture.entries.author!.fields.profile!.value).toBe("hello")
-      expect((await seam.verify(state)).failures).toEqual([])
+      expect((await seam.verify(manifest)).failures).toEqual([])
     })
 
     if (database.name === "mysql") {
@@ -233,19 +233,19 @@ for (const database of databases) {
       })
 
       test("a database-generated UUID key is observed", async () => {
-        const state = defineState("e", (s) =>
+        const manifest = defineManifest("e", (s) =>
           s.entry("event", "db", "blog_events", { id: expr.generated(), kind: "signup" }),
         )
-        const fixture = await seam.setup(state)
+        const fixture = await seam.setup(manifest)
         expect(fixture.entries.event!.fields.id!.value).toMatch(/^[0-9a-f-]{36}$/)
-        expect((await seam.verify(state)).failures).toEqual([])
+        expect((await seam.verify(manifest)).failures).toEqual([])
       })
     } else {
       test("a generated key MySQL cannot report is refused", async () => {
-        const state = defineState("e", (s) =>
+        const manifest = defineManifest("e", (s) =>
           s.entry("event", "db", "blog_events", { id: expr.generated(), kind: "signup" }),
         )
-        await expect(seam.setup(state)).rejects.toThrow(/cannot report the generated key/)
+        await expect(seam.setup(manifest)).rejects.toThrow(/cannot report the generated key/)
         // Refused before the insert: nothing was written.
         expect(await sql("SELECT * FROM blog_events")).toEqual([])
       })

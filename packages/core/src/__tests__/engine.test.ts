@@ -2,14 +2,14 @@ import { describe, expect, test, vi } from "vitest"
 import {
   Instant,
   createSeam,
-  defineState,
+  defineManifest,
   expr,
   fixedClock,
   memoryStore,
   rule,
   seededRandom,
   type MemoryStore,
-  type State,
+  type Manifest,
 } from "../index.js"
 
 const resources = {
@@ -31,7 +31,7 @@ function world() {
 const kinds = (result: { failures: readonly { kind: string }[] }) =>
   result.failures.map((f) => f.kind).sort()
 
-const blog = defineState("draft", (s) => {
+const blog = defineManifest("draft", (s) => {
   s.entry("author", "db", "authors", { id: expr.generated(), name: "alice", token: rule.token() })
   s.entry("post", "db", "posts", {
     id: expr.generated(),
@@ -69,11 +69,13 @@ describe("setup and verification agree (round trip)", () => {
 
   test("a declared literal on a generated field is written and checked (#7)", async () => {
     const { db, seam } = world()
-    const state = defineState("s", (s) => s.entry("a", "db", "authors", { id: 42, name: "x" }))
-    await seam.setup(state)
+    const manifest = defineManifest("s", (s) =>
+      s.entry("a", "db", "authors", { id: 42, name: "x" }),
+    )
+    await seam.setup(manifest)
     expect(db.all("authors")[0]!.id).toBe(42)
     db.update("authors", {}, { id: 43 })
-    expect((await seam.verify(state)).passed).toBe(false)
+    expect((await seam.verify(manifest)).passed).toBe(false)
   })
 })
 
@@ -81,11 +83,11 @@ describe("identity (ADR 0004)", () => {
   test("one resource never satisfies two entries (#21)", async () => {
     const { db, seam } = world()
     db.insert("authors", { name: "alice" })
-    const state = defineState("s", (s) => {
+    const manifest = defineManifest("s", (s) => {
       s.entry("a", "db", "authors", { id: expr.generated(), name: "alice" })
       s.entry("b", "db", "authors", { id: expr.generated(), name: "alice" })
     })
-    const result = await seam.verify(state)
+    const result = await seam.verify(manifest)
     expect(result.passed).toBe(false)
     expect(kinds(result)).toEqual(["identity_conflict"])
   })
@@ -95,7 +97,7 @@ describe("identity (ADR 0004)", () => {
     const author = db.insert("authors", { name: "alice" })
     db.insert("posts", { author_id: author.id!, status: "draft" })
     db.insert("posts", { author_id: author.id!, status: "draft" })
-    const base = defineState("base", (s) => {
+    const base = defineManifest("base", (s) => {
       s.entry("author", "db", "authors", { id: expr.generated(), name: "alice" })
       for (const key of ["p1", "p2"]) {
         s.entry(key, "db", "posts", {
@@ -128,7 +130,7 @@ describe("identity (ADR 0004)", () => {
     const author = db.insert("authors", { name: "alice" })
     db.insert("posts", { author_id: author.id!, title: "t" })
     db.insert("posts", { author_id: author.id!, title: "t" })
-    const state = defineState("s", (s) => {
+    const manifest = defineManifest("s", (s) => {
       s.entry("author", "db", "authors", { id: expr.generated(), name: "alice" })
       s.entry("a", "db", "posts", { id: expr.generated(), title: "t" })
       s.entry("b", "db", "posts", { id: expr.generated(), title: "t" })
@@ -138,7 +140,7 @@ describe("identity (ADR 0004)", () => {
         author_id: expr.ref("author", "id"),
       })
     })
-    const result = await seam.verify(state)
+    const result = await seam.verify(manifest)
     expect(result.passed).toBe(false)
   })
 
@@ -148,12 +150,12 @@ describe("identity (ADR 0004)", () => {
     const bob = db.insert("authors", { name: "bob" })
     db.insert("posts", { author_id: alice.id!, title: "hello" })
     db.insert("posts", { author_id: bob.id!, title: "hello" })
-    const state = defineState("s", (s) => {
+    const manifest = defineManifest("s", (s) => {
       s.entry("alice", "db", "authors", { id: expr.generated(), name: "alice" })
       s.entry("anyPost", "db", "posts", { id: expr.generated(), title: "hello" })
       s.complete("db", "posts", { author_id: expr.ref("alice", "id") })
     })
-    const result = await seam.verify(state)
+    const result = await seam.verify(manifest)
     expect(result.failures).toEqual([])
     expect(result.snapshot.entries.anyPost).toMatchObject({
       outcome: "verified",
@@ -163,29 +165,29 @@ describe("identity (ADR 0004)", () => {
 
   test("a complete scope detects an extra resource even when every key is known (#20)", async () => {
     const { db, seam } = world()
-    const state = defineState("s", (s) => {
+    const manifest = defineManifest("s", (s) => {
       s.entry("author", "db", "authors", { id: 1, name: "alice" })
       s.entry("post", "db", "posts", { id: 10, author_id: 1 })
       s.complete("db", "posts", { author_id: 1 })
     })
-    await seam.setup(state)
-    expect((await seam.verify(state)).passed).toBe(true)
+    await seam.setup(manifest)
+    expect((await seam.verify(manifest)).passed).toBe(true)
     db.insert("posts", { id: 11, author_id: 1 })
-    const result = await seam.verify(state)
+    const result = await seam.verify(manifest)
     expect(kinds(result)).toEqual(["unexpected"])
   })
 
   test("an empty complete scope requires that no resource matches", async () => {
     const { db, seam } = world()
-    const state = defineState("s", (s) => s.complete("db", "posts", { author_id: 1 }))
-    expect((await seam.verify(state)).passed).toBe(true)
+    const manifest = defineManifest("s", (s) => s.complete("db", "posts", { author_id: 1 }))
+    expect((await seam.verify(manifest)).passed).toBe(true)
     db.insert("posts", { author_id: 1 })
-    expect(kinds(await seam.verify(state))).toEqual(["unexpected"])
+    expect(kinds(await seam.verify(manifest))).toEqual(["unexpected"])
   })
 
   test("the verdict does not depend on declaration order", async () => {
     const build = (order: string[]) =>
-      defineState("s", (s) => {
+      defineManifest("s", (s) => {
         const defs: Record<string, () => void> = {
           author: () => s.entry("author", "db", "authors", { id: expr.generated(), name: "alice" }),
           a: () => s.entry("a", "db", "posts", { id: expr.generated(), title: "t" }),
@@ -224,7 +226,7 @@ describe("identity (ADR 0004)", () => {
 
 describe("observations and preconditions (ADR 0005)", () => {
   const chain = () => {
-    const root = defineState("root", (s) => {
+    const root = defineManifest("root", (s) => {
       s.entry("author", "db", "authors", {
         id: expr.generated(),
         name: "alice",
@@ -268,7 +270,7 @@ describe("observations and preconditions (ADR 0005)", () => {
     )
     await expect(
       seam.verify(
-        defineState("other", () => {}),
+        defineManifest("other", () => {}),
         { precondition: fixture },
       ),
     ).rejects.toThrow(/lineage/)
@@ -305,7 +307,7 @@ describe("observations and preconditions (ADR 0005)", () => {
 
   test("a skipped entry's resource is reserved: a new entry cannot claim it", async () => {
     const { seam } = world()
-    const root = defineState("root", (s) =>
+    const root = defineManifest("root", (s) =>
       s.entry("a", "db", "authors", { id: expr.generated(), name: "alice" }),
     )
     const next = root.extend("next", (s) =>
@@ -322,7 +324,7 @@ describe("observations and preconditions (ADR 0005)", () => {
     const { db, seam } = world()
     db.insert("authors", { name: "alice" })
     db.insert("authors", { name: "alice" })
-    const root = defineState("root", (s) => {
+    const root = defineManifest("root", (s) => {
       s.entry("a", "db", "authors", { id: expr.generated(), name: "alice" })
       s.entry("b", "db", "authors", { id: expr.generated(), name: "alice" })
     })
@@ -340,7 +342,7 @@ describe("observations and preconditions (ADR 0005)", () => {
 
   test("a removed entry must be gone", async () => {
     const { db, seam } = world()
-    const root = defineState("root", (s) =>
+    const root = defineManifest("root", (s) =>
       s.entry("a", "db", "authors", { id: expr.generated(), name: "alice" }),
     )
     const gone = root.extend("gone", (s) => s.remove("a"))
@@ -354,21 +356,21 @@ describe("observations and preconditions (ADR 0005)", () => {
 
   test("an absence constraint fails when a resource matches", async () => {
     const { db, seam } = world()
-    const state = defineState("s", (s) => s.absent("db", "posts", { status: "deleted" }))
-    expect((await seam.verify(state)).passed).toBe(true)
+    const manifest = defineManifest("s", (s) => s.absent("db", "posts", { status: "deleted" }))
+    expect((await seam.verify(manifest)).passed).toBe(true)
     db.insert("posts", { status: "deleted" })
-    expect(kinds(await seam.verify(state))).toEqual(["unexpected"])
+    expect(kinds(await seam.verify(manifest))).toEqual(["unexpected"])
   })
 
   test("a store value shaped like an expression resolves through ref() as data", async () => {
     const { db, seam } = world()
     db.insert("authors", { name: "alice", meta: { kind: "ref", key: "x", column: "y" } })
     db.insert("posts", { meta: { kind: "ref", key: "x", column: "y" } })
-    const state = defineState("s", (s) => {
+    const manifest = defineManifest("s", (s) => {
       s.entry("a", "db", "authors", { id: expr.generated(), name: "alice" })
       s.entry("p", "db", "posts", { id: expr.generated(), meta: expr.ref("a", "meta") })
     })
-    expect((await seam.verify(state)).failures).toEqual([])
+    expect((await seam.verify(manifest)).failures).toEqual([])
   })
 })
 
@@ -376,10 +378,10 @@ describe("configuration errors come before any I/O", () => {
   test("a rule that judges time needs a window", async () => {
     const { db, seam } = world()
     const discover = vi.spyOn(db, "discover")
-    const state = defineState("s", (s) =>
+    const manifest = defineManifest("s", (s) =>
       s.entry("a", "db", "authors", { id: expr.generated(), at: rule.instantInWindow() }),
     )
-    await expect(seam.verify(state)).rejects.toThrow(/judges time/)
+    await expect(seam.verify(manifest)).rejects.toThrow(/judges time/)
     expect(discover).not.toHaveBeenCalled()
   })
 
@@ -387,17 +389,21 @@ describe("configuration errors come before any I/O", () => {
     const { seam } = world()
     await expect(
       seam.setup(
-        defineState("s", (s) => s.entry("a", "db", "authors", { id: 1, name: rule.matches(/a/) })),
+        defineManifest("s", (s) =>
+          s.entry("a", "db", "authors", { id: 1, name: rule.matches(/a/) }),
+        ),
       ),
     ).rejects.toThrow(/assertion-only/)
     await expect(
       seam.setup(
-        defineState("s", (s) => s.entry("a", "db", "authors", { id: 1, name: expr.generated() })),
+        defineManifest("s", (s) =>
+          s.entry("a", "db", "authors", { id: 1, name: expr.generated() }),
+        ),
       ),
     ).rejects.toThrow(/generated\(\) needs a field the store generates/)
     await expect(
       seam.setup(
-        defineState("s", (s) => {
+        defineManifest("s", (s) => {
           s.entry("a", "db", "authors", { id: 1 })
           s.entry("b", "db", "posts", { id: 2, author: expr.ref("a", "missing") })
         }),
@@ -407,12 +413,12 @@ describe("configuration errors come before any I/O", () => {
 
   test("definitions reject refs to unknown entries and entries nothing can locate", () => {
     expect(() =>
-      defineState("s", (s) =>
+      defineManifest("s", (s) =>
         s.entry("b", "db", "posts", { id: 1, author_id: expr.ref("nobody", "id") }),
       ),
     ).toThrow(/targets no entry/)
     expect(() =>
-      defineState("s", (s) => s.entry("b", "db", "posts", { id: expr.generated() })),
+      defineManifest("s", (s) => s.entry("b", "db", "posts", { id: expr.generated() })),
     ).toThrow(/nothing can locate/)
   })
 })
@@ -426,4 +432,4 @@ test("instances are isolated", async () => {
   expect((await two.seam.verify(blog)).passed).toBe(false)
 })
 
-void (null as unknown as State | MemoryStore)
+void (null as unknown as Manifest | MemoryStore)

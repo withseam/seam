@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest"
-import { createSeam, defineState, expr, memoryStore, rule } from "../index.js"
+import { createSeam, defineManifest, expr, memoryStore, rule } from "../index.js"
 
 const db = () =>
   memoryStore({
@@ -18,7 +18,7 @@ describe("field types are checked when binding (JSON included)", () => {
   test("a json field accepts JSON-compatible rules, references and structures", async () => {
     const store = db()
     const seam = createSeam({ stores: { db: store } })
-    const state = defineState("s", (s) => {
+    const manifest = defineManifest("s", (s) => {
       s.entry("a", "db", "docs", { id: expr.generated(), title: "t", payload: rule.token() })
       s.entry("b", "db", "docs", {
         id: expr.generated(),
@@ -35,19 +35,19 @@ describe("field types are checked when binding (JSON included)", () => {
         }),
       })
     })
-    await expect(seam.setup(state)).resolves.toMatchObject({ passed: true })
+    await expect(seam.setup(manifest)).resolves.toMatchObject({ passed: true })
   })
 
   test("a non-JSON value nested in a json structure is refused before any write", async () => {
     const store = db()
     const seam = createSeam({ stores: { db: store } })
-    const state = defineState("s", (s) => {
+    const manifest = defineManifest("s", (s) => {
       s.entry("a", "db", "docs", { id: 1, title: "first" })
       s.entry("b", "db", "docs", { id: 2, title: "second", payload: expr.object({ nested: 1n }) })
     })
-    await expect(seam.setup(state)).rejects.toThrow(/b.payload.nested: the literal is a bigint/)
+    await expect(seam.setup(manifest)).rejects.toThrow(/b.payload.nested: the literal is a bigint/)
     expect(store.all("docs")).toEqual([])
-    const arrays = defineState("s", (s) =>
+    const arrays = defineManifest("s", (s) =>
       s.entry("a", "db", "docs", { id: 1, title: "t", payload: expr.array([1n]) }),
     )
     await expect(seam.verify(arrays)).rejects.toThrow(/a.payload\[0\]/)

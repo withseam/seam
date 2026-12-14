@@ -25,20 +25,19 @@ ORMs, emulators and mock servers. The core depends on none of them.
 
 ## 2. Vocabulary
 
-| Term               | Meaning                                                                                       |
-| ------------------ | --------------------------------------------------------------------------------------------- |
-| **Seam**           | The state boundary between two scenarios.                                                     |
-| **State contract** | What must hold at a seam.                                                                     |
-| **State manifest** | The declaration of a state contract: entries, constraints, scopes.                            |
-| **State**          | A named manifest. States compose: a state is its parent plus a delta.                         |
-| **Entry**          | One declared resource (a row, an object, a document, a message) in a store.                   |
-| **Expression**     | A declared cell: a literal, a value rule, a reference, a generated value.                     |
-| **Value**          | Concrete data (`SeamValue`): what stores hold and what observations contain.                  |
-| **Fixture**        | The concrete state produced by setting up a manifest.                                         |
-| **Observation**    | A value obtained at run time (written by setup or read by verification), with its provenance. |
-| **Run**            | One `setup` or `verify` call. Observations belong to a run and form its snapshot.             |
-| **Store**          | An adapter instance bound to a Seam instance under a name.                                    |
-| **Resource type**  | A kind of resource in a store (a table, a bucket, a collection, a mailbox).                   |
+| Term               | Meaning                                                                                                                                                                                                            |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Seam**           | The state boundary between two scenarios.                                                                                                                                                                          |
+| **State contract** | What must hold at a seam.                                                                                                                                                                                          |
+| **Manifest**       | A state manifest: the declaration of a state contract (entries, constraints, scopes). It is not state itself. Manifests are named and compose: a manifest is its parent plus a delta (`defineManifest`, `extend`). |
+| **Entry**          | One declared resource (a row, an object, a document, a message) in a store.                                                                                                                                        |
+| **Expression**     | A declared cell: a literal, a value rule, a reference, a generated value.                                                                                                                                          |
+| **Value**          | Concrete data (`SeamValue`): what stores hold and what observations contain.                                                                                                                                       |
+| **Fixture**        | The concrete state produced by setting up a manifest.                                                                                                                                                              |
+| **Observation**    | A value obtained at run time (written by setup or read by verification), with its provenance.                                                                                                                      |
+| **Run**            | One `setup` or `verify` call. Observations belong to a run and form its snapshot.                                                                                                                                  |
+| **Store**          | An adapter instance bound to a Seam instance under a name.                                                                                                                                                         |
+| **Resource type**  | A kind of resource in a store (a table, a bucket, a collection, a mailbox).                                                                                                                                        |
 
 ## 3. Guarantees and non-guarantees
 
@@ -82,7 +81,7 @@ Seam does **not** guarantee:
 
 ```
              ┌──────────────────────────── seam-core ───────────────────────────┐
- manifest ──▶│ DSL ─▶ IR (states, entries, expressions, scopes, absences)       │
+ manifest ──▶│ DSL ─▶ IR (manifests, entries, expressions, scopes, absences)    │
   builders   │          │                                                       │
              │          ▼                                                       │
              │   Planner: dependency graph (refs) ─▶ strata                     │
@@ -141,7 +140,7 @@ shape. Seam separates them by type (ADR 0001).
 
 ### Composition
 
-A state is `parent + delta`. A delta can add entries, override fields of
+A manifest is `parent + delta`. A delta can add entries, override fields of
 inherited entries, **remove** inherited entries, and add constraints (absence,
 complete scopes). The normalized IR keeps, for every field, the layer that
 wrote it. That origin drives the inheritance rule in §9 and delta-depth
@@ -308,19 +307,19 @@ Both evaluate the same IR. Their consistency is a tested property.
 A reference to a value that is not available after its target was materialized
 is an error. It is never silently omitted.
 
-4. Setup ends by **verifying the same state** against what it wrote, with the
+4. Setup ends by **verifying the same manifest** against what it wrote, with the
    window `[now, now]`. Rules sample with each field's store precision. A store
    that kept a different value, or existing data inside a complete scope or
    matching an absence constraint, fails setup with a `SetupError`. Setup and
-   verification therefore cannot disagree about what a state means.
+   verification therefore cannot disagree about what a manifest means.
 
 **Verification**:
 
-- The **new layers** are every layer after the precondition's state, up to
-  and including the verified state. Without a precondition, every layer is
+- The **new layers** are every layer after the precondition's manifest, up to
+  and including the verified manifest. Without a precondition, every layer is
   new.
 - A field written by a new layer is checked against its expression.
-- A field written at or above the precondition's state is checked against the
+- A field written at or above the precondition's manifest is checked against the
   precondition's observation of it when there is one, and otherwise against
   its expression. A new layer always wins, so an old observation can never
   hide a newer expectation.
@@ -341,11 +340,11 @@ removal cannot be checked, and verification refuses it instead of passing.
 - it is a snapshot of a run that passed;
 - it was observed in the same sandbox;
 - it has the same lineage;
-- its state is the verified state itself or one of its ancestors, matched by
-  the states' unique ids, never by name.
+- its manifest is the verified manifest itself or one of its ancestors, matched
+  by the manifests' unique ids, never by name.
 
 A sibling's snapshot is rejected: it may hold observations of a contract the
-verified state does not inherit. When the precondition's state is an ancestor
+verified manifest does not inherit. When the precondition's manifest is an ancestor
 further up than the parent, the intermediate layers are new layers, so their
 changes are verified under every depth.
 
@@ -357,9 +356,9 @@ A snapshot is the only thing that crosses from one run to the next (ADR 0005):
 interface Snapshot {
   runId: string
   passed: boolean
-  lineage: LineageId // the state family (root manifest identity)
-  state: string // the state's name, for people
-  stateId: string // the state's unique id, used to check preconditions
+  lineage: LineageId // the manifest family (root manifest identity)
+  manifest: string // the manifest's name, for people
+  manifestId: string // the manifest's unique id, used to check preconditions
   sandbox: string // the sandbox the run observed
   entries: Record<EntryKey, EntryObservation>
 }
@@ -377,7 +376,7 @@ interface EntryObservation {
 - An entry skipped by a policy keeps its earlier outcome and `run`. The run's
   report lists it as skipped. Skipping is never an outcome of its own, so a
   later run can always tell a skipped verified entry from an unbound one.
-- `verify(state, { precondition })` validates the precondition (§9). A failed
+- `verify(manifest, { precondition })` validates the precondition (§9). A failed
   run's snapshot is returned for diagnosis, but it is never accepted as a
   precondition. Refs to unbound entries fail explicitly in any later run.
 - Snapshots are immutable values. Run-local mutable state lives in the run
@@ -427,7 +426,7 @@ interface StoreAdapter<Types extends ResourceTypes> {
     signing in.
   - They never appear in observations.
   - Only a literal can be written to one.
-  - A store that declares one without `checkSecret` is refused when the state
+  - A store that declares one without `checkSecret` is refused when the manifest
     is bound.
 - **Capabilities** are declared per resource type: `setup`, `discover`,
   `generatedKeys`, `completeness`, `absence`, `cleanup`, `eventWindow`. Using a
@@ -450,8 +449,8 @@ const seam = createSeam({
   stores: { db: sql({ dialect: mysql(pool), schema: drizzleSchema(schema) }), mail: mailpit({ … }) },
   clock, random,          // optional; defaults are explicit objects, not globals
 })
-const fixture = await seam.setup(states.draft)
-const result = await seam.verify(states.submitted, { precondition: fixture, window })
+const fixture = await seam.setup(manifests.draft)
+const result = await seam.verify(manifests.submitted, { precondition: fixture, window })
 ```
 
 Each run gets its own observations, failures and reference time. What an

@@ -13,3 +13,4 @@ ADRs are not edited after acceptance; a later ADR supersedes an earlier one.
 | [0006](0006-adapter-protocol-and-instances.md) | Adapters do I/O and normalization only; instances replace registries     |
 | [0007](0007-type-checking-cost.md)             | Type-checking cost is a design constraint                                |
 | [0008](0008-repository-and-packages.md)        | Rename to Seam, no backward compatibility, packages split by dependency  |
+| [0009](0009-manifest-naming.md)                | The declaration is a Manifest; state means real state                    |

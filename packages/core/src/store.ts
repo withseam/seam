@@ -18,7 +18,7 @@ export interface ResourceSpec {
   readonly precision?: Readonly<Record<string, TimePrecision>>
   /**
    * The resource's fields and their value types, when the store knows them.
-   * With fields declared, binding a state rejects unknown fields and
+   * With fields declared, binding a manifest rejects unknown fields and
    * literals, rules or references of another type, before any I/O.
    */
   readonly fields?: Readonly<Record<string, FieldSpec>>

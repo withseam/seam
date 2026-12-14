@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, test } from "vitest"
 import {
   Bytes,
   createSeam,
-  defineState,
+  defineManifest,
   expr,
   memoryStore,
   type Seam,
@@ -43,7 +43,7 @@ describe.skipIf(!url)("GCS adapter", () => {
     })
   })
 
-  const uploaded = defineState("uploaded", (s) => {
+  const uploaded = defineManifest("uploaded", (s) => {
     s.entry("user", "db", "users", { id: expr.generated(), name: "alice" })
     s.entry("avatar", "gcs", "objects", {
       bucket,
@@ -101,10 +101,10 @@ describe.skipIf(!url)("GCS adapter", () => {
   })
 
   test("an object entry without a bucket is refused, never scanned silently", async () => {
-    const state = defineState("s", (s) =>
+    const manifest = defineManifest("s", (s) =>
       s.entry("o", "gcs", "objects", { name: "x", content: text("x") }),
     )
-    await expect(seam.verify(state)).rejects.toThrow(/must declare its bucket/)
+    await expect(seam.verify(manifest)).rejects.toThrow(/must declare its bucket/)
   })
 })
 
