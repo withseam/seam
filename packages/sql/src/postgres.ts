@@ -1,0 +1,143 @@
+/**
+ * The PostgreSQL dialect (pg). The pool's own type parsers return BIGINT,
+ * NUMERIC and time types as text (no global parser is changed), and every
+ * session runs in UTC.
+ */
+
+import pg from "pg"
+import { Instant, type SeamValue } from "seam-core"
+import { assertIdentifier, type Dialect, type Row } from "./dialect.js"
+import { fractionalPrecision, type SqlColumn, type SqlTable } from "./schema.js"
+import { fromDriverValue, toDriverValue } from "./values.js"
+
+export interface PostgresOptions {
+  readonly connectionString: string
+  readonly max?: number
+}
+
+// int8, numeric, timestamp, timestamptz, date: keep the text.
+const AS_TEXT = new Set([20, 1700, 1114, 1184, 1082])
+
+const formats = {
+  // timestamptz text in a UTC session: "YYYY-MM-DD HH:MM:SS[.ffffff]+00".
+  instant(text: string) {
+    const iso = text.replace(" ", "T").replace(/([+-]\d{2})$/, "$1:00")
+    return Instant.parse(iso)
+  },
+}
+
+function columnType(udt: string): SqlColumn["type"] {
+  switch (udt) {
+    case "int2":
+    case "int4":
+    case "float4":
+    case "float8":
+      return "number"
+    case "int8":
+      return "bigint"
+    case "numeric":
+      return "decimal"
+    case "text":
+    case "varchar":
+    case "bpchar":
+    case "uuid":
+    case "citext":
+      return "string"
+    case "bool":
+      return "boolean"
+    case "bytea":
+      return "bytes"
+    case "json":
+    case "jsonb":
+      return "json"
+    case "timestamp":
+      return "localDateTime"
+    case "timestamptz":
+      return "instant"
+    case "date":
+      return "localDate"
+    default:
+      throw new Error(`[seam-sql] PostgreSQL type "${udt}" is not supported yet`)
+  }
+}
+
+export function postgresDialect(options: PostgresOptions): Dialect {
+  const pool = new pg.Pool({
+    connectionString: options.connectionString,
+    max: options.max ?? 4,
+    options: "-c TimeZone=UTC",
+    types: {
+      getTypeParser: ((oid: number, format?: "text" | "binary") =>
+        AS_TEXT.has(oid)
+          ? (text: string) => text
+          : pg.types.getTypeParser(oid, format)) as typeof pg.types.getTypeParser,
+    },
+  })
+  const quote = (identifier: string) => `"${assertIdentifier(identifier)}"`
+  const query = async (sql: string, params: readonly unknown[]): Promise<Row[]> =>
+    (await pool.query(sql, params as unknown[])).rows as Row[]
+
+  return {
+    name: "postgres",
+    quote,
+    placeholder: (index) => `$${index}`,
+    query,
+    async insert(table, row) {
+      const columns = Object.keys(row)
+      const sql =
+        columns.length === 0
+          ? `INSERT INTO ${quote(table.name)} DEFAULT VALUES RETURNING *`
+          : `INSERT INTO ${quote(table.name)} (${columns.map(quote).join(", ")}) VALUES (${columns.map((_, i) => `$${i + 1}`).join(", ")}) RETURNING *`
+      return (await query(sql, Object.values(row)))[0]!
+    },
+    toDriver(value: SeamValue, column) {
+      if (column.type === "instant" && value instanceof Instant) return value.toString()
+      return toDriverValue(value, column)
+    },
+    fromDriver: (raw, column) => fromDriverValue(raw, column, formats),
+    async introspect(tables) {
+      if (tables.length === 0) return []
+      const columns = await query(
+        `SELECT table_name AS t, column_name AS c, udt_name AS udt, is_nullable AS n, column_default AS d,
+                is_identity AS ident, is_generated AS gen, datetime_precision AS p
+           FROM information_schema.columns
+          WHERE table_schema = current_schema() AND table_name = ANY($1)
+          ORDER BY table_name, ordinal_position`,
+        [tables],
+      )
+      const keys = await query(
+        `SELECT tc.table_name AS t, kcu.column_name AS c
+           FROM information_schema.table_constraints tc
+           JOIN information_schema.key_column_usage kcu
+             ON tc.constraint_name = kcu.constraint_name AND tc.table_schema = kcu.table_schema
+          WHERE tc.constraint_type = 'PRIMARY KEY' AND tc.table_schema = current_schema()
+            AND tc.table_name = ANY($1)
+          ORDER BY kcu.ordinal_position`,
+        [tables],
+      )
+      return tables.map((name): SqlTable => {
+        const own = columns.filter((c) => c.t === name)
+        if (own.length === 0)
+          throw new Error(`[seam-sql] PostgreSQL table "${name}" does not exist`)
+        return {
+          name,
+          primaryKey: keys.filter((k) => k.t === name).map((k) => String(k.c)),
+          columns: own.map((c): SqlColumn => {
+            const type = columnType(String(c.udt))
+            return {
+              name: String(c.c),
+              type,
+              nullable: c.n === "YES",
+              generated: c.ident === "YES" || c.gen === "ALWAYS" || c.d !== null,
+              approximate: String(c.udt) === "float4",
+              ...(type === "instant" || type === "localDateTime"
+                ? { precision: fractionalPrecision(Number(c.p ?? 6), "round") }
+                : {}),
+            }
+          }),
+        }
+      })
+    },
+    close: () => pool.end(),
+  }
+}

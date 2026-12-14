@@ -1,0 +1,80 @@
+/**
+ * The relational store adapter: one implementation for every dialect and
+ * every schema source. It writes and reads rows and maps values; the core
+ * evaluates everything else.
+ */
+
+import type { Filter, Record_, StoreAdapter } from "seam-core"
+import type { Dialect, Row } from "./dialect.js"
+import { resourceSpec, type SqlColumn, type SqlTable } from "./schema.js"
+
+export interface SqlStoreOptions {
+  readonly dialect: Dialect
+  readonly tables: readonly SqlTable[]
+}
+
+export interface SqlStore extends StoreAdapter {
+  readonly dialect: Dialect
+}
+
+/** Whether SQL equality on the column is Seam equality; otherwise the core checks it alone. */
+const pushable = (column: SqlColumn) => column.type !== "json" && !column.approximate
+
+export function sqlStore({ dialect, tables }: SqlStoreOptions): SqlStore {
+  const byName = new Map(tables.map((table) => [table.name, table]))
+  const tableOf = (name: string) => {
+    const table = byName.get(name)
+    if (!table) throw new Error(`[seam-sql] unknown table "${name}"`)
+    return table
+  }
+  const columnOf = (table: SqlTable, name: string) => {
+    const column = table.columns.find((c) => c.name === name)
+    if (!column) throw new Error(`[seam-sql] ${table.name} has no column "${name}"`)
+    return column
+  }
+  const read = (table: SqlTable, row: Row): Record_ =>
+    Object.freeze(
+      Object.fromEntries(table.columns.map((c) => [c.name, dialect.fromDriver(row[c.name], c)])),
+    )
+
+  return {
+    dialect,
+    resources: Object.fromEntries(tables.map((table) => [table.name, resourceSpec(table)])),
+    async materialize(resource, values) {
+      const table = tableOf(resource)
+      const row: Row = {}
+      for (const [name, value] of Object.entries(values)) {
+        row[name] = dialect.toDriver(value, columnOf(table, name))
+      }
+      return read(table, await dialect.insert(table, row))
+    },
+    async discover(resource, filters: readonly Filter[]) {
+      const table = tableOf(resource)
+      const params: unknown[] = []
+      const clauses: string[] = []
+      let scan = filters.length === 0
+      for (const filter of filters) {
+        const terms: string[] = []
+        for (const [name, value] of Object.entries(filter)) {
+          const column = columnOf(table, name)
+          // Dropping a term returns more rows, never fewer: always safe.
+          if (!pushable(column)) continue
+          if (value === null) {
+            terms.push(`${dialect.quote(name)} IS NULL`)
+            continue
+          }
+          params.push(dialect.toDriver(value, column))
+          terms.push(`${dialect.quote(name)} = ${dialect.placeholder(params.length)}`)
+        }
+        if (terms.length === 0) scan = true
+        clauses.push(terms.join(" AND "))
+      }
+      const where = scan ? "" : ` WHERE ${clauses.map((c) => `(${c})`).join(" OR ")}`
+      const rows = await dialect.query(
+        `SELECT * FROM ${dialect.quote(table.name)}${where}`,
+        scan ? [] : params,
+      )
+      return rows.map((row) => read(table, row))
+    },
+  }
+}

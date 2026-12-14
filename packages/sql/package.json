@@ -1,0 +1,28 @@
+{
+  "name": "seam-sql",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Seam store adapter for relational databases, with MySQL and PostgreSQL dialects.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./mysql": "./src/mysql.ts",
+    "./postgres": "./src/postgres.ts"
+  },
+  "dependencies": {
+    "seam-core": "workspace:*"
+  },
+  "peerDependencies": {
+    "mysql2": "^3",
+    "pg": "^8"
+  },
+  "peerDependenciesMeta": {
+    "mysql2": {
+      "optional": true
+    },
+    "pg": {
+      "optional": true
+    }
+  }
+}
