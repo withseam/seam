@@ -25,7 +25,15 @@ import {
 } from "./snapshot.js"
 import type { EntryDef, State } from "./state.js"
 import type { Filter, Record_, ResourceSpec, StoreAdapter } from "./store.js"
-import { formatValue, valueEquals, valueKind, type SeamObject, type SeamValue } from "./values.js"
+import {
+  formatValue,
+  toSeamValue,
+  valueEquals,
+  valueKind,
+  type Instant,
+  type SeamObject,
+  type SeamValue,
+} from "./values.js"
 
 export interface RunEnvironment {
   /** The sandbox the stores belong to. Snapshots never cross sandboxes. */
@@ -76,6 +84,7 @@ function bind(env: RunEnvironment, state: State): void {
   ]) {
     const spec = specOf(env, entry)
     for (const [field, def] of entry.fields) {
+      rejectNestedGenerated(def.expr, `${entry.key}.${field}`, true)
       if (def.expr instanceof GeneratedExpr && !(spec.generated ?? []).includes(field)) {
         throw new Error(
           `[seam] ${entry.key}.${field}: generated() needs a field the store generates (${entry.resource} generates: ${(spec.generated ?? []).join(", ") || "none"})`,
@@ -84,6 +93,19 @@ function bind(env: RunEnvironment, state: State): void {
     }
   }
   for (const constraint of state.constraints) specOf(env, constraint)
+}
+
+/** generated() names a whole field the store assigns; it never appears inside a structure. */
+function rejectNestedGenerated(expr: Expr, path: string, topLevel: boolean): void {
+  if (expr instanceof GeneratedExpr && !topLevel) {
+    throw new Error(`[seam] ${path}: generated() is only allowed for a whole field`)
+  }
+  if (expr instanceof ObjectExpr) {
+    for (const [key, item] of Object.entries(expr.fields))
+      rejectNestedGenerated(item, `${path}.${key}`, false)
+  }
+  if (expr instanceof ArrayExpr)
+    expr.items.forEach((item, i) => rejectNestedGenerated(item, `${path}[${i}]`, false))
 }
 
 /** Reference strata: an entry comes after everything it references. */
@@ -120,7 +142,7 @@ function locationOf(spec: ResourceSpec, record: Record_): Record_ {
 }
 
 function locationId(store: string, resource: string, location: Record_): string {
-  return `${store}/${resource}/${formatValue(location as SeamObject)}`
+  return JSON.stringify([store, resource, formatValue(location as SeamObject)])
 }
 
 function runId(): string {
@@ -132,13 +154,51 @@ function runId(): string {
 
 const OMIT = Symbol("omit")
 
+/** Own-property read: an inherited property never stands in for a missing one. */
+function own<T>(record: Readonly<Record<string, T>> | undefined, key: string): T | undefined {
+  return record !== undefined && Object.hasOwn(record, key) ? record[key] : undefined
+}
+
+/** Every rule setup will meet can be sampled; checked before the first write. */
+function assertSampleable(expr: Expr, path: string): void {
+  if (expr instanceof RuleExpr && !expr.rule.sample) {
+    throw new Error(`[seam] setup ${path}: ${expr.rule.id} is assertion-only and cannot be set up`)
+  }
+  if (expr instanceof ObjectExpr) {
+    for (const [key, item] of Object.entries(expr.fields)) assertSampleable(item, `${path}.${key}`)
+  }
+  if (expr instanceof ArrayExpr)
+    expr.items.forEach((item, i) => assertSampleable(item, `${path}[${i}]`))
+}
+
 export async function setup(env: RunEnvironment, state: State): Promise<Snapshot> {
   bind(env, state)
+  for (const entry of state.entries.values()) {
+    for (const [field, def] of entry.fields) assertSampleable(def.expr, `${entry.key}.${field}`)
+  }
   const id = runId()
   const now = env.clock.now()
   // Setup writes "now": the window it is checked against is that instant.
   const window = { start: now, end: now }
-  const entries: Record<string, EntryObservation> = {}
+  const entries = new Map<string, EntryObservation>()
+  const snapshot = (passed: boolean) =>
+    freezeSnapshot({
+      runId: id,
+      passed,
+      lineage: state.lineage,
+      state: state.name,
+      stateId: state.id,
+      sandbox: env.sandbox,
+      entries: Object.fromEntries(entries),
+    })
+  const fail = (failures: readonly Failure[]) =>
+    new SetupError(
+      `[seam] setup of "${state.name}" does not satisfy its own contract:\n${failures
+        .map((f) => `  ${f.kind} ${f.path}: ${f.message}`)
+        .join("\n")}`,
+      failures,
+      snapshot(false),
+    )
 
   const evaluate = (
     expr: Expr,
@@ -147,16 +207,9 @@ export async function setup(env: RunEnvironment, state: State): Promise<Snapshot
     ctx: RuleContext,
   ): SeamValue | typeof OMIT => {
     if (expr instanceof Literal) return expr.value
-    if (expr instanceof RuleExpr) {
-      if (!expr.rule.sample) {
-        throw new Error(
-          `[seam] setup ${path}: ${expr.rule.id} is assertion-only and cannot be set up`,
-        )
-      }
-      return expr.rule.sample(ctx)
-    }
+    if (expr instanceof RuleExpr) return expr.rule.sample!(ctx)
     if (expr instanceof RefExpr) {
-      const value = entries[expr.entry]?.fields[expr.field]
+      const value = own(entries.get(expr.entry)?.fields, expr.field)
       if (!value) {
         throw new Error(
           `[seam] setup ${path}: ref("${expr.entry}", "${expr.field}") is not available after "${expr.entry}" was materialized`,
@@ -190,7 +243,7 @@ export async function setup(env: RunEnvironment, state: State): Promise<Snapshot
   for (const stratum of strata([...state.entries.values()])) {
     for (const entry of stratum) {
       const spec = specOf(env, entry)
-      const values: Record<string, SeamValue> = {}
+      const written: [string, SeamValue][] = []
       for (const [field, def] of entry.fields) {
         // Rules sample with the field's store precision, as the store keeps it.
         const ctx: RuleContext = {
@@ -200,57 +253,63 @@ export async function setup(env: RunEnvironment, state: State): Promise<Snapshot
           precision: spec.precision?.[field],
         }
         const value = evaluate(def.expr, `${entry.key}.${field}`, true, ctx)
-        if (value !== OMIT) values[field] = value
+        if (value !== OMIT) written.push([field, value])
       }
-      const stored = await env.stores[entry.store]!.materialize(
-        entry.resource,
-        Object.freeze(values),
-      )
-      for (const [field, def] of entry.fields) {
-        if (def.expr instanceof GeneratedExpr && !(field in stored)) {
-          throw new Error(
-            `[seam] setup ${entry.key}.${field}: the store did not return the generated value`,
-          )
-        }
-      }
-      const fields: Record<string, FieldObservation> = {}
-      for (const [field, value] of Object.entries(stored))
-        fields[field] = { value, provenance: "materialized" }
-      entries[entry.key] = {
+      const values = Object.freeze(Object.fromEntries(written)) as Record_
+      // A copy: the snapshot never shares values the adapter could change later.
+      const stored = toSeamValue(
+        await env.stores[entry.store]!.materialize(entry.resource, values),
+        `${entry.key} (stored)`,
+      ) as Record_
+      entries.set(entry.key, {
         outcome: "materialized",
         run: id,
         store: entry.store,
         resource: entry.resource,
         location: locationOf(spec, stored),
-        fields,
+        fields: Object.fromEntries(
+          Object.entries(stored).map(([field, value]) => [
+            field,
+            { value, provenance: "materialized" },
+          ]),
+        ),
+      })
+      // The store must keep exactly what setup wrote: a different value that
+      // still satisfies the declaration is a different fixture.
+      const changed: Failure[] = []
+      for (const [field, value] of written) {
+        const kept = own(stored, field)
+        if (kept === undefined || !valueEquals(kept, value)) {
+          changed.push(
+            failure(
+              `${entry.key}.${field}`,
+              "cell_mismatch",
+              `setup wrote ${formatValue(value)}, but the store kept ${kept === undefined ? "nothing" : formatValue(kept)}`,
+            ),
+          )
+        }
       }
+      for (const [field, def] of entry.fields) {
+        if (def.expr instanceof GeneratedExpr && own(stored, field) === undefined) {
+          changed.push(
+            failure(
+              `${entry.key}.${field}`,
+              "missing",
+              "the store did not return the generated value",
+            ),
+          )
+        }
+      }
+      if (changed.length > 0) throw fail(changed)
     }
   }
-  const snapshot = freezeSnapshot({
-    runId: id,
-    passed: true,
-    lineage: state.lineage,
-    state: state.name,
-    stateId: state.id,
-    sandbox: env.sandbox,
-    entries,
-  })
 
-  // Setup and verification share one meaning: the fixture must satisfy the
-  // same contract, completeness and absence included. A store that keeps a
-  // different value, or data already in a complete scope, fails setup.
-  const written = new Map(Object.entries(entries).map(([key, entry]) => [key, entry.location!]))
-  const check = await verify(env, state, { window }, written)
-  if (!check.passed) {
-    throw new SetupError(
-      `[seam] setup of "${state.name}" does not satisfy its own contract:\n${check.failures
-        .map((f) => `  ${f.kind} ${f.path}: ${f.message}`)
-        .join("\n")}`,
-      check.failures,
-      snapshot,
-    )
-  }
-  return snapshot
+  // Setup and verification share one meaning: the rows setup wrote must
+  // satisfy the same contract, completeness and absence included.
+  const locations = new Map([...entries].map(([key, entry]) => [key, entry.location!]))
+  const check = await verify(env, state, { window }, { written: locations, selfCheck: true, now })
+  if (!check.passed) throw fail(check.failures)
+  return snapshot(true)
 }
 
 /** Setup wrote resources, but the stores do not hold the declared state. */
@@ -280,10 +339,20 @@ export async function verify(
   env: RunEnvironment,
   state: State,
   options: VerifyOptions = {},
-  /** Locations to compare against when explaining a failure. Never used to decide. */
-  hints: ReadonlyMap<string, Record_> = new Map(),
+  internal: {
+    /**
+     * Setup checking what it wrote: each entry may bind only to the location
+     * setup wrote it at, so an existing look-alike can never stand in for it.
+     */
+    readonly selfCheck?: boolean
+    readonly written?: ReadonlyMap<string, Record_>
+    /** Setup's own reference time, so rules judge the instant setup sampled. */
+    readonly now?: Instant
+  } = {},
 ): Promise<VerifyResult> {
   bind(env, state)
+  const selfCheck = internal.selfCheck === true
+  const written = internal.written ?? new Map<string, Record_>()
   const id = runId()
   const depth = options.depth ?? "full"
   const precondition = options.precondition
@@ -309,7 +378,7 @@ export async function verify(
   } else if (depth === "delta") {
     throw new Error(`[seam] depth "delta" needs a precondition`)
   }
-  const carried = (key: string): EntryObservation | undefined => precondition?.entries[key]
+  const carried = (key: string): EntryObservation | undefined => own(precondition?.entries, key)
   const located = (key: string): boolean => {
     const entry = carried(key)
     return (
@@ -344,9 +413,10 @@ export async function verify(
   // precondition observed; without one it cannot be checked, so it is refused
   // instead of passing silently. Older removals were verified by the
   // precondition's own run.
-  const removalsToCheck = [...state.removals].filter(
-    ([, removal]) => removal.layer > preconditionLayer,
-  )
+  // Setup builds a fresh fixture: a removed entry is simply not created.
+  const removalsToCheck = selfCheck
+    ? []
+    : [...state.removals].filter(([, removal]) => removal.layer > preconditionLayer)
   for (const [key] of removalsToCheck) {
     if (!located(key)) {
       throw new Error(
@@ -365,7 +435,7 @@ export async function verify(
     throw new Error(`[seam] a rule in "${state.name}" judges time; pass { window } to verify()`)
   }
 
-  const now = env.clock.now()
+  const now = internal.now ?? env.clock.now()
   const ruleContext = (spec: ResourceSpec, field: string): RuleContext => ({
     now,
     random: env.random,
@@ -373,8 +443,18 @@ export async function verify(
     precision: spec.precision?.[field],
   })
 
+  /** Discovery, with every record copied so the run never shares adapter-owned values. */
+  const discover = async (store: string, resource: string, filters: readonly Filter[]) =>
+    (await env.stores[store]!.discover(resource, filters)).map(
+      (record) => toSeamValue(record, `${store}.${resource}`) as Record_,
+    )
+
   const failures: Failure[] = []
   const bound = new Map<string, Record_>() // entry -> resource record
+  // References resolve through this map; the final pass freezes it, so a
+  // reference never depends on the order in which types are solved there.
+  let refSource: ReadonlyMap<string, Record_> = bound
+  let unboundSource: { has(key: string): boolean } = { has: (key) => unbound.has(key) }
   const unbound = new Map<string, Participant>()
   const failed = new Set<string>()
   const reserved = new Set<string>()
@@ -386,13 +466,13 @@ export async function verify(
   // References resolve through observations only: bound in this run, or carried.
   const resolve = (expr: Expr, path: string): Resolved => {
     if (expr instanceof RefExpr) {
-      const fromRun = bound.get(expr.entry)
+      const fromRun = refSource.get(expr.entry)
       const fromCarried = skipped.includes(expr.entry)
-        ? carried(expr.entry)?.fields[expr.field]?.value
+        ? own(carried(expr.entry)?.fields, expr.field)?.value
         : undefined
-      const value = fromRun ? fromRun[expr.field] : fromCarried
+      const value = fromRun ? own(fromRun, expr.field) : fromCarried
       if (value !== undefined) return { ok: true, expr: new Literal(value) }
-      if (unbound.has(expr.entry)) {
+      if (unboundSource.has(expr.entry)) {
         return {
           ok: false,
           failure: failure(
@@ -498,7 +578,7 @@ export async function verify(
     )
 
   const groups = strata(toVerify)
-  const typeKey = (e: { store: string; resource: string }) => `${e.store}/${e.resource}`
+  const typeKey = (e: { store: string; resource: string }) => JSON.stringify([e.store, e.resource])
   const lastStratum = new Map<string, number>()
   const stratumOf = new Map<string, number>()
   groups.forEach((group, index) =>
@@ -549,10 +629,10 @@ export async function verify(
     // key, fetch that resource to compare against.
     const key = spec.key.every((f) => p.fields.get(f) instanceof Literal)
       ? Object.fromEntries(spec.key.map((f) => [f, (p.fields.get(f) as Literal).value]))
-      : hints.get(p.entry.key)
+      : written.get(p.entry.key)
     const sameLocation = (a: Record_, b: Record_) =>
       valueEquals(locationOf(spec, a) as SeamObject, locationOf(spec, b) as SeamObject)
-    const byKey = key ? await env.stores[store]!.discover(resource, [key]) : []
+    const byKey = key ? await discover(store, resource, [key]) : []
     const records = [
       ...discovered,
       ...byKey.filter((r) => !discovered.some((d) => sameLocation(d, r))),
@@ -626,7 +706,7 @@ export async function verify(
       ...participants.map((p) => filterOf(p.fields)),
       ...scopes.map((s) => filterOf(s.fields)),
     ]
-    const records = await env.stores[store]!.discover(resource, filters)
+    const records = await discover(store, resource, filters)
     const byId = new Map<string, Record_>()
     const required = new Set<string>()
     for (const record of records) {
@@ -642,8 +722,10 @@ export async function verify(
     const edges = new Map<string, Set<string>>()
     const live: Participant[] = []
     for (const p of participants) {
+      const writtenAt = selfCheck ? written.get(p.entry.key) : undefined
       const ok = new Set(
         [...byId]
+          .filter(([rid]) => !writtenAt || rid === locationId(store, resource, writtenAt))
           .filter(([, record]) => satisfies(spec, p.fields, record, p.entry.key).length === 0)
           .map(([rid]) => rid),
       )
@@ -763,7 +845,11 @@ export async function verify(
     }
   }
 
-  // Final pass: complete scopes not yet decided, with the type's unbound entries.
+  // Final pass: complete scopes not yet decided, with the type's unbound
+  // entries. A scope reference resolves only through what was bound before
+  // this pass; a reference to an entry still unbound is rejected.
+  refSource = new Map(bound)
+  unboundSource = new Set(unbound.keys())
   const scoped = new Map(
     state.constraints.filter((c) => c.kind === "complete").map((c) => [typeKey(c), c] as const),
   )
@@ -783,9 +869,7 @@ export async function verify(
       continue
     }
     const spec = specOf(env, constraint)
-    const records = await env.stores[constraint.store]!.discover(constraint.resource, [
-      filterOf(scope.fields),
-    ])
+    const records = await discover(constraint.store, constraint.resource, [filterOf(scope.fields)])
     for (const record of records) {
       if (satisfies(spec, scope.fields, record, path).length === 0) {
         failures.push(
@@ -800,37 +884,37 @@ export async function verify(
   }
   for (const [key, removal] of removalsToCheck) {
     const location = carried(key)!.location!
-    const records = await env.stores[removal.entry.store]!.discover(removal.entry.resource, [
-      location,
-    ])
+    const records = await discover(removal.entry.store, removal.entry.resource, [location])
     if (records.length > 0)
       failures.push(failure(key, "unexpected", `${key}: removed, but its resource still exists`))
   }
 
   // The snapshot: facts only.
-  const entries: Record<string, EntryObservation> = {}
+  const entries = new Map<string, EntryObservation>()
   for (const entry of all) {
     if (skipped.includes(entry.key)) {
-      entries[entry.key] = carried(entry.key)!
+      entries.set(entry.key, carried(entry.key)!)
       continue
     }
     const base = { run: id, store: entry.store, resource: entry.resource }
     const record = bound.get(entry.key)
     if (record && !failed.has(entry.key)) {
       const spec = specOf(env, entry)
-      const fields: Record<string, FieldObservation> = {}
-      for (const [field, value] of Object.entries(record))
-        fields[field] = { value, provenance: "observed" }
-      entries[entry.key] = {
+      entries.set(entry.key, {
         ...base,
         outcome: "verified",
         location: locationOf(spec, record),
-        fields,
-      }
+        fields: Object.fromEntries(
+          Object.entries(record).map(([field, value]) => [
+            field,
+            { value, provenance: "observed" },
+          ]),
+        ),
+      })
     } else if (unbound.has(entry.key) && !failed.has(entry.key)) {
-      entries[entry.key] = { ...base, outcome: "unbound", fields: {} }
+      entries.set(entry.key, { ...base, outcome: "unbound", fields: {} })
     } else {
-      entries[entry.key] = { ...base, outcome: "failed", fields: {} }
+      entries.set(entry.key, { ...base, outcome: "failed", fields: {} })
     }
   }
   const passed = failures.length === 0
@@ -845,7 +929,7 @@ export async function verify(
       state: state.name,
       stateId: state.id,
       sandbox: env.sandbox,
-      entries,
+      entries: Object.fromEntries(entries),
     }),
   })
 }

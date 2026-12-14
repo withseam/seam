@@ -124,11 +124,24 @@ export class State {
       )
     const toWhere = (where: Record<string, unknown>) =>
       new Map(Object.entries(where).map(([field, value]) => [field, toExpr(value, field)]))
+    // The builder is closed once the callback returns: a published state
+    // never changes. Use extend() for a new layer.
+    let open = true
+    const guard = () => {
+      if (!open)
+        throw new Error(`[seam] state "${name}" is already defined; use extend() to change it`)
+    }
+    const inherited = (key: string, method: string) => {
+      if (!parentEntries.has(key)) {
+        throw new Error(`${at(key)}: ${method}() needs an entry inherited from a parent state`)
+      }
+    }
     const freezeEntry = (entry: EntryDef): EntryDef =>
       Object.freeze({ ...entry, touched: Object.freeze([...entry.touched]) })
 
     build({
       entry(key, store, resource, fields) {
+        guard()
         if (entries.has(key) || removals.has(key)) throw new Error(`${at(key)}: already declared`)
         entries.set(
           key,
@@ -136,6 +149,8 @@ export class State {
         )
       },
       update(key, fields) {
+        guard()
+        inherited(key, "update")
         const entry = entries.get(key)
         if (!entry) throw new Error(`${at(key)}: update() needs an inherited entry`)
         entries.set(
@@ -148,22 +163,27 @@ export class State {
         )
       },
       remove(key) {
+        guard()
+        inherited(key, "remove")
         const entry = entries.get(key)
         if (!entry) throw new Error(`${at(key)}: remove() needs an inherited entry`)
         entries.delete(key)
         removals.set(key, Object.freeze({ entry, layer }))
       },
       complete(store, resource, where) {
+        guard()
         constraints.push(
           Object.freeze({ kind: "complete", store, resource, where: toWhere(where), layer }),
         )
       },
       absent(store, resource, where) {
+        guard()
         constraints.push(
           Object.freeze({ kind: "absent", store, resource, where: toWhere(where), layer }),
         )
       },
     })
+    open = false
 
     for (const entry of entries.values()) {
       if ([...entry.fields.values()].every((field) => field.expr instanceof GeneratedExpr)) {

@@ -428,8 +428,10 @@ const fixture = await seam.setup(states.draft)
 const result = await seam.verify(states.submitted, { precondition: fixture, window })
 ```
 
-Each run gets its own context: clock, random source, observations, metadata
-caches and failures. An instance has a **sandbox** name, recorded in every
+Each run gets its own observations, failures and reference time. What an
+instance is given is not copied: two instances given the same adapter object
+share its state, and two given the same random source share its sequence.
+Pass separate adapters and random sources when instances must be independent. An instance has a **sandbox** name, recorded in every
 snapshot. By default every instance is its own sandbox; instances that share
 stores share the name explicitly. Instances never share mutable state. A connection guard
 (an allow-list of hosts or databases) protects against seeding a non-test

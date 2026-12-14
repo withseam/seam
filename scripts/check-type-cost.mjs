@@ -14,7 +14,10 @@ const output = execFileSync(
 const read = (label) => Number(new RegExp(`${label}:\\s+(\\d+)`).exec(output)?.[1])
 const instantiations = read("Instantiations")
 const memoryKB = read("Memory used")
-console.log(`seam-core type cost: ${instantiations} instantiations, ${memoryKB}K memory`)
+const time = /Check time:\s+([\d.]+s)/.exec(output)?.[1]
+console.log(
+  `seam-core type cost: ${instantiations} instantiations, ${memoryKB}K memory, ${time} check time`,
+)
 if (!(instantiations <= LIMITS.instantiations) || !(memoryKB <= LIMITS.memoryKB)) {
   console.error(`over the limits ${JSON.stringify(LIMITS)}; see ADR 0007`)
   process.exit(1)

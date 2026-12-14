@@ -1,0 +1,253 @@
+import { describe, expect, test } from "vitest"
+import {
+  Instant,
+  SetupError,
+  createSeam,
+  defineState,
+  expr,
+  fixedClock,
+  memoryStore,
+  rule,
+  rules,
+  seededRandom,
+  type Clock,
+  type StateBuilder,
+  type StoreAdapter,
+} from "../index.js"
+
+const clock = fixedClock(Instant.parse("2026-06-01T10:00:00Z"))
+const specs = {
+  people: { key: ["id"], generated: ["id"] },
+  things: { key: ["id"], generated: ["id"] },
+}
+
+function world(store?: (db: ReturnType<typeof memoryStore>) => StoreAdapter) {
+  const db = memoryStore(specs)
+  const seam = createSeam({
+    sandbox: "review",
+    stores: { db: store ? store(db) : db },
+    clock,
+    random: seededRandom(1),
+  })
+  return { db, seam }
+}
+
+describe("setup is checked against what it wrote", () => {
+  test("a store that keeps another member of the same rule fails setup", async () => {
+    const { seam } = world((db) => ({
+      resources: db.resources,
+      discover: (r, f) => db.discover(r, f),
+      // Writes the other member of oneOf(["a", "b"]).
+      materialize: async (r, v) => db.insert(r, { ...v, kind: v.kind === "a" ? "b" : "a" }),
+    }))
+    const state = defineState("s", (s) =>
+      s.entry("p", "db", "people", { id: expr.generated(), kind: rule.oneOf(["a", "b"]) }),
+    )
+    const error = (await seam.setup(state).catch((e: unknown) => e)) as SetupError
+    expect(error).toBeInstanceOf(SetupError)
+    expect(error.failures[0]!.message).toMatch(/setup wrote "[ab]", but the store kept "[ab]"/)
+  })
+
+  test("an existing look-alike never stands in for the row setup wrote", async () => {
+    const { db, seam } = world((db) => ({
+      resources: db.resources,
+      discover: (r, f) => db.discover(r, f),
+      // Reports what it was given, but stores something else.
+      async materialize(r, v) {
+        const row = db.insert(r, { ...v, name: "someone else" })
+        return { ...row, name: v.name! }
+      },
+    }))
+    db.insert("people", { name: "Alice" })
+    const state = defineState("s", (s) =>
+      s.entry("p", "db", "people", { id: expr.generated(), name: "Alice" }),
+    )
+    await expect(seam.setup(state)).rejects.toBeInstanceOf(SetupError)
+  })
+
+  test("a failed setup's snapshot did not pass and is never a precondition", async () => {
+    const { db, seam } = world()
+    db.insert("things", { label: "old", owner: 1 })
+    const state = defineState("s", (s) => {
+      s.entry("p", "db", "people", { id: 1, name: "x" })
+      s.complete("db", "things", { owner: 1 })
+    })
+    const error = (await seam.setup(state).catch((e: unknown) => e)) as SetupError
+    expect(error.materialized.passed).toBe(false)
+    await expect(
+      seam.verify(
+        state.extend("next", () => {}),
+        { precondition: error.materialized },
+      ),
+    ).rejects.toThrow(/did not pass/)
+  })
+
+  test("assertion-only rules, even nested, are refused before any write", async () => {
+    const { db, seam } = world()
+    const state = defineState("s", (s) => {
+      s.entry("a", "db", "people", { id: 1, name: "a" })
+      s.entry("b", "db", "things", { id: 2, data: expr.object({ code: rule.matches(/x/) }) })
+    })
+    await expect(seam.setup(state)).rejects.toThrow(/b.data.code: matches is assertion-only/)
+    expect(db.all("people")).toEqual([])
+  })
+
+  test("a state with a removal can be set up: the removed entry is simply not created", async () => {
+    const { db, seam } = world()
+    const root = defineState("root", (s) => {
+      s.entry("a", "db", "people", { id: 1, name: "a" })
+      s.entry("b", "db", "people", { id: 2, name: "b" })
+    })
+    await seam.setup(root.extend("gone", (s) => s.remove("a")))
+    expect(db.all("people").map((r) => r.name)).toEqual(["b"])
+  })
+
+  test("setup's check judges the instant setup sampled, even if the clock moved on", async () => {
+    let tick = 0
+    const moving: Clock = { now: () => Instant.fromEpochMilliseconds(1_000_000 + tick++ * 1000) }
+    const db = memoryStore(specs)
+    const seam = createSeam({ stores: { db }, clock: moving, random: seededRandom(1) })
+    const exactlyNow = {
+      id: "exactlyNow",
+      valueType: "instant" as const,
+      sample: (ctx: { now: Instant }) => ctx.now,
+      member: (v: unknown, ctx: { now: Instant }) =>
+        v instanceof Instant && v.equals(ctx.now)
+          ? { ok: true as const }
+          : { ok: false as const, reason: "moved" },
+    }
+    const state = defineState("s", (s) =>
+      s.entry("p", "db", "people", { id: 1, at: expr.rule(exactlyNow) }),
+    )
+    await expect(seam.setup(state)).resolves.toMatchObject({ passed: true })
+  })
+})
+
+describe("names and order never change a verdict", () => {
+  test("store and resource names that join the same way stay apart", async () => {
+    const one = memoryStore({ c: { key: ["id"], generated: ["id"] } })
+    const two = memoryStore({ "b/c": { key: ["id"], generated: ["id"] } })
+    const seam = createSeam({ stores: { "a/b": one, a: two }, clock, random: seededRandom(1) })
+    one.insert("c", { label: "one" })
+    two.insert("b/c", { label: "two" })
+    const state = defineState("s", (s) => {
+      s.entry("x", "a/b", "c", { id: expr.generated(), label: "one" })
+      s.entry("y", "a", "b/c", { id: expr.generated(), label: "two" })
+    })
+    expect((await seam.verify(state)).failures).toEqual([])
+  })
+
+  test("a final-pass scope reference does not depend on type names", async () => {
+    const run = async (t1: string, t2: string) => {
+      const db = memoryStore(
+        Object.fromEntries(
+          ["p", "r", "q", t1, t2].map((n) => [n, { key: ["id"], generated: ["id"] }]),
+        ),
+      )
+      const seam = createSeam({ stores: { db }, clock, random: seededRandom(1) })
+      const p = db.insert("p", { name: "p" })
+      const r = db.insert("r", { parent: p.id! })
+      db.insert("q", { r: r.id!, kind: "req" })
+      const x1 = db.insert(t1, { label: "x", parent: p.id!, kind: "req" })
+      db.insert(t1, { label: "x", parent: p.id!, kind: "other" })
+      db.insert(t2, { label: "y", owner: x1.id! })
+      const state = defineState("s", (s: StateBuilder) => {
+        s.entry("P", "db", "p", { id: expr.generated(), name: "p" })
+        s.entry("R", "db", "r", { id: expr.generated(), parent: expr.ref("P", "id") })
+        s.entry("Q", "db", "q", { id: expr.generated(), r: expr.ref("R", "id"), kind: "req" })
+        // X matches two rows; only its type's completeness, decided in the
+        // final pass, would pick one.
+        s.entry("X", "db", t1, { id: expr.generated(), label: "x", parent: expr.ref("P", "id") })
+        s.complete("db", t1, { kind: expr.ref("Q", "kind") })
+        s.entry("Y", "db", t2, { id: expr.generated(), label: "y" })
+        s.complete("db", t2, { owner: expr.ref("X", "id") })
+      })
+      const result = await seam.verify(state)
+      return { passed: result.passed, kinds: result.failures.map((f) => f.kind).sort() }
+    }
+    const ab = await run("a", "b")
+    const ba = await run("b", "a")
+    expect(ab).toEqual(ba)
+    expect(ab.kinds).toContain("ambiguous_identity")
+  })
+})
+
+describe("definitions and records are immutable", () => {
+  test("a builder kept after definition cannot change the state", () => {
+    let kept: StateBuilder | undefined
+    const root = defineState("root", (s) => s.entry("a", "db", "people", { id: 1, name: "a" }))
+    root.extend("next", (s) => {
+      kept = s
+    })
+    expect(() => kept!.update("a", { name: "changed" })).toThrow(/already defined/)
+  })
+
+  test("update and remove need an inherited entry, not one from the same layer", () => {
+    expect(() =>
+      defineState("s", (s) => {
+        s.entry("a", "db", "people", { id: 1 })
+        s.remove("a")
+      }),
+    ).toThrow(/remove\(\) needs an entry inherited/)
+    expect(() =>
+      defineState("s", (s) => {
+        s.entry("a", "db", "people", { id: 1 })
+        s.update("a", { id: 2 })
+      }),
+    ).toThrow(/update\(\) needs an entry inherited/)
+  })
+
+  test("generated() inside a structure is refused when binding", async () => {
+    const { seam } = world()
+    const state = defineState("s", (s) =>
+      s.entry("a", "db", "people", { id: 1, payload: expr.object({ x: expr.generated() }) }),
+    )
+    await expect(seam.verify(state)).rejects.toThrow(
+      /a.payload.x: generated\(\) is only allowed for a whole field/,
+    )
+  })
+
+  test("snapshots do not share values the adapter changes later", async () => {
+    const tags = ["a"]
+    const { seam } = world((db) => ({
+      resources: db.resources,
+      discover: async (r, f) => (await db.discover(r, f)).map((row) => ({ ...row, tags })),
+      materialize: async (r, v) => ({ ...db.insert(r, v), tags }),
+    }))
+    const state = defineState("s", (s) => s.entry("p", "db", "people", { id: 1 }))
+    const fixture = await seam.setup(state)
+    const verified = await seam.verify(state)
+    tags.push("b")
+    expect(fixture.entries.p!.fields.tags!.value).toEqual(["a"])
+    expect(verified.snapshot.entries.p!.fields.tags!.value).toEqual(["a"])
+  })
+
+  test("an entry named __proto__ is recorded as an own entry", async () => {
+    const { seam } = world()
+    const state = defineState("s", (s) =>
+      s.entry("__proto__", "db", "people", { id: 1, name: "x" }),
+    )
+    const fixture = await seam.setup(state)
+    expect(Object.hasOwn(fixture.entries, "__proto__")).toBe(true)
+    expect(Object.hasOwn((await seam.verify(state)).snapshot.entries, "__proto__")).toBe(true)
+  })
+})
+
+describe("memory store", () => {
+  test("an update that would duplicate a key is refused and changes nothing", () => {
+    const db = memoryStore(specs)
+    db.insert("people", { name: "a" })
+    db.insert("people", { name: "b" })
+    expect(() => db.update("people", { id: 2 }, { id: 1 })).toThrow(/duplicate a key/)
+    expect(db.all("people").map((r) => r.id)).toEqual([1, 2])
+  })
+
+  test("deleting from a large table works", () => {
+    const db = memoryStore(specs)
+    for (let i = 0; i < 200_000; i++) db.insert("people", {})
+    expect(db.delete("people", { id: 1 })).toBe(1)
+    expect(db.all("people")).toHaveLength(199_999)
+  })
+})
+
+void rules
