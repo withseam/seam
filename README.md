@@ -48,12 +48,12 @@ const seam = createSeam({
 // The state contract at a seam, declared once as a manifest.
 const signedUp = defineManifest("signedUp", (m) => {
   m.entry("user", "db", "users", { id: expr.generated(), email: "kim@example.test", plan: "free" })
-  s.entry("welcome", "mail", "messages", {
+  m.entry("welcome", "mail", "messages", {
     id: expr.generated(),
     to: expr.array([expr.ref("user", "email")]),
     subject: "Welcome",
   })
-  s.complete("db", "users", { email: "kim@example.test" })
+  m.complete("db", "users", { email: "kim@example.test" })
 })
 
 // Scenario A drives the real application, then checks the contract.
