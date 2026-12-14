@@ -12,6 +12,7 @@ import {
   toExpr,
   toSeamValue,
   valueEquals,
+  type Rule,
   type SeamValue,
 } from "../index.js"
 
@@ -99,6 +100,30 @@ describe("expressions are not data (ADR 0001)", () => {
       ;(array.items as unknown[]).push(toExpr(2))
     }).toThrow(TypeError)
   })
+
+  test("a class-based custom rule keeps its prototype methods and receiver", () => {
+    class Between implements Rule<number> {
+      readonly id = "between"
+      readonly valueType = "number" as const
+      constructor(
+        private readonly min: number,
+        private readonly max: number,
+      ) {}
+      sample() {
+        return this.min
+      }
+      member(value: SeamValue) {
+        return (value as number) >= this.min && (value as number) <= this.max
+          ? { ok: true as const }
+          : { ok: false as const, reason: "out of range" }
+      }
+    }
+    const ruled = expr.rule(new Between(2, 4))
+    expect(ruled.rule.sample?.(ctx)).toBe(2)
+    expect(ruled.rule.member(3, ctx)).toEqual({ ok: true })
+    expect(ruled.rule.member(5, ctx)).toEqual({ ok: false, reason: "out of range" })
+    expect(Object.isFrozen(ruled.rule)).toBe(true)
+  })
 })
 
 // Type-level: the nominal type agrees with `instanceof`.
@@ -111,4 +136,16 @@ if (false) {
   const handWritten: Expr = { entry: "a", field: "id" }
   const real: Expr = ref
   void [copy, handWritten, real]
+
+  // Structures keep their members' value types (one level, no deep types).
+  const typed: Expr<{ readonly name: string; readonly n: number }> = expr.object({
+    name: expr.ref<string>("a", "name"),
+    n: 1,
+  })
+  const list: Expr<readonly number[]> = expr.array([1, expr.ref<number>("b", "n")])
+  // @ts-expect-error a member of another type is rejected
+  const wrong: Expr<{ readonly name: number }> = expr.object({
+    name: expr.ref<string>("a", "name"),
+  })
+  void [typed, list, wrong]
 }

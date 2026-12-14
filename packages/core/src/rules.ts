@@ -56,11 +56,12 @@ const no = (reason: string): RuleVerdict => Object.freeze({ ok: false, reason })
 
 /** Checks the value's kind first, so every rule rejects other types uniformly. */
 export function evaluateMembership(rule: Rule, value: SeamValue, ctx: RuleContext): RuleVerdict {
-  const kind = valueKind(value)
-  if (kind !== rule.valueType) return no(`${rule.id} expects a ${rule.valueType}, got a ${kind}`)
+  // A configuration error never depends on the value.
   if (rule.needsWindow && ctx.window === undefined) {
     throw new Error(`[seam] ${rule.id} needs a test window; pass { window } to verify()`)
   }
+  const kind = valueKind(value)
+  if (kind !== rule.valueType) return no(`${rule.id} expects a ${rule.valueType}, got a ${kind}`)
   return rule.member(value, ctx)
 }
 
@@ -178,7 +179,9 @@ function instantInWindow(): Rule<Instant> {
     id: "instantInWindow",
     valueType: "instant",
     needsWindow: true,
-    sample: ({ now }) => now,
+    // With a window, its start is a member under every precision and
+    // rounding mode; without one (setup), the run's reference time.
+    sample: ({ now, window }) => window?.start ?? now,
     member: (value, { window, precision }) => {
       const instant = value as Instant
       const start = precision

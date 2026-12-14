@@ -149,4 +149,23 @@ describe("values are lossless (ADR 0002)", () => {
       ;(instant as { epochNanoseconds: bigint }).epochNanoseconds = 0n
     }).toThrow(TypeError)
   })
+
+  test("years 0000-0099 and beyond 9999 keep their value", () => {
+    expect(new LocalDate("0001-01-01").iso).toBe("0001-01-01")
+    expect(new LocalDateTime("0099-12-31T23:59:59").iso).toBe("0099-12-31T23:59:59")
+    expect(Instant.parse("0001-01-01T00:00:00Z").toString()).toBe("0001-01-01T00:00:00Z")
+    expect(Instant.parse("0001-01-01T00:00:00Z").epochNanoseconds).toBe(
+      BigInt(Date.parse("0001-01-01T00:00:00Z")) * 1_000_000n,
+    )
+    expect(Instant.parse("9999-12-31T23:59:59-01:00").toString()).toBe("+010000-01-01T00:59:59Z")
+    expect(Instant.parse("9999-12-31T23:59:59.5-01:00").toString()).toBe(
+      "+010000-01-01T00:59:59.5Z",
+    )
+  })
+
+  test("a sparse array is rejected, so equality stays symmetric", () => {
+    expect(() => toSeamValue(new Array(1))).toThrow(/sparse array/)
+    expect(() => toSeamValue({ list: [1, , 3] })).toThrow(/value.list\[1\]/)
+    expect(valueEquals(toSeamValue([42]), toSeamValue([42]))).toBe(true)
+  })
 })

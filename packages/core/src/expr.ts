@@ -32,10 +32,21 @@ export class Literal<T extends SeamValue = SeamValue> extends Expr<T> {
 export class RuleExpr<T extends SeamValue = SeamValue> extends Expr<T> {
   readonly rule: Rule<T>
 
-  /** Freezes a copy of the rule definition: its methods cannot be replaced. */
+  /**
+   * Freezes a copy of the rule definition, so its methods cannot be replaced.
+   * The methods are bound to the original, so a class-based rule keeps its
+   * prototype methods and their receiver.
+   */
   constructor(rule: Rule<T>) {
     super()
-    this.rule = Object.freeze({ ...rule })
+    const sample = rule.sample
+    this.rule = Object.freeze({
+      id: rule.id,
+      valueType: rule.valueType,
+      ...(rule.needsWindow === undefined ? {} : { needsWindow: rule.needsWindow }),
+      ...(sample === undefined ? {} : { sample: sample.bind(rule) }),
+      member: rule.member.bind(rule),
+    })
     Object.freeze(this)
   }
 }
@@ -63,7 +74,7 @@ export class GeneratedExpr<T = SeamValue> extends Expr<T> {
 }
 
 /** An object whose members are expressions. */
-export class ObjectExpr extends Expr<{ readonly [key: string]: SeamValue }> {
+export class ObjectExpr<T = { readonly [key: string]: SeamValue }> extends Expr<T> {
   readonly fields: Readonly<Record<string, Expr>>
 
   constructor(fields: Record<string, unknown>) {
@@ -77,7 +88,7 @@ export class ObjectExpr extends Expr<{ readonly [key: string]: SeamValue }> {
 }
 
 /** An array whose items are expressions. */
-export class ArrayExpr extends Expr<readonly SeamValue[]> {
+export class ArrayExpr<T = readonly SeamValue[]> extends Expr<T> {
   readonly items: readonly Expr[]
 
   constructor(items: readonly unknown[]) {
@@ -101,11 +112,18 @@ export function refsOf(expr: Expr): RefExpr[] {
   return []
 }
 
+/** The value type of a member: an expression's value type, or the literal's own type (one level). */
+export type MemberValue<X> = X extends Expr<infer V> ? V : X
+
 /** Builders for the DSL. */
 export const expr = {
   ref: <T = SeamValue>(entry: string, field: string): RefExpr<T> => new RefExpr<T>(entry, field),
   rule: <T extends SeamValue>(rule: Rule<T>): RuleExpr<T> => new RuleExpr(rule),
   generated: <T = SeamValue>(): GeneratedExpr<T> => new GeneratedExpr<T>(),
-  object: (fields: Record<string, unknown>): ObjectExpr => new ObjectExpr(fields),
-  array: (items: readonly unknown[]): ArrayExpr => new ArrayExpr(items),
+  object: <const F extends Record<string, unknown>>(
+    fields: F,
+  ): ObjectExpr<{ readonly [K in keyof F]: MemberValue<F[K]> }> => new ObjectExpr(fields),
+  array: <const I extends readonly unknown[]>(
+    items: I,
+  ): ArrayExpr<readonly MemberValue<I[number]>[]> => new ArrayExpr(items),
 }

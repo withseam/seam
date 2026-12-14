@@ -150,4 +150,29 @@ describe("rules are defined once (ADR 0003)", () => {
   test("sampling is reproducible from the seed", () => {
     expect(rules.token().sample!(ctx(42))).toBe(rules.token().sample!(ctx(42)))
   })
+
+  test("a missing window is a configuration error whatever the value", () => {
+    const noWindow = { now, random: seededRandom(0) }
+    for (const value of [now, "not an instant", 5, null]) {
+      expect(() => evaluateMembership(rules.instantInWindow(), value, noWindow)).toThrow(
+        /needs a test window/,
+      )
+    }
+  })
+
+  test("instantInWindow samples a member even when now lies outside the window", () => {
+    const r = rules.instantInWindow()
+    const early = Instant.parse("2026-06-01T09:00:00Z")
+    const late = Instant.parse("2026-06-01T11:00:00Z")
+    for (const at of [early, late]) {
+      const c = ctx(0, { now: at })
+      expect(evaluateMembership(r, r.sample!(c), c).ok).toBe(true)
+      for (const mode of ["truncate", "round"] as const) {
+        const p = ctx(0, { now: at, precision: { nanos: 1_000_000_000n, mode } })
+        expect(evaluateMembership(r, r.sample!(p).quantize(1_000_000_000n, mode), p).ok).toBe(true)
+      }
+    }
+    // Without a window (setup), the run's reference time.
+    expect(r.sample!({ now: early, random: seededRandom(0) })).toBe(early)
+  })
 })

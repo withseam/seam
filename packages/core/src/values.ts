@@ -122,11 +122,11 @@ export class Instant {
       throw new Error(`[seam] invalid offset: ${JSON.stringify(text)}`)
     }
     const offsetMinutes = zulu ? 0 : (sign === "-" ? -1 : 1) * (Number(oh) * 60 + Number(om))
-    const utcMillis =
-      Date.UTC(Number(y), Number(mo) - 1, Number(d), Number(hh), Number(mm), Number(ss)) -
+    const millis =
+      utcMillis(Number(y), Number(mo), Number(d), Number(hh), Number(mm), Number(ss)) -
       offsetMinutes * 60_000
     const subSecond = BigInt(fraction.padEnd(9, "0") || "0")
-    return new Instant(BigInt(utcMillis) * NANOS_PER_MILLI + subSecond)
+    return new Instant(BigInt(millis) * NANOS_PER_MILLI + subSecond)
   }
 
   /** Rounds down to a multiple of `precisionNanos`. */
@@ -166,15 +166,27 @@ export class Instant {
     const fraction = String(this.epochNanoseconds - second.epochNanoseconds)
       .padStart(9, "0")
       .replace(/0+$/, "")
-    return `${base.slice(0, 19)}${fraction ? `.${fraction}` : ""}Z`
+    // Drop only the millisecond suffix: expanded years (+010000) keep their seconds.
+    return `${base.replace(/\.\d{3}Z$/, "")}${fraction ? `.${fraction}` : ""}Z`
   }
 }
 
 const LOCAL_DATE = /^(\d{4})-(\d{2})-(\d{2})$/
 const LOCAL_DATE_TIME = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?$/
 
+/**
+ * Epoch milliseconds for a UTC date and time. `Date.UTC` maps years 0–99 to
+ * 1900–1999, so the year is set with `setUTCFullYear`, which takes it literally.
+ */
+function utcMillis(year: number, month: number, day: number, h = 0, m = 0, s = 0): number {
+  const date = new Date(0)
+  date.setUTCFullYear(year, month - 1, day)
+  date.setUTCHours(h, m, s, 0)
+  return date.getTime()
+}
+
 function assertValidDate(year: number, month: number, day: number, text: string): void {
-  const date = new Date(Date.UTC(year, month - 1, day))
+  const date = new Date(utcMillis(year, month, day))
   if (
     month < 1 ||
     month > 12 ||
@@ -297,7 +309,14 @@ export function toSeamValue(input: unknown, path = "value"): SeamValue {
   }
   if (object instanceof Uint8Array) return new Bytes(object)
   if (Array.isArray(object)) {
-    return Object.freeze(object.map((item, index) => toSeamValue(item, `${path}[${index}]`)))
+    const items: SeamValue[] = []
+    for (let index = 0; index < object.length; index++) {
+      // A hole is not a value: `map` would keep it, and equality would skip it.
+      if (!(index in object))
+        throw new Error(`[seam] ${path}[${index}]: a sparse array has no value here`)
+      items.push(toSeamValue(object[index], `${path}[${index}]`))
+    }
+    return Object.freeze(items)
   }
   if (!isPlainObject(object)) {
     const name = (object as { constructor?: { name?: string } }).constructor?.name ?? "object"
