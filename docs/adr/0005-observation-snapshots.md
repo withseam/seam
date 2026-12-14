@@ -17,7 +17,7 @@ drizzle-seam returned observations in the manifest's own shape. That caused:
 - Skipping is not an outcome. A skipped entry keeps its earlier outcome and run, and the run report lists it as skipped. An unbound inherited entry is always verified again.
 - Failed entries carry no values. Unbound fields are absent: an unbound field is not `null`.
 - `verify` accepts a precondition only when it passed, has the same lineage, and belongs to the verified state or one of its ancestors. A sibling's snapshot is rejected.
-- Inherited fields compare against carried observations only when the current layer did not rewrite them.
+- Fields written at or above the precondition's state compare against carried observations. Every layer after that state is new: its changes are verified under every depth, including delta.
 
 ## Consequences
 

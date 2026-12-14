@@ -18,14 +18,17 @@ drizzle-seam inferred everything from direct `ref()` columns: the locator, the c
 - **Identity:** each entry declares a locator: key fields (possibly `generated()`), or a selector.
 - **Reference:** `ref(entry, field)` resolves only through observations: bound in an earlier stratum of this run, or carried over from the precondition. Never through declarations.
 - **Scope:** `complete(resource, where)` and `absent(resource, where)` are explicit.
-- **Verification**, per stratum and per resource type:
-  - one bipartite matching over the stratum's entries plus the entries of the same type left unbound by earlier strata, against resources not reserved (Hopcroft–Karp). A resource is reserved when it is bound in this run, or carried as the location of an entry skipped under delta depth;
-  - an entry is bound only through edges common to every maximum matching (#11);
-  - completeness and absence are post-conditions checked after all strata.
+- **Verification** treats identity as an assignment problem per resource type:
+  - Entries sit on one side, resources on the other. A resource is required when it lies in a complete scope.
+  - A valid assignment is a matching that covers every entry and every required resource. Completeness is part of validity, not a later check.
+  - An entry is bound only when every valid assignment gives it the same resource.
+  - Per stratum, earlier unbound entries take part again. The adapter is queried with the predicates of every participant.
+  - Complete scopes take part once no later stratum has entries of their type. A final solve covers all entries and all scopes.
+  - Reserved resources are excluded: those bound in this run, and the carried locations of skipped entries.
 - Unsupported combinations are rejected explicitly. Examples: a scope predicate that depends on an unbound entry, or an entry without any locator.
 
 ## Consequences
 
 - Order independence and injectivity hold by construction, not through special cases.
-- Completeness no longer depends on which stratum sees a row first.
+- Identity is decided by assignments that satisfy every constraint, completeness included, so it never depends on which stratum sees a row first.
 - Authors declare scopes explicitly. A shorthand for "children of a parent" may come later.

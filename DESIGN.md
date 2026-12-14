@@ -216,6 +216,25 @@ Three independent concepts (ADR 0004):
 
 ### Verification algorithm
 
+Identity is decided per resource type as an **assignment problem**:
+
+- The left side holds the entries.
+- The right side holds the resources.
+- An edge means that the resource satisfies every constraint of the entry.
+- A resource is **required** when it satisfies the predicate of a complete
+  scope.
+
+An assignment is **valid** when it is a matching that covers every entry and
+every required resource. Covering the required resources is exactly
+completeness: no resource in a complete scope is left without an entry. Such a
+matching exists if and only if one matching covers all entries and another
+covers all required resources (the Mendelsohn–Dulmage theorem), so existence
+is two Hopcroft–Karp runs. An entry is **bound** to a resource only when every
+valid assignment gives it that resource. An edge of a valid assignment is
+tested by removing it and solving again. Identity is therefore decided by
+assignments that satisfy all constraints, completeness included, and never by
+matching entries alone.
+
 1. **Plan.** Build the dependency graph from references and split entries into
    strata. An entry is in stratum _k_ when everything it references is in
    strata below _k_.
@@ -224,30 +243,40 @@ Three independent concepts (ADR 0004):
       carried over from the precondition. A reference to an unbound or failed
       entry fails the referencing entry (`unresolved` / `ambiguous_identity`)
       instead of resolving through a declaration.
-   2. Ask the adapter for candidates: the union of the entries' pushed-down
-      equality predicates and the predicates of scopes that touch this resource
-      type.
-   3. Build a bipartite graph. Its entries are this stratum's entries of the
-      resource type **plus every entry of that type left unbound by an earlier
-      stratum** (their constraints are already concrete). Its candidates are
-      the resources not reserved: a resource is reserved when it is bound in
-      this run or is the carried location of an entry skipped by the policy.
-      An edge means the candidate satisfies every constraint of the entry.
-   4. Require a matching that covers all those entries (Hopcroft–Karp). An
-      entry is **bound** only through an edge that belongs to every maximum
-      matching, found with the alternating-path test. Other entries are
-      verified, since a matching exists, but stay **unbound**. Because
-      unbound entries re-enter every later matching of their type, the final
-      assignment stays injective across strata: three entries can never pass
-      against two resources.
-3. **After all strata**, check each complete scope: every resource satisfying
-   the scope predicate must be bound to an entry of that scope, or belong to an
-   unbound group whose size accounts for it. Check each absence constraint.
+   2. **Participants.** The entries are:
+      - this stratum's entries of the type;
+      - every entry of the type left unbound by an earlier stratum (its
+        constraints are already concrete).
 
-Completeness is a post-condition over the final binding, not something checked
-inside a stratum, so an earlier stratum never counts a resource that a later
-entry will claim (the legacy #57 limitation). Overlapping scopes need no
-special case.
+      A complete scope takes part, and its resources count as required, only
+      when no later stratum has entries of this type. Otherwise a later entry
+      could still be the one that covers a scope resource.
+
+   3. **Candidates.** Query the adapter with the union of the pushed-down
+      equality predicates of every participant: the entries, including the
+      earlier unbound ones, and the participating scopes. The query is
+      repeated in each stratum, so an earlier unbound entry always sees fresh
+      candidates. Remove reserved resources: those bound in this run, and the
+      carried locations of entries the policy skips.
+   4. **Solve.** Require a valid assignment. Bind forced edges as defined
+      above. The other entries are verified, since a valid assignment exists,
+      but stay **unbound**.
+
+   Binding in an early stratum is sound. A later stratum only adds entries
+   and required resources. Every valid assignment of the larger problem,
+   restricted to the earlier entries, covers those entries, so an edge forced
+   earlier stays forced. Because unbound entries re-enter every later problem
+   of their type, the assignment stays injective across strata: three entries
+   can never pass against two resources.
+
+3. **After all strata**, for each resource type, solve once more with all of
+   its entries and all of its complete scopes, keeping earlier bindings
+   fixed. Fail if no valid assignment exists, and bind the newly forced
+   edges. Check each absence constraint.
+
+Overlapping scopes need no special case: a resource required by two scopes
+is simply required. An earlier stratum never counts a resource that a later
+entry will claim, which was the legacy #57 limitation.
 
 Rejected cases are explicit errors, not best effort: a scope whose predicate
 references an unbound entry, an entry with no locator at all, and an entry
@@ -272,13 +301,17 @@ is an error. It is never silently omitted.
 
 **Verification**:
 
-- A field written by the **current layer** is checked against its expression.
-- A field **inherited** from an earlier layer is checked against the
-  precondition's observation of it when the precondition has one; otherwise
-  against its expression. The current layer always wins, so an old observation
-  can never hide a new expectation.
-- Delta depth (an explicit policy) verifies only the current layer's entries.
-  An inherited entry is skipped only when the precondition located it. Its
+- The **new layers** are every layer after the precondition's state, up to
+  and including the verified state. Without a precondition, every layer is
+  new.
+- A field written by a new layer is checked against its expression.
+- A field written at or above the precondition's state is checked against the
+  precondition's observation of it when there is one, and otherwise against
+  its expression. A new layer always wins, so an old observation can never
+  hide a newer expectation.
+- Delta depth (an explicit policy) verifies every entry that a new layer adds
+  or changes, not only the entries of the last layer. An entry that no new
+  layer touched is skipped only when the precondition located it. Its
   location is then reserved, so no new entry can claim that resource, and
   its snapshot entry is carried unchanged, with its original outcome and run.
   An inherited entry the precondition did not locate (unbound) is verified
@@ -292,9 +325,8 @@ is an error. It is never silently omitted.
 
 A sibling's snapshot is rejected: it may hold observations of a contract the
 verified state does not inherit. When the precondition's state is an ancestor
-further up than the parent, only fields written at or above the
-precondition's state compare against its observations. Fields written by
-intermediate layers compare against their expressions.
+further up than the parent, the intermediate layers are new layers, so their
+changes are verified under every depth.
 
 ## 10. Observations and snapshots
 
