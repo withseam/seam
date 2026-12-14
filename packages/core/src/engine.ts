@@ -46,6 +46,12 @@ export interface RunEnvironment {
    * evidence, even when no precondition records them.
    */
   readonly materializedEvents: Set<string>
+  /**
+   * Event types where a setup write failed before its location was known:
+   * an event it may have created cannot be excluded, so verifying events of
+   * that type on this instance is refused from then on.
+   */
+  readonly unaccountedEvents: Set<string>
 }
 
 export interface VerifyOptions {
@@ -100,6 +106,11 @@ function bind(env: RunEnvironment, state: State): void {
     if (spec.kind === "event" && !spec.occurredAt) {
       throw new Error(
         `[seam] ${used.store}.${used.resource} is an event type without an occurredAt field`,
+      )
+    }
+    if (spec.secrets?.length && !env.stores[used.store]!.checkSecret) {
+      throw new Error(
+        `[seam] ${used.store}.${used.resource} declares secret fields, but the store cannot check them`,
       )
     }
   }
@@ -388,10 +399,15 @@ export async function setup(env: RunEnvironment, state: State): Promise<Snapshot
       }
       const values = Object.freeze(Object.fromEntries(written)) as Record_
       // A copy: the snapshot never shares values the adapter could change later.
-      const stored = toSeamValue(
-        await env.stores[entry.store]!.materialize(entry.resource, values),
-        `${entry.key} (stored)`,
-      ) as Record_
+      let raw: Record_
+      try {
+        raw = await env.stores[entry.store]!.materialize(entry.resource, values)
+      } catch (error) {
+        if (spec.kind === "event")
+          env.unaccountedEvents.add(JSON.stringify([entry.store, entry.resource]))
+        throw error
+      }
+      const stored = toSeamValue(raw, `${entry.key} (stored)`) as Record_
       if (spec.kind === "event") {
         env.materializedEvents.add(
           locationId(entry.store, entry.resource, locationOf(spec, stored)),
@@ -590,6 +606,16 @@ export async function verify(
     state.constraints.some((c) => [...c.where.values()].some(needsWindow))
   if (windowNeeded && !options.window) {
     throw new Error(`[seam] a rule in "${state.name}" judges time; pass { window } to verify()`)
+  }
+  if (options.window && options.window.start.compare(options.window.end) > 0) {
+    throw new Error(`[seam] the window starts after it ends`)
+  }
+  for (const used of [...toVerify, ...state.constraints]) {
+    if (isEvent(used) && env.unaccountedEvents.has(JSON.stringify([used.store, used.resource]))) {
+      throw new Error(
+        `[seam] a setup on this instance may have created ${used.store}.${used.resource} events it could not record; their verification is refused`,
+      )
+    }
   }
   if (!options.window && (toVerify.some(isEvent) || state.constraints.some(isEvent))) {
     throw new Error(

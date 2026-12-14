@@ -253,6 +253,35 @@ describe("events are evidence only when the application produced them during the
     await settingUp.catch(() => undefined)
     expect(order.indexOf("materialize")).toBeGreaterThan(order.indexOf("discover:end"))
   })
+
+  test("after a setup write that failed midway, events of that type are refused, not trusted", async () => {
+    const w = world()
+    const flaky: StoreAdapter = {
+      ...w.store,
+      async materialize(resource, values) {
+        if (resource === "mails") {
+          await w.store.materialize(resource, values) // the mail is sent...
+          throw new Error("listing failed") // ...but its location is lost
+        }
+        return w.store.materialize(resource, values)
+      },
+    }
+    const seam = createSeam({ stores: { db: flaky }, random: seededRandom(3) })
+    await expect(seam.setup(welcomed)).rejects.toThrow(/listing failed/)
+    const window = { start: t("09:00:00"), end: t("11:00:00") }
+    await expect(seam.verify(welcomed, { window })).rejects.toThrow(
+      /could not record; their verification is refused/,
+    )
+  })
+
+  test("a window that starts after it ends is refused", async () => {
+    const w = world()
+    const fixture = await w.seam.setup(signedUp)
+    const window = { start: t("10:00:01.8"), end: t("10:00:01.1") }
+    await expect(w.seam.verify(welcomed, { precondition: fixture, window })).rejects.toThrow(
+      /starts after it ends/,
+    )
+  })
 })
 
 void fixedClock

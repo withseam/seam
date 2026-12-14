@@ -35,6 +35,7 @@ export function createSeam(options: SeamOptions): Seam {
     clock: options.clock ?? systemClock,
     random: options.random ?? cryptoRandom,
     materializedEvents: new Set<string>(),
+    unaccountedEvents: new Set<string>(),
   })
   // Runs of one instance never overlap: a verification must know every event
   // the instance's setups created, so a setup cannot interleave with it.

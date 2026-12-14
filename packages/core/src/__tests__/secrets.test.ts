@@ -62,8 +62,21 @@ describe("secret fields are written by setup, checked by the store, never observ
   test("a secret the store cannot check is refused before any I/O", async () => {
     const { store, db } = withSecrets(false)
     await expect(createSeam({ stores: { db: store } }).setup(state("s3cret"))).rejects.toThrow(
-      /cannot check it/,
+      /cannot check/,
     )
     expect(db.all("users")).toEqual([])
+  })
+
+  test("a store with secrets but no checkSecret is refused even when the secret is omitted", async () => {
+    const { store } = withSecrets(false)
+    const seam = createSeam({ stores: { db: store } })
+    const noSecret = defineState("s", (s) =>
+      s.entry("u", "db", "users", { id: expr.generated(), email: "a@x.test" }),
+    )
+    await expect(seam.verify(noSecret)).rejects.toThrow(
+      /declares secret fields, but the store cannot check them/,
+    )
+    const constraintOnly = defineState("s", (s) => s.absent("db", "users", { email: "a@x.test" }))
+    await expect(seam.verify(constraintOnly)).rejects.toThrow(/cannot check them/)
   })
 })
