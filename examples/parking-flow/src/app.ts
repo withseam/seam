@@ -69,6 +69,8 @@ export async function startApp(options: {
   databaseUrl: string
   mailpitUrl: string
   mutant?: Mutant
+  /** How long a mail send may take (default 5 s). */
+  mailTimeoutMs?: number
 }): Promise<App> {
   const { mutant } = options
   const pool = new pg.Pool({ connectionString: options.databaseUrl, max: 2 })
@@ -121,7 +123,7 @@ export async function startApp(options: {
           const sent = await fetch(`${options.mailpitUrl}/api/v1/send`, {
             method: "POST",
             // A stalled mail service must not hold the database client.
-            signal: AbortSignal.timeout(5000),
+            signal: AbortSignal.timeout(options.mailTimeoutMs ?? 5000),
             headers: { "content-type": "application/json" },
             body: JSON.stringify({
               From: { Email: "parking@lots.example" },

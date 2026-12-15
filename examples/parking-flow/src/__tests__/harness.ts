@@ -33,7 +33,7 @@ export interface Harness {
   /** Empties every table and the mailbox, and gives a fresh Seam instance. */
   reset(): Promise<void>
   /** Restarts the app, optionally with a deliberate bug or another mail endpoint. */
-  useApp(mutant?: Mutant, mailUrl?: string): Promise<void>
+  useApp(mutant?: Mutant, mailUrl?: string, mailTimeoutMs?: number): Promise<void>
   /** Sends a raw request to the app. */
   request(path: string, body: unknown): Promise<Response>
   /**
@@ -86,12 +86,13 @@ export async function openHarness(): Promise<Harness> {
         sandbox: createSandbox({ name: "parking-example", stores: { db, mail } }),
       })
     },
-    async useApp(mutant, mailUrl) {
+    async useApp(mutant, mailUrl, mailTimeoutMs) {
       await app.close()
       app = await startApp({
         databaseUrl: databaseUrl!,
         mailpitUrl: mailUrl ?? mailpitUrl!,
         mutant,
+        mailTimeoutMs,
       })
     },
     request: (path, body) => send(path, body),

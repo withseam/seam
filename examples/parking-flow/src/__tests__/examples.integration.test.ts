@@ -88,4 +88,37 @@ describe.skipIf(!available)("parking flow, example-based", () => {
       await new Promise((resolve) => refusing.close(resolve))
     }
   })
+
+  test("a stalled mail service times out, changes nothing and frees the connection", async () => {
+    // A mail endpoint that accepts connections and never answers.
+    const sockets = new Set<import("node:net").Socket>()
+    const stalled = createServer(() => {})
+    stalled.on("connection", (socket) => sockets.add(socket))
+    await new Promise<void>((resolve) => stalled.listen(0, "127.0.0.1", resolve))
+    const { port } = stalled.address() as { port: number }
+    try {
+      await h.useApp(undefined, `http://127.0.0.1:${port}`, 300)
+      const fixture = await h.seam.setup(initial.manifest)
+      const start = now()
+      const ids = (key: string) => String(fixture.entries[key]!.fields.id!.value)
+      // More proposals than the app's pool has clients: each must release its own.
+      for (let i = 0; i < 3; i++) {
+        const response = await h.request("/proposals", {
+          customerId: ids("customer0"),
+          spaceId: ids("space0"),
+        })
+        expect(response.status).toBe(400)
+      }
+      const unchanged = after(initial, "unchanged", world, [])
+      const result = await h.seam.verify(unchanged.manifest, {
+        before: fixture,
+        window: { start, end: now() },
+      })
+      expect(result.failures).toEqual([])
+    } finally {
+      await h.useApp()
+      for (const socket of sockets) socket.destroy()
+      await new Promise((resolve) => stalled.close(resolve))
+    }
+  }, 30_000)
 })
