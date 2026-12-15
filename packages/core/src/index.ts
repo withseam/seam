@@ -17,9 +17,9 @@ export type { Failure, FailureKind } from "./failure.js"
 export type {
   EntryObservation,
   FieldObservation,
-  Outcome,
   Provenance,
   Snapshot,
+  Verdict,
 } from "./snapshot.js"
 export { defineManifest, type Manifest, type ManifestBuilder } from "./manifest.js"
 export type { FieldSpec, FieldType, Filter, Record_, ResourceSpec, StoreAdapter } from "./store.js"

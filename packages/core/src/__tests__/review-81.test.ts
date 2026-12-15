@@ -55,7 +55,7 @@ test("an event created by a concurrent setup cannot satisfy an already running v
   const setup = writer.setup(m)
   setImmediate(release)
   const [first, fixture] = await Promise.all([pending, setup])
-  expect(fixture.passed).toBe(true)
+  expect(fixture.verdict).toBe("satisfied")
   expect(db.all("mail")).toHaveLength(1)
   expect((await reader.verify(m, { window, explain: false })).passed).toBe(false)
   expect(first.passed).toBe(false)

@@ -121,7 +121,8 @@ describe.skipIf(!url)("MailPit adapter", () => {
 
   test("setup can seed mail as a fixture, and its own check passes", async () => {
     const fixture = await seam.setup(seeded)
-    expect(fixture.entries.welcome).toMatchObject({ outcome: "materialized" })
+    expect(fixture.entries.welcome).toMatchObject({ identity: "bound" })
+    expect(fixture.entries.welcome!.fields.to!.provenance).toBe("materialized")
     expect(fixture.entries.welcome!.fields.to!.value).toEqual(["new@example.test"])
   })
 

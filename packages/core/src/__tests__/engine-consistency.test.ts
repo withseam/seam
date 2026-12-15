@@ -167,7 +167,7 @@ describe("removals are never verified silently", () => {
     db.insert("authors", { name: "alice" })
     db.insert("authors", { name: "alice" })
     const step1 = await seam.verify(root)
-    expect(step1.snapshot.entries.a!.outcome).toBe("unbound")
+    expect(step1.snapshot.entries.a!.identity).toBe("ambiguous")
     await expect(seam.verify(gone, { before: step1.snapshot })).rejects.toThrow(
       /no before snapshot located it/,
     )

@@ -45,14 +45,17 @@ describe("setup and verification agree (round trip)", () => {
   test("a state that was set up verifies, and generated values are observed", async () => {
     const { seam } = world()
     const fixture = await seam.setup(blog)
-    expect(fixture.entries.post!.outcome).toBe("materialized")
+    expect(fixture.entries.post!.identity).toBe("bound")
+    expect(
+      Object.values(fixture.entries.post!.fields).every((f) => f!.provenance === "materialized"),
+    ).toBe(true)
     expect(fixture.entries.post!.fields.author_id!.value).toBe(
       fixture.entries.author!.fields.id!.value,
     )
 
     const result = await seam.verify(blog)
     expect(result.failures).toEqual([])
-    expect(result.snapshot.entries.author!.outcome).toBe("verified")
+    expect(result.snapshot.entries.author!.identity).toBe("bound")
     expect(result.snapshot.entries.author!.fields.token!.provenance).toBe("observed")
   })
 
@@ -65,8 +68,8 @@ describe("setup and verification agree (round trip)", () => {
     // The failed post no longer accounts for its row, so the complete scope
     // reports it too: diagnosis never hides a decided failure (ADR 0010 §7).
     expect(kinds(result)).toEqual(["cell_mismatch", "unexpected"])
-    expect(result.snapshot.entries.post!.outcome).toBe("failed")
-    expect(result.snapshot.entries.post!.fields).toEqual({}) // #23: no declared values as facts
+    expect(result.snapshot.verdict).toBe("violated")
+    expect(result.snapshot.entries).toEqual({}) // #23: no declared values as facts
   })
 
   test("a declared literal on a generated field is written and checked (#7)", async () => {
@@ -94,7 +97,7 @@ describe("identity (ADR 0004)", () => {
     expect(kinds(result)).toEqual(["identity_conflict"])
   })
 
-  test("indistinguishable entries stay unbound; a ref to one fails instead of guessing (#22)", async () => {
+  test("indistinguishable entries stay ambiguous; a ref to one is a constraint, never a guess (#22)", async () => {
     const { db, seam } = world()
     const author = db.insert("authors", { name: "alice" })
     db.insert("posts", { author_id: author.id!, status: "draft" })
@@ -111,7 +114,7 @@ describe("identity (ADR 0004)", () => {
     })
     const step1 = await seam.verify(base)
     expect(step1.passed).toBe(true)
-    expect(step1.snapshot.entries.p1).toMatchObject({ outcome: "unbound", fields: {} })
+    expect(step1.snapshot.entries.p1).toMatchObject({ identity: "ambiguous", fields: {} })
 
     // An orphan comment must not satisfy ref("p1", "id").
     db.insert("comments", { post_id: null, body: "hi" })
@@ -124,7 +127,7 @@ describe("identity (ADR 0004)", () => {
     )
     const step2 = await seam.verify(commented, { before: step1.snapshot })
     expect(step2.passed).toBe(false)
-    expect(kinds(step2)).toContain("ambiguous_identity")
+    expect(step2.snapshot.verdict).toBe("violated")
   })
 
   test("injectivity holds across strata: three entries never pass against two resources", async () => {
@@ -160,7 +163,7 @@ describe("identity (ADR 0004)", () => {
     const result = await seam.verify(manifest)
     expect(result.failures).toEqual([])
     expect(result.snapshot.entries.anyPost).toMatchObject({
-      outcome: "verified",
+      identity: "bound",
       location: { id: 1 },
     })
   })
@@ -217,7 +220,7 @@ describe("identity (ADR 0004)", () => {
         passed: result.passed,
         kinds: kinds(result),
         entries: Object.fromEntries(
-          Object.entries(result.snapshot.entries).map(([k, e]) => [k, [e.outcome, e.location]]),
+          Object.entries(result.snapshot.entries).map(([k, e]) => [k, [e.identity, e.location]]),
         ),
       })
     }
@@ -258,7 +261,7 @@ describe("observations and preconditions (ADR 0005)", () => {
     await seam.setup(root)
     db.update("posts", {}, { status: "broken" })
     const failed = await seam.verify(root)
-    await expect(seam.verify(mid, { before: failed.snapshot })).rejects.toThrow(/did not pass/)
+    await expect(seam.verify(mid, { before: failed.snapshot })).rejects.toThrow(/not satisfied/)
   })
 
   test("a sibling's snapshot is rejected", async () => {
@@ -334,7 +337,7 @@ describe("observations and preconditions (ADR 0005)", () => {
       s.entry("c", "db", "posts", { id: expr.generated(), title: "t" }),
     )
     const step1 = await seam.verify(root)
-    expect(step1.snapshot.entries.a!.outcome).toBe("unbound")
+    expect(step1.snapshot.entries.a!.identity).toBe("ambiguous")
     db.insert("posts", { title: "t" })
     db.delete("authors", { id: 2 })
     // Two unbound entries, one resource left: the descendant cannot pass.

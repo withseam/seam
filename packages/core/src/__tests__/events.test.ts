@@ -71,7 +71,7 @@ describe("events are evidence only when the application produced them during the
     const window = { start: t("10:00:01"), end: t("10:00:09") }
     const result = await w.seam.verify(welcomed, { before: fixture, window })
     expect(result.failures).toEqual([])
-    expect(result.snapshot.entries.welcome!.outcome).toBe("verified")
+    expect(result.snapshot.entries.welcome!.identity).toBe("bound")
   })
 
   test("a matching mail sent before the window is not evidence", async () => {
@@ -149,7 +149,7 @@ describe("events are evidence only when the application produced them during the
     w.send("a@example.test", "Welcome")
     const window = { start: t("10:00:01"), end: t("10:00:09") }
     const step = await w.seam.verify(welcomed, { before: fixture, window })
-    expect(step.snapshot.entries.welcome!.outcome).toBe("unbound")
+    expect(step.snapshot.entries.welcome!.identity).toBe("ambiguous")
     const later = welcomed.extend("later", () => {})
     await expect(
       w.seam.verify(later, {

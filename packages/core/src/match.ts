@@ -119,8 +119,14 @@ export function decideType(problem: TypeProblem): TypeDecision {
   // Components over entries and resources (union-find).
   const parent = new Map<string, string>()
   const find = (x: string): string => {
-    while (parent.get(x) !== x) x = parent.get(x)!
-    return x
+    let root = x
+    while (parent.get(root) !== root) root = parent.get(root)!
+    while (parent.get(x) !== root) {
+      const up = parent.get(x)!
+      parent.set(x, root)
+      x = up
+    }
+    return root
   }
   const add = (x: string) => parent.has(x) || parent.set(x, x)
   for (const [entry, rs] of edges) {

@@ -324,8 +324,8 @@ export function makePlan(env: PlanEnvironment, manifest: Manifest, purpose: Purp
   const { precondition, window } = purpose
   let preconditionLayer = -1
   if (precondition) {
-    if (!precondition.passed)
-      throw new Error(`[seam] the before snapshot comes from a run that did not pass`)
+    if (precondition.verdict !== "satisfied")
+      throw new Error(`[seam] the before snapshot comes from a run that was not satisfied`)
     if (precondition.sandboxId !== env.sandboxId) {
       throw new Error(
         `[seam] the before snapshot comes from another sandbox ("${precondition.sandbox}"); this run uses "${env.sandbox}"; sandboxes are matched by object, not by name`,
@@ -343,15 +343,7 @@ export function makePlan(env: PlanEnvironment, manifest: Manifest, purpose: Purp
     throw new Error(`[seam] the window starts after it ends`)
 
   const carried = (key: string): EntryObservation | undefined => own(precondition?.entries, key)
-  const located = (key: string): boolean => {
-    const entry = carried(key)
-    return (
-      entry !== undefined &&
-      entry.location !== undefined &&
-      entry.outcome !== "unbound" &&
-      entry.outcome !== "failed"
-    )
-  }
+  const located = (key: string): boolean => carried(key)?.identity === "bound"
 
   // Every persistent entry is verified on every run (ADR 0012). An event is
   // verified only by the run whose manifest layers add or change it; an
@@ -375,8 +367,9 @@ export function makePlan(env: PlanEnvironment, manifest: Manifest, purpose: Purp
   for (const entry of toVerify) {
     const fields = new Map<string, Expr>()
     const observed = carried(entry.key)
+    const facts = observed?.identity === "bound" ? observed.fields : undefined
     for (const [field, def] of entry.fields) {
-      const fact = own(observed?.fields, field)
+      const fact = own(facts, field)
       fields.set(
         field,
         def.layer <= preconditionLayer && fact ? carry(def.expr, fact.value) : def.expr,
@@ -385,18 +378,26 @@ export function makePlan(env: PlanEnvironment, manifest: Manifest, purpose: Purp
     expected.set(entry.key, fields)
   }
 
-  // A located persistent entry keeps its identity (ADR 0010 §2).
+  // A bound persistent entry keeps its identity (ADR 0010 §2). Updating an
+  // inherited entry needs that identity: one ambiguous in the before snapshot
+  // could be satisfied by a look-alike insert (ADR 0011 §2).
   const pins = new Map<string, Located>()
   for (const entry of toVerify) {
     const prior = carried(entry.key)
-    if (!isEventType(entry) && located(entry.key) && prior!.location) {
-      pins.set(entry.key, locate(entry.store, entry.resource, specOf(env, entry), prior!.location))
+    if (!isEventType(entry) && prior?.identity === "bound") {
+      pins.set(entry.key, locate(entry.store, entry.resource, specOf(env, entry), prior.location))
+    }
+    const inherited = entry.touched.some((layer) => layer <= preconditionLayer)
+    if (precondition && inherited && isNew(entry) && !located(entry.key)) {
+      throw new Error(
+        `[seam] "${entry.key}" is updated in "${manifest.name}", but the before snapshot did not bind it; declare a field that tells it apart first`,
+      )
     }
   }
   const reserved = new Set(
     carriedEvents.map((key) => {
-      const entry = carried(key)!
-      return locate(entry.store, entry.resource, specOf(env, entry), entry.location!).id
+      const entry = carried(key) as Extract<EntryObservation, { identity: "bound" }>
+      return locate(entry.store, entry.resource, specOf(env, entry), entry.location).id
     }),
   )
 
@@ -444,8 +445,13 @@ export function makePlan(env: PlanEnvironment, manifest: Manifest, purpose: Purp
   const excludedEvents = new Set([
     ...env.ledger.createdEvents,
     ...Object.values(precondition?.entries ?? {})
-      .filter((e) => e.outcome === "materialized" && e.location && isEventType(e))
-      .map((e) => locate(e.store, e.resource, specOf(env, e), e.location!).id),
+      .filter(
+        (e): e is Extract<EntryObservation, { identity: "bound" }> =>
+          e.identity === "bound" &&
+          isEventType(e) &&
+          Object.values(e.fields).some((f) => f.provenance === "materialized"),
+      )
+      .map((e) => locate(e.store, e.resource, specOf(env, e), e.location).id),
   ])
 
   return Object.freeze({
