@@ -9,6 +9,11 @@
  * boundary contract is insufficient: splitting the flow at this seam hides a
  * bug that the chained flow shows.
  *
+ * The runs are compared on the business state, keyed by business keys
+ * (emails, space codes): generated ids and timestamps never count as
+ * differences, while joins follow the real references, so a wrong reference
+ * still shows as a different space.
+ *
  * Agreement on a finite number of runs is evidence, not proof that every
  * future operation behaves the same from both states.
  */
@@ -23,6 +28,7 @@ const initial = start(world)
 const proposed = after(initial, "proposed", world, [{ propose: { customer: 0, space: 0 } }])
 const reproposed = after(proposed, "reproposed", world, [{ propose: { customer: 0, space: 1 } }])
 const registered = after(reproposed, "registered", world, [{ register: 0 }])
+const alice = "alice@example.test"
 
 describe.skipIf(!available)("parking flow, chained versus independent", () => {
   let h: Harness
@@ -35,7 +41,7 @@ describe.skipIf(!available)("parking flow, chained versus independent", () => {
   })
   beforeEach(async () => h.reset())
 
-  /** Registration after the real proposals: does it satisfy `registered`? */
+  /** Registration after the real proposals. */
   async function chained() {
     await h.reset()
     const fixture = await h.seam.setup(initial.manifest)
@@ -46,7 +52,9 @@ describe.skipIf(!available)("parking flow, chained versus independent", () => {
     const boundary = await h.seam.verify(reproposed.manifest, { before: fixture, window })
     expect(boundary.failures, "the boundary contract holds in the chained run").toEqual([])
     window = await h.perform(boundary.snapshot, [{ register: 0 }])
-    return (await h.seam.verify(registered.manifest, { before: boundary.snapshot, window })).passed
+    const before = boundary.snapshot
+    const result = await h.seam.verify(registered.manifest, { before, window })
+    return { passed: result.passed, state: await h.businessState() }
   }
 
   /** Registration from a fixture of the boundary contract. */
@@ -54,7 +62,8 @@ describe.skipIf(!available)("parking flow, chained versus independent", () => {
     await h.reset()
     const fixture = await h.seam.setup(reproposed.manifest)
     const window = await h.perform(fixture, [{ register: 0 }])
-    return (await h.seam.verify(registered.manifest, { before: fixture, window })).passed
+    const result = await h.seam.verify(registered.manifest, { before: fixture, window })
+    return { passed: result.passed, state: await h.businessState() }
   }
 
   const compare = async (mutant?: Mutant) => {
@@ -63,13 +72,23 @@ describe.skipIf(!available)("parking flow, chained versus independent", () => {
   }
 
   test("the correct app behaves the same from both states", async () => {
-    expect(await compare()).toEqual({ chained: true, independent: true })
+    const { chained, independent } = await compare()
+    expect(chained.passed).toBe(true)
+    expect(independent.passed).toBe(true)
+    expect(chained.state).toEqual(independent.state)
+    expect(chained.state.prospects).toEqual({ [alice]: "N2" })
   })
 
   test("a stale client cache: only the chained run shows the bug", async () => {
     // The boundary contract declares the database, not the cache. The fixture
     // has no cache, so the independent run registers the right space; the
     // chained run registers the space the cache remembered.
-    expect(await compare("stale-cache")).toEqual({ chained: false, independent: true })
+    const { chained, independent } = await compare("stale-cache")
+    expect(independent.passed).toBe(true)
+    expect(independent.state.prospects).toEqual({ [alice]: "N2" })
+    expect(chained.passed).toBe(false)
+    expect(chained.state.prospects).toEqual({ [alice]: "N1" })
+    // The proposals agree: the registration alone differs.
+    expect(chained.state.proposals).toEqual(independent.state.proposals)
   })
 })

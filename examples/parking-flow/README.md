@@ -29,16 +29,31 @@ The application ([src/app.ts](src/app.ts)) is a tiny HTTP API on PostgreSQL that
 
 Generators and runners shared by these files are in [flows.ts](src/__tests__/flows.ts).
 
+### Important histories are not left to chance
+
+Six constructed histories always run in both PBT and MBT (fast-check `examples`), before the random ones:
+
+- re-proposed elsewhere, then registered (the history a stale cache gets wrong);
+- re-proposed the same space;
+- customers interleaved;
+- every operation repeated;
+- rejected requests (a registration without a proposal, an unknown space) that change nothing;
+- the bystander re-proposed.
+
+`classify` labels which of these a run reached, from the business state alone. Each suite asserts that every label was reached, so its coverage does not depend on the seed or the run count. Each suite also prints what it ran: commands, operations per kind, commands MBT skipped because a precondition failed, and how often each history was reached. A failure prints the seed and replay path (pass them back to `fc.assert` to reproduce) and the shrunk counterexample.
+
 ## What the mutants show
 
-| Mutant              | The bug                                               | Caught by                                                     |
-| ------------------- | ----------------------------------------------------- | ------------------------------------------------------------- |
-| `first-space`       | registers the lot's first space                       | the prospect's reference to the chosen space                  |
-| `ignore-reproposal` | ignores a second proposal                             | the missing proposal and mail                                 |
-| `other-customer`    | supersedes another customer's proposal                | the bystander's row, kept at its observed value with `before` |
-| `insert-not-update` | adds a proposal without superseding the old one       | the old proposal's declared status                            |
-| `skip-mail`         | sends no proposal mail                                | the mail entries                                              |
-| `stale-cache`       | registers from a cache that re-proposals never update | the chained flow only (see below)                             |
+| Mutant              | The bug                                               | Detected at                                                          |
+| ------------------- | ----------------------------------------------------- | -------------------------------------------------------------------- |
+| `first-space`       | registers the lot's first space                       | `prospectN.space_id`: the prospect's reference to the chosen space   |
+| `ignore-reproposal` | ignores a second proposal                             | `proposalN.status`, `proposalN.space_id` and the mail                |
+| `other-customer`    | supersedes another customer's proposal                | `bystanderProposal.status`, kept at its observed value with `before` |
+| `insert-not-update` | adds a proposal without superseding the old one       | the old proposal's declared `status`                                 |
+| `skip-mail`         | sends no proposal mail                                | `proposalNMail`                                                      |
+| `stale-cache`       | registers from a cache that re-proposals never update | `prospectN.space_id`, in chained runs only (see below)               |
+
+A mutant counts as detected only for the intended reason: Seam reports a contract violation at the rows the bug corrupts, for each method separately. A crash, a rejected request, a failed setup or a timeout is not a detection, and fails the mutation test.
 
 These are manual mutants, chosen because each is a plausible business bug. Automated mutation testing (Stryker) is a complement: it mutates code mechanically and measures which mutants the suite kills. Neither kind proves the business rules right. A detected mutant only shows that the tests would catch that particular bug.
 
@@ -49,7 +64,7 @@ The boundary contract after re-proposal (`reproposed`) declares the database, no
 - **Chained:** the boundary contract holds, then registration uses the stale cache and registers the first space. The registered contract fails.
 - **Independent:** setup builds the boundary state with an empty cache, so registration reads the database and passes.
 
-Both runs start from a state that satisfies the same manifest, yet they disagree. The manifest is not sufficient at this seam. The differential test makes that visible, and the research behind it is tracked in #93. Agreement between the two runs is evidence, not proof: finitely many runs cannot show that every later operation behaves the same from both states.
+Both runs start from a state that satisfies the same manifest, yet they disagree. The test compares the business state keyed by emails and space codes, so generated ids and timestamps never count as a difference, while joins follow the real references. The proposals agree, and only the registered space differs (N1 instead of N2). The manifest is not sufficient at this seam. The differential test makes that visible, and the research behind it is tracked in #93. Agreement between the two runs is evidence, not proof: finitely many runs cannot show that every later operation behaves the same from both states.
 
 ## Running
 
@@ -59,3 +74,17 @@ SEAM_TEST_POSTGRES_URL=postgres://postgres:postgres@127.0.0.1:5432/seam_test \
 SEAM_TEST_MAILPIT_URL=http://127.0.0.1:8025 \
 vp exec vitest run examples/parking-flow
 ```
+
+## Status against #89
+
+| Requirement                                                       | Status                                                                     |
+| ----------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| The last proposed space is registered                             | done                                                                       |
+| Other customers' records are unchanged                            | done (the bystander, with `before`)                                        |
+| No duplicate from a re-proposal or a repeated registration        | done (complete scopes; repeated histories)                                 |
+| Rejected requests leave state unchanged                           | done for the requests the app rejects; there is no authorization yet (#94) |
+| Required mails go to the right address                            | done for proposal mails; the app sends no registration mail                |
+| No extra resources in complete scopes                             | done                                                                       |
+| Chained versus independent runs                                   | done (differential test)                                                   |
+| Application, approval and the price fixed at approval; its mutant | not implemented: the app has no approval yet                               |
+| Stryker on the app                                                | not done; the manual mutants above are the measurement here                |

@@ -21,14 +21,30 @@ if (!available && process.env.SEAM_REQUIRE_INTEGRATION === "1") {
 export const now = () => Instant.fromEpochMilliseconds(Date.now())
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
 
+export interface BusinessState {
+  /** Customer email → codes of their proposals in creation order, with status. */
+  readonly proposals: Readonly<Record<string, readonly string[]>>
+  /** Customer email → the code of the space they are registered for. */
+  readonly prospects: Readonly<Record<string, string>>
+}
+
 export interface Harness {
   readonly seam: Seam
   /** Empties every table and the mailbox, and gives a fresh Seam instance. */
   reset(): Promise<void>
   /** Restarts the app, optionally with a deliberate bug. */
   useApp(mutant?: Mutant): Promise<void>
-  /** Performs steps through the API; returns the window they ran in. */
+  /**
+   * Performs steps through the API; returns the window they ran in. A
+   * rejected step must be answered with 400; anything else throws.
+   */
   perform(ids: Snapshot, steps: readonly Step[]): Promise<{ start: Instant; end: Instant }>
+  /**
+   * The business state, read with plain SQL and keyed by business keys
+   * (emails, space codes) instead of generated ids. Joins follow the real
+   * references, so a wrong reference still shows as a different space.
+   */
+  businessState(): Promise<BusinessState>
   close(): Promise<void>
 }
 
@@ -40,6 +56,8 @@ export async function openHarness(): Promise<Harness> {
   let app: App = await startApp({ databaseUrl: databaseUrl!, mailpitUrl: mailpitUrl! })
   let seam: Seam | undefined
 
+  const send = (path: string, body: unknown) =>
+    fetch(`${app.url}${path}`, { method: "POST", body: JSON.stringify(body) })
   const call = async (path: string, body: unknown) => {
     const response = await fetch(`${app.url}${path}`, {
       method: "POST",
@@ -78,12 +96,45 @@ export async function openHarness(): Promise<Harness> {
             customerId: id(ids, `customer${step.propose.customer}`),
             spaceId: id(ids, `space${step.propose.space}`),
           })
+        } else if ("rejected" in step) {
+          const r = step.rejected
+          const response =
+            "register" in r
+              ? await send("/prospects", { customerId: id(ids, `customer${r.register}`) })
+              : await send("/proposals", {
+                  customerId: id(ids, `customer${r.proposeUnknownSpace}`),
+                  spaceId: "-1",
+                })
+          if (response.status !== 400) {
+            throw new Error(`a request the app must reject answered ${response.status}`)
+          }
         } else {
           await call("/prospects", { customerId: id(ids, `customer${step.register}`) })
         }
       }
       await settle()
       return { start, end: now() }
+    },
+    async businessState() {
+      const proposals: Record<string, string[]> = {}
+      for (const row of await dialect.query(
+        `SELECT c.email, s.code, p.status FROM parking_proposals p
+         JOIN parking_customers c ON c.id = p.customer_id
+         JOIN parking_spaces s ON s.id = p.space_id ORDER BY p.id`,
+        [],
+      )) {
+        ;(proposals[String(row.email)] ??= []).push(`${row.code}:${row.status}`)
+      }
+      const prospects: Record<string, string> = {}
+      for (const row of await dialect.query(
+        `SELECT c.email, s.code FROM parking_prospects x
+         JOIN parking_customers c ON c.id = x.customer_id
+         JOIN parking_spaces s ON s.id = x.space_id`,
+        [],
+      )) {
+        prospects[String(row.email)] = String(row.code)
+      }
+      return { proposals, prospects }
     },
     async close() {
       await app.close()

@@ -8,6 +8,9 @@
  * - POST /prospects { customerId }  registers the customer as a prospect for
  *   the space of their active proposal. Registering twice changes nothing.
  *
+ * Rejected requests (an unknown customer or space, a registration without an
+ * active proposal) answer 400 and change nothing.
+ *
  * `mutant` switches on a deliberate bug, for mutation testing.
  */
 
@@ -75,6 +78,13 @@ export async function startApp(options: {
 
   const routes: Record<string, (body: Record<string, string>) => Promise<unknown>> = {
     async "/proposals"({ customerId, spaceId }) {
+      // A proposal needs a known customer and a known space; otherwise nothing changes.
+      const known = await one(
+        "SELECT (SELECT count(*) FROM parking_customers WHERE id = $1) AS c, (SELECT count(*) FROM parking_spaces WHERE id = $2) AS s",
+        [customerId, spaceId],
+      )
+      if (Number(known.c) !== 1 || Number(known.s) !== 1)
+        throw new Error("unknown customer or space")
       const active = await one(
         "SELECT id FROM parking_proposals WHERE customer_id = $1 AND status = 'active'",
         [customerId],
@@ -146,8 +156,9 @@ export async function startApp(options: {
     try {
       const route = routes[request.url ?? ""]
       if (!route || request.method !== "POST") throw new Error("not found")
+      const result = await route(JSON.parse(body || "{}"))
       response.writeHead(200, { "content-type": "application/json" })
-      response.end(JSON.stringify(await route(JSON.parse(body || "{}"))))
+      response.end(JSON.stringify(result))
     } catch (error) {
       response.writeHead(400).end(String(error))
     }
