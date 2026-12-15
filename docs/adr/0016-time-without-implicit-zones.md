@@ -18,7 +18,7 @@ A zone in the rule context would let a rule turn a local value into an instant, 
 1. **`Instant` is absolute.** Two instants are equal when they denote the same point in time, whatever offset they were written with.
 2. **`LocalDateTime` and `LocalDate` have no zone.** They are compared by their canonical text. A local value never equals an instant.
 3. **No implicit conversion.** Neither the core, a rule nor an adapter converts between local and absolute time on Seam's behalf. An adapter maps each store type to one value type: MySQL `DATETIME` and PostgreSQL `timestamp` are `LocalDateTime`, and `TIMESTAMP` and `timestamptz` are `Instant`.
-4. **`instantInWindow` judges instants only.** Binding it to a local date-time field is refused before any I/O.
+4. **`instantInWindow` judges instants only.** On a store that declares its field types, binding it to a local date-time field is refused before any I/O. On a store without field types, nothing is known before the read; the rule then fails any value that is not an instant, so a local date-time never satisfies it.
 5. **An event's `occurredAt` must be an instant field**, so that "occurred during this run" is defined without a zone.
 6. **`RuleContext` has no timezone.** A zone-aware rule, such as "today in Asia/Tokyo", waits for a concrete use case. It would then take its zone as an explicit argument in the manifest, never from the environment.
 

@@ -243,6 +243,20 @@ describe("time without implicit zones (ADR 0016)", () => {
     )
   })
 
+  test("on a store without field types, a local date-time never satisfies instantInWindow", async () => {
+    const store = memoryStore({ t: { key: ["id"] } })
+    store.insert("t", { id: 1, at: new LocalDateTime("2026-06-01T10:00:05") })
+    const m = defineManifest("m", (s) =>
+      s.entry("x", "db", "t", { id: 1, at: rule.instantInWindow() }),
+    )
+    const window = {
+      start: Instant.parse("2026-06-01T10:00:00Z"),
+      end: Instant.parse("2026-06-01T10:00:10Z"),
+    }
+    const result = await createSeam({ stores: { db: store }, clock }).verify(m, { window })
+    expect(result.passed).toBe(false)
+  })
+
   test("a local date-time is compared as written, without conversion", async () => {
     const store = db()
     store.insert("t", { id: 1, at: new LocalDateTime("2026-06-01T19:00:00") })
