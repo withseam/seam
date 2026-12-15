@@ -257,7 +257,10 @@ export function conformanceSuite(
       await harness.reset()
       await harness.insert("kit_a", { label: "twin" })
       await harness.insert("kit_a", { label: "twin" })
-      const [first, second] = await harness.store.discover("kit_a", [{ label: "twin" }])
+      // A store may return a record more than once: take two distinct ids.
+      const twins = await harness.store.discover("kit_a", [{ label: "twin" }])
+      const first = twins[0]
+      const second = twins.find((r) => !valueEquals(r.id!, first!.id!))
       const s = manifestOf([
         (s) => s.entry("x", "db", "kit_a", { id: expr.generated(), label: "twin" }),
         (s) => s.entry("y", "db", "kit_a", { id: expr.generated(), label: "twin" }),
