@@ -359,8 +359,9 @@ interface Rule<T extends SeamValue> {
 ```
 
 - `RuleContext` carries the **clock** (a fixed reference time for the run, the
-  test window for verification), the **random source** (seedable) and the
-  **timezone**. A rule never reads `Date.now()` or `Math.random()`.
+  test window for verification) and the **random source** (seedable). It has
+  no timezone: local and absolute time are never converted implicitly
+  (ADR 0016). A rule never reads `Date.now()` or `Math.random()`.
 - Sampling and membership describe the same set. Every built-in rule has a
   property test: `member(sample()) === pass`.
 - A rule is accepted for a field only if its `valueType` matches the field's
