@@ -15,7 +15,9 @@
  */
 
 import { execFileSync } from "node:child_process"
-import { readFileSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 
 const core = (file) => `packages/core/src/${file}`
 
@@ -153,36 +155,78 @@ const MUTANTS = [
 
 const filter = process.argv.slice(2)
 const selected = MUTANTS.filter((m) => filter.length === 0 || filter.some((w) => m.id.includes(w)))
+
+// Ctrl-C must never leave a source file mutated: the default handler would
+// exit before `finally` restores it, so record the interrupt and stop after
+// the restore instead.
+let interrupted = false
+process.on("SIGINT", () => {
+  interrupted = true
+})
+
+/** Killed only by a failed assertion; a crash, a load error or a timeout is not a kill. */
+function judge(report) {
+  const failed = report.testResults.flatMap((file) =>
+    file.assertionResults.filter((t) => t.status === "failed"),
+  )
+  const assertion = failed.filter((t) =>
+    // A fast-check property failure is an assertion about results too; Vitest
+    // reports only its summary, so it counts as one.
+    t.failureMessages.some((m) => /AssertionError|expected .* to |Property failed/.test(m)),
+  )
+  if (assertion.length > 0)
+    return {
+      status: `killed (${assertion.length} tests)`,
+      killers: assertion.map((t) => t.fullName),
+    }
+  if (failed.length > 0 || report.numFailedTestSuites > 0)
+    return { status: "error (no assertion failed)", killers: [] }
+  return { status: "SURVIVED", killers: [] }
+}
+
 const results = []
+const out = mkdtempSync(join(tmpdir(), "core-mutants-"))
 for (const mutant of selected) {
+  // Yield, so a pending SIGINT reaches the handler between mutants.
+  await new Promise((resolve) => setImmediate(resolve))
+  if (interrupted) break
   const original = readFileSync(mutant.file, "utf8")
   const count = original.split(mutant.find).length - 1
   if (count !== 1) {
     results.push({ ...mutant, status: `not applied (${count} matches)` })
     continue
   }
+  const reportFile = join(out, `${mutant.id}.json`)
   writeFileSync(mutant.file, original.replace(mutant.find, mutant.replace))
-  let output = ""
-  let status
   try {
-    output = execFileSync("vp", ["exec", "vitest", "run", "packages/core"], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-    })
-    status = "SURVIVED"
-  } catch (error) {
-    output = `${error.stdout ?? ""}${error.stderr ?? ""}`
-    const failed = /Tests\s+(\d+) failed/.exec(output)
-    status = failed ? `killed (${failed[1]} tests)` : "error (the suite did not run)"
+    execFileSync(
+      "vp",
+      ["exec", "vitest", "run", "packages/core", "--reporter=json", `--outputFile=${reportFile}`],
+      {
+        stdio: "ignore",
+      },
+    )
+  } catch {
+    // A failing run is judged from its report below.
   } finally {
     writeFileSync(mutant.file, original)
   }
-  const killers = [...output.matchAll(/^\s+× (.+?)(?: \d+ms)?$/gm)].map((m) => m[1]).slice(0, 3)
-  results.push({ ...mutant, status, killers })
+  let verdict
+  try {
+    verdict = judge(JSON.parse(readFileSync(reportFile, "utf8")))
+  } catch {
+    verdict = { status: "error (no report)", killers: [] }
+  }
+  results.push({ ...mutant, ...verdict })
 }
+rmSync(out, { recursive: true, force: true })
 for (const r of results) {
-  console.log(`${r.status.padEnd(24)} ${r.id}  — ${r.guarantee}`)
-  for (const k of r.killers ?? []) console.log(`${"".padEnd(26)}× ${k}`)
+  console.log(`${r.status.padEnd(28)} ${r.id}  — ${r.guarantee}`)
+  for (const k of (r.killers ?? []).slice(0, 3)) console.log(`${"".padEnd(30)}× ${k}`)
+}
+if (interrupted) {
+  console.log("interrupted: every source file is restored")
+  process.exit(130)
 }
 if (results.some((r) => r.status !== "SURVIVED" && !r.status.startsWith("killed")))
   process.exitCode = 2

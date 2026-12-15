@@ -14,6 +14,7 @@ set -u
 files=("$@")
 [ ${#files[@]} -eq 0 ] && files=(packages/core/src/*.ts)
 mkdir -p reports/mutation
+failed=0
 for f in "${files[@]}"; do
   name=$(basename "$f" .ts)
   node -e '
@@ -23,6 +24,13 @@ for f in "${files[@]}"; do
     fs.writeFileSync(`reports/mutation/stryker.${name}.json`, JSON.stringify(c, null, 2))
   ' "$f" "$name"
   start=$(date +%s)
-  vp exec stryker run "reports/mutation/stryker.$name.json" > "reports/mutation/$name.log" 2>&1
-  echo "$f: $(grep -E '^All files' "reports/mutation/$name.log" | tail -1) ($(( $(date +%s) - start ))s)"
+  # A stale report must never stand in for a failed run.
+  rm -f "reports/mutation/$name.json"
+  if vp exec stryker run "reports/mutation/stryker.$name.json" > "reports/mutation/$name.log" 2>&1; then
+    echo "$f: $(grep -E '^All files' "reports/mutation/$name.log" | tail -1) ($(( $(date +%s) - start ))s)"
+  else
+    echo "$f: FAILED, see reports/mutation/$name.log"
+    failed=1
+  fi
 done
+exit "$failed"
