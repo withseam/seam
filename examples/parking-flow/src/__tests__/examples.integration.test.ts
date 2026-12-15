@@ -5,11 +5,12 @@
  * bystander, already holds an active proposal for N3 and must be untouched.
  */
 
+import { createServer } from "node:http"
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest"
 import type { Snapshot } from "seam-core"
 import { after, start, type FlowState } from "../manifests.js"
 import { exampleWorld } from "./flows.js"
-import { available, openHarness, type Harness } from "./harness.js"
+import { available, now, openHarness, type Harness } from "./harness.js"
 
 const world = exampleWorld
 const ALICE = 0
@@ -57,5 +58,34 @@ describe.skipIf(!available)("parking flow, example-based", () => {
   test("registering twice creates no duplicate", async () => {
     const fixture = await h.seam.setup(reproposed.manifest)
     await step(fixture, registered, [{ register: ALICE }, { register: ALICE }])
+  })
+
+  test("a proposal whose mail is refused answers 400 and changes nothing", async () => {
+    // A mail endpoint that refuses every message.
+    const refusing = createServer((_, response) => response.writeHead(503).end())
+    await new Promise<void>((resolve) => refusing.listen(0, "127.0.0.1", resolve))
+    const { port } = refusing.address() as { port: number }
+    try {
+      await h.useApp(undefined, `http://127.0.0.1:${port}`)
+      const fixture = await h.seam.setup(initial.manifest)
+      const start = now()
+      const ids = (key: string) => String(fixture.entries[key]!.fields.id!.value)
+      const response = await h.request("/proposals", {
+        customerId: ids("customer0"),
+        spaceId: ids("space0"),
+      })
+      expect(response.status).toBe(400)
+      expect(await response.text()).toMatch(/the mail was not accepted: 503/)
+      // The stored state is still exactly the start state.
+      const unchanged = after(initial, "unchanged", world, [])
+      const result = await h.seam.verify(unchanged.manifest, {
+        before: fixture,
+        window: { start, end: now() },
+      })
+      expect(result.failures).toEqual([])
+    } finally {
+      await h.useApp()
+      await new Promise((resolve) => refusing.close(resolve))
+    }
   })
 })

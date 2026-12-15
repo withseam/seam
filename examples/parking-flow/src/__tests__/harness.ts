@@ -32,8 +32,10 @@ export interface Harness {
   readonly seam: Seam
   /** Empties every table and the mailbox, and gives a fresh Seam instance. */
   reset(): Promise<void>
-  /** Restarts the app, optionally with a deliberate bug. */
-  useApp(mutant?: Mutant): Promise<void>
+  /** Restarts the app, optionally with a deliberate bug or another mail endpoint. */
+  useApp(mutant?: Mutant, mailUrl?: string): Promise<void>
+  /** Sends a raw request to the app. */
+  request(path: string, body: unknown): Promise<Response>
   /**
    * Performs steps through the API; returns the window they ran in. A
    * rejected step must be answered with 400; anything else throws.
@@ -84,10 +86,15 @@ export async function openHarness(): Promise<Harness> {
         sandbox: createSandbox({ name: "parking-example", stores: { db, mail } }),
       })
     },
-    async useApp(mutant) {
+    async useApp(mutant, mailUrl) {
       await app.close()
-      app = await startApp({ databaseUrl: databaseUrl!, mailpitUrl: mailpitUrl!, mutant })
+      app = await startApp({
+        databaseUrl: databaseUrl!,
+        mailpitUrl: mailUrl ?? mailpitUrl!,
+        mutant,
+      })
     },
+    request: (path, body) => send(path, body),
     async perform(ids, steps) {
       const start = now()
       for (const step of steps) {

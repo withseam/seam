@@ -77,14 +77,14 @@ vp exec vitest run examples/parking-flow
 
 ## Status against #89
 
-| Requirement                                                       | Status                                                                     |
-| ----------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| The last proposed space is registered                             | done                                                                       |
-| Other customers' records are unchanged                            | done (the bystander, with `before`)                                        |
-| No duplicate from a re-proposal or a repeated registration        | done (complete scopes; repeated histories)                                 |
-| Rejected requests leave state unchanged                           | done for the requests the app rejects; there is no authorization yet (#94) |
-| Required mails go to the right address                            | done for proposal mails; the app sends no registration mail                |
-| No extra resources in complete scopes                             | done                                                                       |
-| Chained versus independent runs                                   | done (differential test)                                                   |
-| Application, approval and the price fixed at approval; its mutant | not implemented: the app has no approval yet                               |
-| Stryker on the app                                                | not done; the manual mutants above are the measurement here                |
+| Requirement                                                                                                        | Status                                                                     |
+| ------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------- |
+| The last proposed space is registered (at the customer's first registration; registering again keeps the prospect) | done                                                                       |
+| Other customers' records are unchanged                                                                             | done (the bystander, with `before`)                                        |
+| No duplicate from a re-proposal or a repeated registration                                                         | done (complete scopes; repeated histories)                                 |
+| Rejected requests leave state unchanged                                                                            | done for the requests the app rejects; there is no authorization yet (#94) |
+| Required mails go to the right address                                                                             | done for proposal mails; the app sends no registration mail                |
+| No extra resources in complete scopes                                                                              | done                                                                       |
+| Chained versus independent runs                                                                                    | done (differential test)                                                   |
+| Application, approval and the price fixed at approval; its mutant                                                  | not implemented: the app has no approval yet                               |
+| Stryker on the app                                                                                                 | not done; the manual mutants above are the measurement here                |

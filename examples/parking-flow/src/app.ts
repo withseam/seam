@@ -78,50 +78,64 @@ export async function startApp(options: {
 
   const routes: Record<string, (body: Record<string, string>) => Promise<unknown>> = {
     async "/proposals"({ customerId, spaceId }) {
-      // A proposal needs a known customer and a known space; otherwise nothing changes.
-      const known = await one(
-        "SELECT (SELECT count(*) FROM parking_customers WHERE id = $1) AS c, (SELECT count(*) FROM parking_spaces WHERE id = $2) AS s",
-        [customerId, spaceId],
-      )
-      if (Number(known.c) !== 1 || Number(known.s) !== 1)
-        throw new Error("unknown customer or space")
-      const active = await one(
-        "SELECT id FROM parking_proposals WHERE customer_id = $1 AND status = 'active'",
-        [customerId],
-      )
-      if (active && mutant === "ignore-reproposal") return { id: String(active.id) }
-      if (mutant === "other-customer") {
-        await pool.query(
-          "UPDATE parking_proposals SET status = 'superseded' WHERE customer_id <> $1",
+      // One transaction, committed only after the mail is accepted: a
+      // rejected proposal changes nothing.
+      const client = await pool.connect()
+      const q = async (sql: string, params: unknown[]) => (await client.query(sql, params)).rows[0]
+      try {
+        await client.query("BEGIN")
+        const known = await q(
+          "SELECT (SELECT count(*) FROM parking_customers WHERE id = $1) AS c, (SELECT count(*) FROM parking_spaces WHERE id = $2) AS s",
+          [customerId, spaceId],
+        )
+        if (Number(known.c) !== 1 || Number(known.s) !== 1)
+          throw new Error("unknown customer or space")
+        const active = await q(
+          "SELECT id FROM parking_proposals WHERE customer_id = $1 AND status = 'active'",
           [customerId],
         )
-      } else if (mutant !== "insert-not-update") {
-        await pool.query(
-          "UPDATE parking_proposals SET status = 'superseded' WHERE customer_id = $1 AND status = 'active'",
-          [customerId],
+        if (active && mutant === "ignore-reproposal") {
+          await client.query("COMMIT")
+          return { id: String(active.id) }
+        }
+        if (mutant === "other-customer") {
+          await q("UPDATE parking_proposals SET status = 'superseded' WHERE customer_id <> $1", [
+            customerId,
+          ])
+        } else if (mutant !== "insert-not-update") {
+          await q(
+            "UPDATE parking_proposals SET status = 'superseded' WHERE customer_id = $1 AND status = 'active'",
+            [customerId],
+          )
+        }
+        const proposal = await q(
+          "INSERT INTO parking_proposals (customer_id, space_id) VALUES ($1, $2) RETURNING id",
+          [customerId, spaceId],
         )
+        const customer = await q("SELECT email FROM parking_customers WHERE id = $1", [customerId])
+        const space = await q("SELECT code FROM parking_spaces WHERE id = $1", [spaceId])
+        if (mutant !== "skip-mail") {
+          const sent = await fetch(`${options.mailpitUrl}/api/v1/send`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              From: { Email: "parking@lots.example" },
+              To: [{ Email: customer.email }],
+              Subject: "Parking proposal",
+              Text: `Proposed space: ${space.code}`,
+            }),
+          })
+          if (!sent.ok) throw new Error(`the mail was not accepted: ${sent.status}`)
+        }
+        await client.query("COMMIT")
+        if (mutant !== "stale-cache" || !cache.has(customerId)) cache.set(customerId, spaceId)
+        return { id: String(proposal.id) }
+      } catch (error) {
+        await client.query("ROLLBACK")
+        throw error
+      } finally {
+        client.release()
       }
-      const proposal = await one(
-        "INSERT INTO parking_proposals (customer_id, space_id) VALUES ($1, $2) RETURNING id",
-        [customerId, spaceId],
-      )
-      if (mutant !== "stale-cache" || !cache.has(customerId)) cache.set(customerId, spaceId)
-      const customer = await one("SELECT email FROM parking_customers WHERE id = $1", [customerId])
-      const space = await one("SELECT code FROM parking_spaces WHERE id = $1", [spaceId])
-      if (mutant !== "skip-mail") {
-        const sent = await fetch(`${options.mailpitUrl}/api/v1/send`, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            From: { Email: "parking@lots.example" },
-            To: [{ Email: customer.email }],
-            Subject: "Parking proposal",
-            Text: `Proposed space: ${space.code}`,
-          }),
-        })
-        if (!sent.ok) throw new Error(`the mail was not accepted: ${sent.status}`)
-      }
-      return { id: String(proposal.id) }
     },
 
     async "/prospects"({ customerId }) {
