@@ -8,5 +8,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./testkit": "./src/testkit/index.ts"
+  },
+  "devDependencies": {
+    "fast-check": "^4.11.0"
   }
 }
