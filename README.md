@@ -87,7 +87,9 @@ What the pieces mean:
   what it did not: each entry's identity (bound, ambiguous, or undecided when
   the run did not pass), whether `before` pinned it, how each field was checked
   (against its expression, or held at the value `before` observed), the scopes,
-  removals and resource types read. It holds no values, makes no query and
+  removals and resource types read. For a run that did not pass, it lists what
+  was in scope, not what held: only `satisfied` establishes that every listed
+  constraint was evaluated and held. It holds no values, makes no query and
   never changes the verdict ([ADR 0015](./docs/adr/0015-verification-coverage.md),
   schema in [docs/coverage.schema.json](./docs/coverage.schema.json)).
 

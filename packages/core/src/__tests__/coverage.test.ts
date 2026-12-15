@@ -356,3 +356,51 @@ describe("the published JSON Schema describes the coverage", () => {
     ).toBe(false)
   })
 })
+
+describe("review of #106", () => {
+  test("an entry or field named __proto__ stays in the coverage", async () => {
+    const db = memoryStore({ rows: { key: ["id"] } })
+    db.insert("rows", JSON.parse('{"id":1,"__proto__":"x"}'))
+    const m = defineManifest("m", (s) =>
+      s.entry("__proto__", "db", "rows", JSON.parse('{"id":1,"__proto__":"x"}')),
+    )
+    const c = (await createSeam({ stores: { db }, clock }).verify(m)).coverage
+    expect(Object.hasOwn(c.entries, "__proto__")).toBe(true)
+    expect(Object.hasOwn(c.entries["__proto__"]!.fields, "__proto__")).toBe(true)
+    expect(JSON.stringify(c)).toContain('"__proto__":{"store"')
+  })
+
+  test("a carried event claims no identity when the run is not satisfied", async () => {
+    const db = memoryStore({ mails: { ...gen, kind: "event", occurredAt: "at" }, users: gen })
+    const seam = createSeam({ stores: { db }, clock, random: seededRandom(1) })
+    const window = {
+      start: Instant.parse("2026-06-01T10:00:00Z"),
+      end: Instant.parse("2026-06-01T10:00:10Z"),
+    }
+    db.insert("mails", { to: "a", at: Instant.parse("2026-06-01T10:00:01Z") })
+    const root = defineManifest("root", (s) =>
+      s.entry("mail", "db", "mails", { id: expr.generated(), at: rule.instantInWindow(), to: "a" }),
+    )
+    const first = await seam.verify(root, { window })
+    const next = root.extend("next", (s) =>
+      s.entry("u", "db", "users", { id: expr.generated(), name: "missing" }),
+    )
+    const c = (await seam.verify(next, { before: first.snapshot, window })).coverage
+    expect(c.verdict).toBe("violated")
+    expect(c.entries.mail).toMatchObject({ role: "carried", identity: "undecided" })
+  })
+
+  test("resource types are those the run read: a removal's type in, an unread type out", async () => {
+    const db = memoryStore({ orders: gen, gone: gen, users: gen })
+    const seam = createSeam({ stores: { db }, clock, random: seededRandom(1) })
+    db.insert("gone", { k: 1 })
+    const root = defineManifest("root", (s) =>
+      s.entry("g", "db", "gone", { id: expr.generated(), k: 1 }),
+    )
+    const fixture = await seam.verify(root)
+    db.delete("gone", {})
+    const removed = root.extend("removed", (s) => s.remove("g"))
+    const c = (await seam.verify(removed, { before: fixture.snapshot })).coverage
+    expect(c.resourceTypes).toEqual([{ store: "db", resource: "gone" }])
+  })
+})

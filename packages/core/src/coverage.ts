@@ -109,7 +109,8 @@ export function coverageOf(env: PlanEnvironment, plan: Plan, decision: Decision)
   const satisfied = decision.verdict === "satisfied"
   const carried = new Set(plan.carried)
   const before = plan.precondition
-  const entries: Record<string, EntryCoverage> = {}
+  // Built with fromEntries: an entry or field named `__proto__` stays a key.
+  const entries: [string, EntryCoverage][] = []
   for (const entry of [...manifest.entries.values()].sort((a, b) => (a.key < b.key ? -1 : 1))) {
     const spec = specOf(env, entry)
     const declared = spec.fields ? Object.keys(spec.fields) : undefined
@@ -117,43 +118,53 @@ export function coverageOf(env: PlanEnvironment, plan: Plan, decision: Decision)
       ? declared.filter((f) => !entry.fields.has(f)).sort()
       : ("unknown" as const)
     if (carried.has(entry.key)) {
-      entries[entry.key] = Object.freeze({
-        store: entry.store,
-        resource: entry.resource,
-        role: "carried",
-        identity: "bound",
-        pinned: false,
-        fields: Object.freeze({}),
-        unconstrained,
-      })
+      entries.push([
+        entry.key,
+        Object.freeze({
+          store: entry.store,
+          resource: entry.resource,
+          role: "carried",
+          // Its identity comes from `before`; a run that is not satisfied claims none.
+          identity: satisfied ? "bound" : "undecided",
+          pinned: false,
+          fields: Object.freeze({}),
+          unconstrained,
+        }) as EntryCoverage,
+      ])
       continue
     }
     const observed = own(before?.entries, entry.key)
     const facts = observed?.identity === "bound" ? observed.fields : undefined
     const inherited = before !== undefined && entry.touched.some((l) => l <= plan.preconditionLayer)
-    const fields: Record<string, FieldCoverage> = {}
+    const fields: [string, FieldCoverage][] = []
     for (const [field, def] of [...entry.fields].sort(([a], [b]) => (a < b ? -1 : 1))) {
       const framed =
         def.layer <= plan.preconditionLayer &&
         own(facts, field) !== undefined &&
         !(def.expr instanceof RefExpr)
-      fields[field] = Object.freeze({
-        expression: kindOf(def.expr),
-        against: framed ? "observed" : "expression",
-        redeclared: inherited && def.layer > plan.preconditionLayer,
-        references: Object.freeze(referencedEntries(def.expr)),
-        secret: spec.secrets?.includes(field) ?? false,
-      })
+      fields.push([
+        field,
+        Object.freeze({
+          expression: kindOf(def.expr),
+          against: framed ? "observed" : "expression",
+          redeclared: inherited && def.layer > plan.preconditionLayer,
+          references: Object.freeze(referencedEntries(def.expr)),
+          secret: spec.secrets?.includes(field) ?? false,
+        }) as FieldCoverage,
+      ])
     }
-    entries[entry.key] = Object.freeze({
-      store: entry.store,
-      resource: entry.resource,
-      role: "checked",
-      identity: !satisfied ? "undecided" : decision.bound.has(entry.key) ? "bound" : "ambiguous",
-      pinned: plan.pins.has(entry.key),
-      fields: Object.freeze(fields),
-      unconstrained: Array.isArray(unconstrained) ? Object.freeze(unconstrained) : unconstrained,
-    })
+    entries.push([
+      entry.key,
+      Object.freeze({
+        store: entry.store,
+        resource: entry.resource,
+        role: "checked",
+        identity: !satisfied ? "undecided" : decision.bound.has(entry.key) ? "bound" : "ambiguous",
+        pinned: plan.pins.has(entry.key),
+        fields: Object.freeze(Object.fromEntries(fields)),
+        unconstrained: Array.isArray(unconstrained) ? Object.freeze(unconstrained) : unconstrained,
+      }) as EntryCoverage,
+    ])
   }
   const scopes = manifest.constraints.map((c) =>
     Object.freeze({
@@ -166,21 +177,14 @@ export function coverageOf(env: PlanEnvironment, plan: Plan, decision: Decision)
       ),
     }),
   )
-  const types = new Map<string, { store: string; resource: string }>()
-  for (const e of [...plan.toVerify, ...manifest.constraints])
-    types.set(JSON.stringify([e.store, e.resource]), { store: e.store, resource: e.resource })
   return Object.freeze({
     verdict: decision.verdict,
     ...(decision.inconclusivePhase
       ? { inconclusive: Object.freeze({ phase: decision.inconclusivePhase }) }
       : {}),
-    entries: Object.freeze(entries),
+    entries: Object.freeze(Object.fromEntries(entries)),
     removals: Object.freeze(plan.removals.map(([key]) => key).sort()),
     scopes: Object.freeze(scopes),
-    resourceTypes: Object.freeze(
-      [...types.values()]
-        .sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1))
-        .map((t) => Object.freeze(t)),
-    ),
+    resourceTypes: decision.read,
   })
 }
