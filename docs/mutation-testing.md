@@ -78,13 +78,14 @@ The rest, by kind:
   differential tests check the results, not the path).
 - **Redundant checks**: setup's write check (the fixture check and the
   readback check the same), pin filtering in domains (candidates of a pinned
-  entry are already its pin), event reservations (also excluded by the
-  window in every test).
+  entry are already its pin).
 - **Equivalent under an invariant**: `passed` without `failures.length === 0`
   (a non-satisfied verdict always has a failure).
 
-Open weak spots worth a test later: reservations of carried events when a new
-event of the same type falls inside the same window; the budget charged to a
+Event reservations survived too: now killed by a test where a new event in
+the same window must not claim a carried event's resource.
+
+Open weak spots worth a test later: the budget charged to a
 decision without branching (a manifest above about 5 million candidate pairs);
 and invalid date strings accepted by the local date parsers.
 

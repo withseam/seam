@@ -128,3 +128,29 @@ describe("a manifest's meaning is fixed by its declarations", () => {
     expect([...child.entries.keys()]).toEqual(["a"])
   })
 })
+
+describe("a carried event is reserved", () => {
+  test("a new event in the same window never claims a carried event's resource", async () => {
+    const db = memoryStore({
+      mails: { key: ["id"], generated: ["id"], kind: "event", occurredAt: "at" },
+    })
+    const seam = createSeam({ stores: { db }, clock, random: seededRandom(1) })
+    const window = {
+      start: Instant.parse("2026-06-01T10:00:00Z"),
+      end: Instant.parse("2026-06-01T10:00:10Z"),
+    }
+    db.insert("mails", { to: "a", at: Instant.parse("2026-06-01T10:00:01Z") })
+    const sent = defineManifest("sent", (m) =>
+      m.entry("m1", "db", "mails", { id: expr.generated(), at: rule.instantInWindow(), to: "a" }),
+    )
+    const first = await seam.verify(sent, { window })
+    expect(first.passed).toBe(true)
+    // A second mail is declared; only the carried one exists, inside the same window.
+    const again = sent.extend("again", (m) =>
+      m.entry("m2", "db", "mails", { id: expr.generated(), at: rule.instantInWindow(), to: "a" }),
+    )
+    expect((await seam.verify(again, { before: first.snapshot, window })).passed).toBe(false)
+    db.insert("mails", { to: "a", at: Instant.parse("2026-06-01T10:00:02Z") })
+    expect((await seam.verify(again, { before: first.snapshot, window })).failures).toEqual([])
+  })
+})
