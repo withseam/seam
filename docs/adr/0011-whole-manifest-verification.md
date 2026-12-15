@@ -1,6 +1,6 @@
 # ADR 0011 — Verify the manifest as a whole
 
-Status: proposed (#82). Refines ADR 0004, ADR 0005 and ADR 0010. Uses the terms of ADR 0014.
+Status: accepted (#82, #87). Refines ADR 0004, ADR 0005 and ADR 0010. Uses the terms of ADR 0014.
 
 ## Context
 
