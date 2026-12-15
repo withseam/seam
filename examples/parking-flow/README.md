@@ -125,22 +125,22 @@ vp exec vitest run -c examples/parking-flow/vitest.perf.config.ts --silent=false
 
 Environment: a sandbox VM with 8 cores and 8 GB RAM, Node 24, PostgreSQL and MailPit on the same host. Seeds 20261215 (PBT) and 20261216 (MBT). One run per case; the per-run columns are over that case's runs.
 
-| Case                                         | Total  | Median per run | p95 per run | Operations | Verifications | Seam queries | Records read |
-| -------------------------------------------- | ------ | -------------- | ----------- | ---------- | ------------- | ------------ | ------------ |
-| fixed scenario ×20                           | 0.56 s | 23 ms          | 89 ms       | 60         | 20            | 340          | 340          |
-| PBT 10                                       | 0.24 s | 24 ms          | 41 ms       | 43         | 10            | 164          | 167          |
-| PBT 100                                      | 2.0 s  | 20 ms          | 30 ms       | 335        | 100           | 1,611        | 1,456        |
-| PBT 300                                      | 5.4 s  | 18 ms          | 26 ms       | 1,035      | 300           | 4,848        | 4,443        |
-| MBT 10                                       | 0.23 s | 25 ms          | 54 ms       | 24         | 24            | 226          | 279          |
-| MBT 100                                      | 2.1 s  | 19 ms          | 42 ms       | 264        | 264           | 2,356        | 2,832        |
-| PBT finds `first-space` (14 runs, 7 shrinks) | 0.54 s | 16 ms          | 30 ms       | 98         | 32            | 502          | 437          |
-| PBT finds `stale-cache` (20 runs, 7 shrinks) | 0.80 s | 18 ms          | 29 ms       | 153        | 44            | 696          | 658          |
-| chained vs independent ×10 each              | 0.46 s | 22 ms          | 35 ms       | 40         | 30            | 410          | 480          |
+| Case                                                                                                      | Total  | Median per run | p95 per run | Operations | Verifications | Seam queries | Records read |
+| --------------------------------------------------------------------------------------------------------- | ------ | -------------- | ----------- | ---------- | ------------- | ------------ | ------------ |
+| fixed scenario ×20                                                                                        | 0.56 s | 23 ms          | 89 ms       | 60         | 20            | 260          | 340          |
+| PBT 10                                                                                                    | 0.24 s | 24 ms          | 41 ms       | 43         | 10            | 124          | 167          |
+| PBT 100                                                                                                   | 2.0 s  | 20 ms          | 30 ms       | 335        | 100           | 1,211        | 1,456        |
+| PBT 300                                                                                                   | 5.4 s  | 18 ms          | 26 ms       | 1,035      | 300           | 3,648        | 4,443        |
+| MBT 10                                                                                                    | 0.23 s | 25 ms          | 54 ms       | 24         | 24            | 186          | 279          |
+| MBT 100                                                                                                   | 2.1 s  | 19 ms          | 42 ms       | 264        | 264           | 1,956        | 2,832        |
+| PBT finds `first-space`: 14 runs to the first failure, then 18 more while shrinking (7 shrinks succeeded) | 0.54 s | 16 ms          | 30 ms       | 98         | 32            | 374          | 437          |
+| PBT finds `stale-cache`: 20 runs to the first failure, then 24 more while shrinking (7 shrinks succeeded) | 0.80 s | 18 ms          | 29 ms       | 153        | 44            | 520          | 658          |
+| chained vs independent ×10 each                                                                           | 0.46 s | 22 ms          | 35 ms       | 40         | 30            | 330          | 480          |
 
-Every measured run must pass (a failed run aborts the measurement), and a mutant counts as found only as a contract violation. Seam queries include setup's inserts. Totals vary between runs of the same measurement by up to about 40 % on this host (an earlier run gave PBT 100 in 1.3 s and MBT 100 in 1.5 s).
+Every measured run must pass (a failed run aborts the measurement), and a mutant counts as found only as a contract violation. Seam queries count what Seam issued (reads and setup's inserts), not the harness's resets. Totals vary between runs of the same measurement by up to about 40 % on this host (an earlier run gave PBT 100 in 1.3 s and MBT 100 in 1.5 s).
 
 Where PBT 100 spends its time: the app's HTTP handling 37 %, Seam (setup 16 %, verify 21 %) 37 %, resetting the database and mailbox 24 %. Building manifests costs 0.05 ms per flow; restarting the app 0.1 ms.
 
 **Before a simplification of the harness**, every run waited a fixed 30 ms for MailPit after the app's requests, which was 65–75 % of the time: PBT 100 took 5.0 s and MBT 100 10.9 s. The wait was unnecessary: the app awaits MailPit's send API, which answers after it stored the message, so the mail is there before the run's window closes.
 
-So with a real database and mailbox, 100 PBT runs take about 1.3–2.0 s and 100 MBT sequences about 1.5–2.1 s here; several hundred runs fit an ordinary CI job. Seam is about a third of the time, the application and the reset the rest. Shrinking costs a few extra runs (7 shrinks after 14–20 runs).
+So with a real database and mailbox, 100 PBT runs take about 1.3–2.0 s and 100 MBT sequences about 1.5–2.1 s here; several hundred runs fit an ordinary CI job. Seam is about a third of the time, the application and the reset the rest. Shrinking costs about as many runs again as finding the failure (18–24 executions after the first failure).

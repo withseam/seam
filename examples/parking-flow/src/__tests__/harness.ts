@@ -109,7 +109,7 @@ export async function openHarness(meter?: Meter): Promise<Harness> {
     },
     async reset() {
       await measure("reset", async () => {
-        for (const table of [...TABLES].reverse()) await dialect.query(`DELETE FROM ${table}`, [])
+        for (const table of [...TABLES].reverse()) await raw.query(`DELETE FROM ${table}`, []) // the harness's reset, not Seam: unmetered
         await mail.clear()
       })
       const db = counted(sqlStore({ dialect, tables }))
