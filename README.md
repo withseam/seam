@@ -86,7 +86,10 @@ What the pieces mean:
 A complete, runnable example is in
 [examples/signup-flow](./examples/signup-flow). It shows a sign-up scenario
 and an upgrade scenario stitched by one contract, across PostgreSQL and
-MailPit. The architecture is in [DESIGN.md](./DESIGN.md), and the guide for
+MailPit.
+[examples/parking-flow](./examples/parking-flow) reuses one set of contracts
+for example-based, property-based, model-based, mutation and differential
+testing. The architecture is in [DESIGN.md](./DESIGN.md), and the guide for
 writing adapters is in [docs/adapters.md](./docs/adapters.md).
 
 ## What Seam does
