@@ -287,6 +287,72 @@ export function conformanceSuite(
       )
     })
 
+    test("every page is read: a match after many resources still fails an absence", async () => {
+      await harness.reset()
+      for (let i = 0; i < 650; i++) await harness.insert("kit_a", { label: "page" })
+      await harness.insert("kit_a", { label: "page", code: "needle" })
+      // The rule is not pushed down, so the read returns every "page" resource:
+      // a store that stops after one page misses the needle.
+      const s = manifestOf([
+        (s) =>
+          s.absent("db", "kit_a", { label: "page", code: new RuleExpr(rules.oneOf(["needle"])) }),
+      ])
+      check(
+        !(await seamFor().verify(s)).passed,
+        "an absence passed on a resource beyond the first page",
+      )
+    })
+
+    test("a read that fails is an error, never a verdict", async () => {
+      await harness.reset()
+      await harness.insert("kit_a", { label: "x" })
+      const failing: StoreAdapter = {
+        ...harness.store,
+        discover: async () => {
+          throw new Error("connection lost")
+        },
+      }
+      const seam = createSeam({
+        stores: { db: failing },
+        clock: fixedClock(Instant.parse("2026-06-01T10:00:00Z")),
+      })
+      const s = manifestOf([(s) => s.absent("db", "kit_a", { label: "x" })])
+      let threw = false
+      try {
+        await seam.verify(s)
+      } catch {
+        threw = true
+      }
+      check(threw, "a failed read produced a verdict")
+    })
+
+    test("a resource returned twice changes nothing", async () => {
+      await harness.reset()
+      await harness.insert("kit_a", { label: "twin" })
+      const doubled: StoreAdapter = {
+        ...harness.store,
+        discover: async (resource, filters) => {
+          const rows = await harness.store.discover(resource, filters)
+          return [...rows, ...rows]
+        },
+      }
+      const s = manifestOf([
+        (s) => s.entry("x", "db", "kit_a", { id: expr.generated(), label: "twin" }),
+      ])
+      const clock = fixedClock(Instant.parse("2026-06-01T10:00:00Z"))
+      const once = await createSeam({ stores: { db: harness.store }, clock }).verify(s)
+      const twice = await createSeam({ stores: { db: doubled }, clock }).verify(s)
+      check(
+        once.passed &&
+          twice.passed &&
+          valueEquals(
+            once.snapshot.entries.x!.location!.id!,
+            twice.snapshot.entries.x!.location!.id!,
+          ),
+        "duplicate results changed the verdict or the identity",
+      )
+    })
+
     test("a complete scope detects an extra resource", async () => {
       await harness.reset()
       const s = manifestOf([
