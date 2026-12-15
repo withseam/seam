@@ -107,3 +107,37 @@ application. See `packages/sql/src/__tests__/conformance.integration.test.ts`.
 
 Integration tests must skip only when their service is not configured.
 Under `SEAM_REQUIRE_INTEGRATION=1`, which CI sets, they must fail instead.
+
+## What an adapter must never do
+
+Each of these turns "cannot tell" into an answer, so a verification can pass
+on state it never read. Each was found in a bundled adapter and is now tested
+there:
+
+- **Return fewer resources than match.** Read every page; refuse a read the
+  store cannot complete (MailPit refuses a full mailbox, which may have
+  pruned messages).
+- **Turn an error into an empty result.** A failed read, an unknown field or
+  a column missing from the result throws; it is never `NULL` or "not found".
+- **Lose information.** A value is read exactly or refused: JSON numbers a
+  double cannot hold, doubles printed with too few digits, bytes the transport
+  transcoded (GCS objects with `Content-Encoding`).
+- **Answer a secret check it cannot decide.** Only a definite mismatch is
+  `false`; anything else (a disabled account, a rate limit) throws.
+
+## Bundled adapters
+
+|                 | memory            | seam-sql (MySQL, PostgreSQL; seam-drizzle schemas)                                                                | seam-mailpit                         | seam-gcs                                                | Firestore (seam-firebase)                                                    | Firebase Auth (seam-firebase)                             |
+| --------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------ | ------------------------------------------------------- | ---------------------------------------------------------------------------- | --------------------------------------------------------- |
+| Kinds           | persistent, event | persistent                                                                                                        | event (`created`)                    | persistent                                              | persistent                                                                   | persistent                                                |
+| Unfiltered scan | yes               | yes                                                                                                               | always lists everything              | needs a bucket                                          | full listing                                                                 | always lists everything                                   |
+| Filter pushdown | exact             | equality, OR of ANDs, `IS NULL`; never on JSON or floats                                                          | none (core filters)                  | bucket, name prefix                                     | `id` (direct read)                                                           | none (core filters)                                       |
+| Pagination      | none needed       | none needed (no `LIMIT`)                                                                                          | every page; refused at `maxMessages` | every page                                              | every page                                                                   | single query                                              |
+| Secret check    | no                | no                                                                                                                | no                                   | no                                                      | no                                                                           | password, by signing in                                   |
+| Values          | every kind        | number, bigint, decimal, string, boolean, bytes, JSON (lossless or refused), instant, local date-time, local date | string, JSON arrays, instant         | bytes, string, JSON metadata, bigint size, instant      | null, boolean, int64 as bigint, double, string, bytes, timestamp, map, array | string, boolean, instant                                  |
+| Time precision  | as written        | from the schema (MySQL truncate or either, PostgreSQL round)                                                      | milliseconds                         | microseconds                                            | microseconds                                                                 | milliseconds                                              |
+| Generated keys  | counter           | identity / `RETURNING`; MySQL: one auto-increment key, otherwise refused                                          | id, messageId, created               | contentType, metadata, size, generation, created        | id                                                                           | uid, flags, createdAt                                     |
+| Refused         | —                 | unsupported column types, tables without a primary key, float keys, a column named `__proto__` (MySQL)            | —                                    | objects with `Content-Encoding`; reads without a bucket | a field named `id`; references and geo points                                | fields beyond the listed ones; a disabled user's password |
+
+The conformance kit runs on memory, MySQL and PostgreSQL. The other adapters
+have their own integration tests. The gaps are tracked in #34 and #45.
