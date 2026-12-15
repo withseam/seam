@@ -111,6 +111,10 @@ importers:
       seam-core:
         specifier: workspace:*
         version: link:../core
+    devDependencies:
+      fast-check:
+        specifier: ^4.11.0
+        version: 4.11.0
 
 packages:
 
