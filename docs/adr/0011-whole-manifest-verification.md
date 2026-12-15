@@ -44,7 +44,16 @@ It states them as a constraint satisfaction problem (CSP) and uses the standard 
 3. **Completeness:** for every complete scope, every resource that satisfies its predicate under σ is in the image of σ, or is reserved.
 4. **Absence:** for every absence constraint, no resource satisfies its predicate under σ.
 
-Verification is **satisfied** iff a solution exists.
+**The contract holds** iff a solution exists. This is the mathematical condition. What the engine may report is a separate question (§3).
+
+**Where references occur.** A reference is a constraint wherever it appears, and the solution is decided over all of them:
+
+- a field of an entry;
+- a leaf of a nested `object` or `array` expression, constrained leaf by leaf;
+- the `where` of a `complete` scope: the scope's predicate depends on σ, so which resources it requires depends on σ;
+- the `where` of an `absent` constraint, in the same way.
+
+**References to values not re-evaluated in this run.** A carried event (ADR 0012) is not a variable. Its location is fixed and reserved, and its values are the carried observations. A reference to it is an equality with that constant, as today. A reference to a removed entry is rejected when the manifest is composed.
 
 ## 2. Existence and identity are separate
 
@@ -67,13 +76,29 @@ The reason is a false pass:
 
 With the rule, the author first has to make the twins distinguishable, by declaring a field that tells them apart (design principle 4).
 
+**A later binding is not retroactive.** An entry ambiguous in the `before` snapshot may become bound in a later run, for example because a newer layer adds a distinguishing field. That binding is about this run's state only. It does not prove that the entry was the same resource in the earlier scenario. The entry's observation records this run, and only an identity bound in the `before` snapshot is a pin.
+
+**State checks and transition checks guarantee different things.**
+
+|                              | Without `before` (a state check)                                                    | With `before` (a transition check)                                                                   |
+| ---------------------------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| What is checked              | The current state satisfies the manifest.                                           | The current state satisfies the manifest, and is reached from the `before` state.                    |
+| Inherited fields             | Checked against their expressions.                                                  | Pinned resources keep their observed values unless a change is declared (frame condition, ADR 0013). |
+| Update of an inherited entry | Indistinguishable from inserting a look-alike and deleting or keeping the original. | The pinned resource itself must carry the update. An entry ambiguous in `before` is refused.         |
+| Removal                      | Refused: nothing locates the entry.                                                 | Checked at the pinned location. An entry ambiguous in `before` is refused.                           |
+
 ## 3. Inconclusive is not violated
 
-| Verdict        | Meaning                                                                   | `passed` | Usable as `before` |
-| -------------- | ------------------------------------------------------------------------- | -------- | ------------------ |
-| `satisfied`    | S ≠ ∅ is proven, and every entry is decided: bound or ambiguous.          | true     | yes                |
-| `violated`     | S = ∅ is proven.                                                          | false    | no                 |
-| `inconclusive` | The search budget ran out before S = ∅ was proven or every entry decided. | false    | no                 |
+The verdict is what the engine can **safely report**, which is stricter than the contract holding. A `satisfied` snapshot records each entry's identity, so the engine reports it only when it has also decided every identity.
+
+| Verdict        | Condition                                                                                                              | `passed` | Usable as `before` |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------- | -------- | ------------------ |
+| `satisfied`    | S ≠ ∅ is proven, **and** every entry is decided: bound or ambiguous.                                                   | true     | yes                |
+| `violated`     | S = ∅ is proven.                                                                                                       | false    | no                 |
+| `inconclusive` | The budget ran out before S ≠ ∅ or S = ∅ was proven, or after a solution was found but before every entry was decided. | false    | no                 |
+
+- **The contract may hold, and the verdict still be `inconclusive`.** A witness proves that the contract holds. If the backbone search then runs out of budget, the run is `inconclusive`, not `satisfied`: an undecided identity can be neither recorded as bound nor safely left out.
+- **No identity is decided when S = ∅.** Over an empty set every entry would trivially be "bound" to anything. A `violated` run binds nothing and skips the backbone search entirely.
 
 There is one budget. Running out anywhere is `inconclusive`. An inconclusive run never passes (design principle 2). Raising the budget can only turn `inconclusive` into a decided verdict.
 
@@ -103,7 +128,7 @@ type EntryObservation =
 ```
 
 - **Setup's snapshot** is the fixture check's verdict, with every entry bound at the location setup wrote. Its fields have provenance `materialized`. That provenance, not an outcome, is how later runs recognise setup-created events.
-- **A snapshot that is not `satisfied`** holds no entry observations. It is returned for diagnosis together with `failures`, and it is never accepted as `before`.
+- **A snapshot that is not `satisfied`** holds no entry observations, including when the contract held but the run was `inconclusive`. It is returned for diagnosis together with `failures`, and it is never accepted as `before`.
 - `VerifyResult.passed` stays, as `verdict === "satisfied"`.
 
 No other type is added.
@@ -114,7 +139,7 @@ No other type is added.
 2. **Propagation.** Make the reference constraints **arc consistent**: remove a value from D(e) when no value in the other entry's domain satisfies the equality, and repeat to a fixpoint. This is arc consistency on the binary reference constraints only. All-different, completeness and absence are not propagated here. Arc consistency removes no value that belongs to a solution.
 3. **Witness.** Branch only on the undetermined values of referenced fields. With those values fixed, each resource type is the existing assignment problem: a matching that covers the entries and the required resources. `solveAssignment` per component decides it, completeness included. The first solution found is the witness and proves `satisfied`. An exhausted search proves `violated`.
 4. **Backbone by counterexample.** For each entry e, search for a solution σ with σ(e) ≠ σ₀(e), where σ₀ is the witness. Finding one makes e ambiguous; proving there is none makes e bound. Any solution found along the way decides every entry it differs on.
-5. **Budget.** Exhausting it in step 3 or step 4 gives `inconclusive`.
+5. **Budget.** Exhausting it in step 3 or step 4 gives `inconclusive`. Step 4 runs only after a witness exists: a `violated` run decides no identity.
 
 Inside a branch, the per-type problem and the exact forced-edge test are unchanged. A faster forced-edge algorithm remains deferred.
 
