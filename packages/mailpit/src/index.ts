@@ -11,6 +11,12 @@ export interface MailpitOptions {
   readonly url: string
   /** Messages per page when listing (default 500). Every page is read. */
   readonly pageSize?: number
+  /**
+   * The mailbox capacity MailPit was started with (`--max`, default 500).
+   * Once the mailbox holds that many messages, older ones may have been
+   * pruned, so a read is refused instead of trusted.
+   */
+  readonly maxMessages?: number
 }
 
 export interface MailpitStore extends StoreAdapter {
@@ -81,6 +87,7 @@ export function mailpitStore(options: MailpitOptions): MailpitStore {
   // Every page is read: a verification that missed a message could pass a
   // complete scope or an absence it should fail.
   const pageSize = options.pageSize ?? 500
+  const maxMessages = options.maxMessages ?? 500
   const list = async (): Promise<Summary[]> => {
     const all: Summary[] = []
     for (let start = 0; ; start += pageSize) {
@@ -88,6 +95,12 @@ export function mailpitStore(options: MailpitOptions): MailpitStore {
         messages: Summary[]
         messages_count: number
       }>(`/api/v1/messages?limit=${pageSize}&start=${start}`)
+      // A full mailbox may have pruned the message a verification looks for.
+      if (total >= maxMessages) {
+        throw new Error(
+          `[seam-mailpit] the mailbox holds ${total} messages, its capacity (maxMessages ${maxMessages}): older messages may have been pruned; clear it between runs`,
+        )
+      }
       all.push(...messages)
       if (messages.length === 0 || all.length >= total) return all
     }

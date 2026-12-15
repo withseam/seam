@@ -122,6 +122,10 @@ export function firebaseAuthStore(options: FirebaseAuthOptions): FirebaseAuthSto
       if (field !== "password" || typeof value !== "string") return false
       const user = (await users()).find((u) => u.localId === location.uid)
       if (!user?.email) return false
+      // Sign-in refuses a disabled user, so its password cannot be checked.
+      if (user.disabled) {
+        throw new Error(`[seam-firebase] the password of a disabled user cannot be checked`)
+      }
       const response = await fetch(
         `${base}/accounts:signInWithPassword?key=${encodeURIComponent(options.apiKey ?? "seam")}`,
         {
@@ -130,7 +134,20 @@ export function firebaseAuthStore(options: FirebaseAuthOptions): FirebaseAuthSto
           body: JSON.stringify({ email: user.email, password: value, returnSecureToken: true }),
         },
       )
-      if (!response.ok) return false
+      if (!response.ok) {
+        // Only a wrong password is "no match"; anything else cannot be decided.
+        const reason = (
+          (await response.json().catch(() => ({}))) as {
+            error?: { message?: string }
+          }
+        ).error?.message
+        // Only a wrong password is "no match". The user was just listed, so a
+        // missing email or a disabled account means the check cannot be decided.
+        if (/^(INVALID_PASSWORD|INVALID_LOGIN_CREDENTIALS)/.test(reason ?? "")) return false
+        throw new Error(
+          `[seam-firebase] the password check failed: ${response.status} ${reason ?? ""}`.trim(),
+        )
+      }
       return ((await response.json()) as { localId?: string }).localId === location.uid
     },
     async clear() {

@@ -43,6 +43,7 @@ interface GcsObject {
   readonly bucket: string
   readonly name: string
   readonly contentType?: string
+  readonly contentEncoding?: string
   readonly metadata?: Record<string, string>
   readonly size: string
   readonly generation: string
@@ -65,6 +66,13 @@ export function gcsStore(options: GcsOptions): StoreAdapter {
   const objectPath = (bucket: string, name: string) =>
     `/storage/v1/b/${encodeURIComponent(bucket)}/o/${encodeURIComponent(name)}`
   const read = async (object: GcsObject): Promise<Record_> => {
+    // A download of such an object is transcoded (decompressed), so the bytes
+    // read are not the bytes stored: refused rather than compared.
+    if (object.contentEncoding) {
+      throw new Error(
+        `[seam-gcs] ${object.bucket}/${object.name} has Content-Encoding "${object.contentEncoding}", which seam-gcs does not support`,
+      )
+    }
     // Read the generation that was listed: if the object was overwritten in
     // between, the request fails instead of mixing two states.
     const content = new Uint8Array(
