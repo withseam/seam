@@ -203,12 +203,37 @@ export class Manifest {
       name,
       [...parentLayers, name],
       [...parentAncestry, `manifest-${crypto.randomUUID()}`],
-      entries,
-      removals,
-      Object.freeze(constraints),
+      new FrozenMap([...entries].map(([k, e]) => [k, sealEntry(e)] as const)),
+      new FrozenMap(
+        [...removals].map(
+          ([k, r]) => [k, Object.freeze({ ...r, entry: sealEntry(r.entry) })] as const,
+        ),
+      ),
+      Object.freeze(constraints.map((c) => Object.freeze({ ...c, where: new FrozenMap(c.where) }))),
     )
   }
 }
+
+/** A map that cannot change after construction: a published manifest never changes. */
+class FrozenMap<K, V> extends Map<K, V> {
+  constructor(entries: Iterable<readonly [K, V]>) {
+    super()
+    for (const [k, v] of entries) Map.prototype.set.call(this, k, v)
+    Object.freeze(this)
+  }
+  override set(): never {
+    throw new TypeError("[seam] a published manifest never changes; use extend()")
+  }
+  override delete(): never {
+    throw new TypeError("[seam] a published manifest never changes; use extend()")
+  }
+  override clear(): never {
+    throw new TypeError("[seam] a published manifest never changes; use extend()")
+  }
+}
+
+const sealEntry = (entry: EntryDef): EntryDef =>
+  Object.freeze({ ...entry, fields: new FrozenMap(entry.fields) })
 
 function checkRefs(expr: Expr, entries: ReadonlyMap<string, EntryDef>, where: string): void {
   for (const ref of refsOf(expr)) {

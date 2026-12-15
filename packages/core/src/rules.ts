@@ -167,15 +167,17 @@ function oneOf<const T extends string>(input: readonly T[]): Rule<T> {
 }
 
 /**
- * A string matching a pattern. A regex defines no sampler, so the author gives
- * the value setup writes; it must match the pattern.
+ * A string matching a pattern, with `RegExp.test` semantics: the pattern may
+ * match anywhere in the value, so anchor it (`/^…$/`) to constrain the whole
+ * value. A regex defines no sampler, so the author gives the value setup
+ * writes; it must match the pattern.
  */
 function matches(pattern: RegExp, options: { sample: string }): Rule<string> {
   // Without `g` and `y`, `test` keeps no `lastIndex` state, so the same input
   // always gets the same verdict. A copy: the caller's RegExp is not shared.
-  const anchored = new RegExp(pattern.source, pattern.flags.replace(/[gy]/g, ""))
+  const stateless = new RegExp(pattern.source, pattern.flags.replace(/[gy]/g, ""))
   const sample = options.sample
-  if (typeof sample !== "string" || !anchored.test(sample)) {
+  if (typeof sample !== "string" || !stateless.test(sample)) {
     throw new Error(
       `[seam] rule.matches: the sample ${JSON.stringify(sample)} does not match ${pattern}`,
     )
@@ -185,7 +187,7 @@ function matches(pattern: RegExp, options: { sample: string }): Rule<string> {
     valueType: "string",
     sample: () => sample,
     member: (value) =>
-      anchored.test(value as string)
+      stateless.test(value as string)
         ? OK
         : no(`expected to match ${pattern}, got ${JSON.stringify(value)}`),
   }

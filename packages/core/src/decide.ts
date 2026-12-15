@@ -801,7 +801,13 @@ export async function fetch(
   const end = storedRange(window.end, precision)[1]
   for (const [id, { record }] of [...found]) {
     const at = record[spec.occurredAt!]
-    const inWindow = at instanceof Instant && at.compare(start) >= 0 && at.compare(end) <= 0
+    // Without an instant, the gate cannot place the event: refuse, never drop it.
+    if (!(at instanceof Instant)) {
+      throw new Error(
+        `[seam] ${store}.${resource} returned an event without an instant in "${spec.occurredAt}"`,
+      )
+    }
+    const inWindow = at.compare(start) >= 0 && at.compare(end) <= 0
     // Store names are sandbox-wide, so location ids identify events for every instance.
     if (!inWindow || plan.excludedEvents.has(id)) found.delete(id)
   }

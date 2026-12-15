@@ -532,7 +532,8 @@ removal cannot be checked, and verification refuses it instead of passing.
 **The `before` snapshot.** `verify(manifest, { before })` accepts a snapshot
 only if all of the following hold:
 
-- it is the snapshot of a satisfied run;
+- it is a snapshot this process returned (a hand-made copy is refused), of a
+  satisfied run;
 - it was observed in the same sandbox;
 - its manifest is the verified manifest itself or one of its ancestors, matched
   by the manifests' unique ids, never by name.
@@ -619,7 +620,10 @@ interface StoreAdapter<Types extends ResourceTypes> {
   An inherited event happened in an earlier run, so it is carried and
   never verified again. An inherited event that no `before` snapshot
   located is refused. Verifying events always needs a window.
-  Events cannot be removed. Queues and pub/sub fit the same model: a
+  Events cannot be removed, and an inherited event cannot be updated in a
+  newer layer. `occurredAt` must be an instant field, and an event record
+  without an instant there is refused, never dropped: otherwise the window
+  gate would silently exclude it. Queues and pub/sub fit the same model: a
   message with a publish time, verified inside the window.
 
 - **Secret fields** (`secrets`) are fields a store accepts but never
