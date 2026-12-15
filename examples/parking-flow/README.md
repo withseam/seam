@@ -112,3 +112,31 @@ Adding PBT and MBT to the example-based tests required no change to `manifests.t
 | model bug and the same app bug | **fail**      | **pass** | **fail** |
 
 With the same bug on both sides, PBT, whose expectation comes entirely from the model, passed. The example-based test still failed, because it also checks the registered space directly against the space the test chose, and MBT failed because it builds the contract from one step at a time, where the model's mistake does not apply. Independent fixed assertions and a second decomposition are what protect a shared model; neither is optional.
+
+## How long real-database PBT and MBT take
+
+Measured with [src/perf/measure.perf.test.ts](src/perf/measure.perf.test.ts), outside the test suite:
+
+```sh
+vp exec vitest run -c examples/parking-flow/vitest.perf.config.ts --silent=false
+```
+
+Environment: a sandbox VM with 8 cores and 8 GB RAM, Node 24, PostgreSQL and MailPit on the same host. Seeds 20261215 (PBT) and 20261216 (MBT). One run per case; the per-run columns are over that case's runs.
+
+| Case                                         | Total  | Median per run | p95 per run | Operations | Verifications | Seam queries | Records read |
+| -------------------------------------------- | ------ | -------------- | ----------- | ---------- | ------------- | ------------ | ------------ |
+| fixed scenario ×20                           | 0.37 s | 16 ms          | 62 ms       | 60         | 20            | 220          | 340          |
+| PBT 10                                       | 0.16 s | 16 ms          | 24 ms       | 43         | 10            | 109          | 167          |
+| PBT 100                                      | 1.3 s  | 13 ms          | 19 ms       | 335        | 100           | 1,081        | 1,456        |
+| PBT 300                                      | 3.8 s  | 13 ms          | 19 ms       | 1,035      | 300           | 3,251        | 4,443        |
+| MBT 10                                       | 0.15 s | 17 ms          | 28 ms       | 24         | 24            | 166          | 279          |
+| MBT 100                                      | 1.5 s  | 14 ms          | 31 ms       | 264        | 264           | 1,756        | 2,832        |
+| PBT finds `first-space` (14 runs, 7 shrinks) | 0.42 s | 11 ms          | 26 ms       | 98         | 32            | 342          | 437          |
+| PBT finds `stale-cache` (20 runs, 7 shrinks) | 0.60 s | 13 ms          | 20 ms       | 153        | 44            | 468          | 658          |
+| chained vs independent ×10 each              | 0.33 s | 16 ms          | 24 ms       | 40         | 30            | 270          | 480          |
+
+Where PBT 100 spends its time: the app's HTTP handling 37 %, Seam (setup 15 %, verify 21 %) 36 %, resetting the database and mailbox 25 %. Building manifests costs 0.05 ms per flow; restarting the app 0.1 ms.
+
+**Before a simplification of the harness**, every run waited a fixed 30 ms for MailPit after the app's requests, which was 65–75 % of the time: PBT 100 took 5.0 s and MBT 100 10.9 s. The wait was unnecessary: the app awaits MailPit's send API, which answers after it stored the message, so the mail is there before the run's window closes.
+
+So with a real database and mailbox, 100 PBT runs take about 1.3 s and 100 MBT sequences about 1.5 s here; several hundred runs fit an ordinary CI job. Seam is about a third of the time, the application and the reset the rest. Shrinking costs a few extra runs (7 shrinks after 14–20 runs).

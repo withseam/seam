@@ -4,8 +4,7 @@
  * the tests' assertions.
  */
 
-/** settle: the fixed wait for MailPit to deliver after the app sent mail. */
-export type Phase = "reset" | "app" | "manifest" | "setup" | "http" | "settle" | "verify"
+export type Phase = "reset" | "app" | "manifest" | "setup" | "http" | "verify"
 
 export class Meter {
   readonly time = new Map<Phase, number>()

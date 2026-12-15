@@ -21,7 +21,6 @@ if (!available && process.env.SEAM_REQUIRE_INTEGRATION === "1") {
 }
 
 export const now = () => Instant.fromEpochMilliseconds(Date.now())
-const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
 
 export interface BusinessState {
   /** Customer email → codes of their proposals in creation order, with status. */
@@ -162,7 +161,6 @@ export async function openHarness(meter?: Meter): Promise<Harness> {
           }
         }
       })
-      await measure("settle", settle)
       return { start, end: now() }
     },
     async businessState() {
