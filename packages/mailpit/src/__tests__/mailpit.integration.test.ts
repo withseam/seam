@@ -44,7 +44,7 @@ describe.skipIf(!url)("MailPit adapter", () => {
       from: "app@example.test",
       to: expr.array([expr.ref("user", "email")]),
       subject: "Welcome",
-      text: rule.matches(/Hello/),
+      text: rule.matches(/Hello/, { sample: "Hello" }),
     })
     s.complete("mail", "messages", { to: expr.array([expr.ref("user", "email")]) })
   })
@@ -123,10 +123,6 @@ describe.skipIf(!url)("MailPit adapter", () => {
     const fixture = await seam.setup(seeded)
     expect(fixture.entries.welcome).toMatchObject({ outcome: "materialized" })
     expect(fixture.entries.welcome!.fields.to!.value).toEqual(["new@example.test"])
-  })
-
-  test("a manifest with an assertion-only rule cannot be set up", async () => {
-    await expect(seam.setup(welcomed)).rejects.toThrow(/assertion-only/)
   })
 
   test("every page is read: an extra mail beyond the first page breaks the complete scope", async () => {

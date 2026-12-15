@@ -47,8 +47,6 @@ export interface ManifestBuilder {
   absent(store: string, resource: string, where: Record<string, unknown>): void
 }
 
-let lineageCounter = 0
-
 export class Manifest {
   /** Names of the layers from the root to this manifest. */
   readonly layers: readonly string[]
@@ -66,7 +64,6 @@ export class Manifest {
 
   private constructor(
     readonly name: string,
-    readonly lineage: string,
     layers: readonly string[],
     ancestry: readonly string[],
     readonly entries: ReadonlyMap<string, EntryDef>,
@@ -80,17 +77,15 @@ export class Manifest {
 
   /** @internal */
   static define(name: string, build: (s: ManifestBuilder) => void): Manifest {
-    const lineage = `lineage-${++lineageCounter}-${crypto.randomUUID()}`
-    return Manifest.compose(name, lineage, [], [], new Map(), new Map(), [], build)
+    return Manifest.compose(name, [], [], new Map(), new Map(), [], build)
   }
 
   /** A child manifest: this manifest plus a delta. */
   extend(name: string, build: (s: ManifestBuilder) => void): Manifest {
     if (this.layers.includes(name))
-      throw new Error(`[seam] manifest "${name}" already exists in this lineage`)
+      throw new Error(`[seam] manifest "${name}" is already one of its ancestors`)
     return Manifest.compose(
       name,
-      this.lineage,
       this.layers,
       this.ancestry,
       this.entries,
@@ -102,7 +97,6 @@ export class Manifest {
 
   private static compose(
     name: string,
-    lineage: string,
     parentLayers: readonly string[],
     parentAncestry: readonly string[],
     parentEntries: ReadonlyMap<string, EntryDef>,
@@ -207,7 +201,6 @@ export class Manifest {
     }
     return new Manifest(
       name,
-      lineage,
       [...parentLayers, name],
       [...parentAncestry, `manifest-${crypto.randomUUID()}`],
       entries,

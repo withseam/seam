@@ -61,8 +61,11 @@ export interface Rule<T extends SeamValue = SeamValue> {
   readonly valueType: ValueType
   /** Verification of this rule judges time against the run's window. */
   readonly needsWindow?: boolean
-  /** Absent for assertion-only rules, which setup rejects. */
-  sample?(ctx: RuleContext): T
+  /**
+   * A member setup writes. Every rule has one: a manifest is always both set
+   * up and verified, so a rule setup cannot satisfy cannot exist.
+   */
+  sample(ctx: RuleContext): T
   member(value: SeamValue, ctx: RuleContext): RuleVerdict
 }
 
@@ -164,16 +167,23 @@ function oneOf<const T extends string>(input: readonly T[]): Rule<T> {
 }
 
 /**
- * A string matching a pattern. Assertion-only: a regex does not define a
- * sampler, so setup rejects it.
+ * A string matching a pattern. A regex defines no sampler, so the author gives
+ * the value setup writes; it must match the pattern.
  */
-function matches(pattern: RegExp): Rule<string> {
+function matches(pattern: RegExp, options: { sample: string }): Rule<string> {
   // Without `g` and `y`, `test` keeps no `lastIndex` state, so the same input
   // always gets the same verdict. A copy: the caller's RegExp is not shared.
   const anchored = new RegExp(pattern.source, pattern.flags.replace(/[gy]/g, ""))
+  const sample = options.sample
+  if (typeof sample !== "string" || !anchored.test(sample)) {
+    throw new Error(
+      `[seam] rule.matches: the sample ${JSON.stringify(sample)} does not match ${pattern}`,
+    )
+  }
   return {
     id: "matches",
     valueType: "string",
+    sample: () => sample,
     member: (value) =>
       anchored.test(value as string)
         ? OK

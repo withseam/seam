@@ -593,7 +593,6 @@ export async function verify(
     snapshot: freezeSnapshot({
       runId: id,
       passed,
-      lineage: manifest.lineage,
       manifest: manifest.name,
       manifestId: manifest.id,
       sandbox: env.sandbox,
@@ -607,18 +606,6 @@ export async function verify(
 // Setup
 
 const OMIT = Symbol("omit")
-
-/** Every rule setup will meet can be sampled; checked before the first write. */
-function assertSampleable(expr: Expr, path: string): void {
-  if (expr instanceof RuleExpr && !expr.rule.sample) {
-    throw new Error(`[seam] setup ${path}: ${expr.rule.id} is assertion-only and cannot be set up`)
-  }
-  if (expr instanceof ObjectExpr) {
-    for (const [key, item] of Object.entries(expr.fields)) assertSampleable(item, `${path}.${key}`)
-  }
-  if (expr instanceof ArrayExpr)
-    expr.items.forEach((item, i) => assertSampleable(item, `${path}[${i}]`))
-}
 
 /** Setup wrote resources, but the stores do not hold the declared state. */
 export class SetupError extends Error {
@@ -635,9 +622,6 @@ export class SetupError extends Error {
 
 export async function setup(env: RunEnvironment, manifest: Manifest): Promise<Snapshot> {
   bind(env, manifest)
-  for (const entry of manifest.entries.values()) {
-    for (const [field, def] of entry.fields) assertSampleable(def.expr, `${entry.key}.${field}`)
-  }
   const id = runId()
   const now = env.clock.now()
   const window = { start: now, end: now }
@@ -647,7 +631,6 @@ export async function setup(env: RunEnvironment, manifest: Manifest): Promise<Sn
     freezeSnapshot({
       runId: id,
       passed,
-      lineage: manifest.lineage,
       manifest: manifest.name,
       manifestId: manifest.id,
       sandbox: env.sandbox,
@@ -670,7 +653,7 @@ export async function setup(env: RunEnvironment, manifest: Manifest): Promise<Sn
     ctx: RuleContext,
   ): SeamValue | typeof OMIT => {
     if (expr instanceof Literal) return expr.value
-    if (expr instanceof RuleExpr) return expr.rule.sample!(ctx)
+    if (expr instanceof RuleExpr) return expr.rule.sample(ctx)
     if (expr instanceof RefExpr) {
       const value = own(materialized.get(expr.entry)?.fields, expr.field)
       if (!value) {

@@ -81,7 +81,7 @@ describe("references read the current state (ADR 0010 §1)", () => {
     const db = memoryStore({ rows: { key: ["id"] } })
     const seam = createSeam({ stores: { db }, clock, random: seededRandom(1) })
     const root = defineManifest("root", (m) =>
-      m.entry("p", "db", "rows", { id: 1, code: rule.matches(/.+/) }),
+      m.entry("p", "db", "rows", { id: 1, code: rule.matches(/.+/, { sample: "x" }) }),
     )
     const withChild = root.extend("child", (m) =>
       m.entry("c", "db", "rows", { id: 2, code: expr.ref("p", "code") }),

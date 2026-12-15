@@ -39,12 +39,11 @@ export class RuleExpr<T extends SeamValue = SeamValue> extends Expr<T> {
    */
   constructor(rule: Rule<T>) {
     super()
-    const sample = rule.sample
     this.rule = Object.freeze({
       id: rule.id,
       valueType: rule.valueType,
       ...(rule.needsWindow === undefined ? {} : { needsWindow: rule.needsWindow }),
-      ...(sample === undefined ? {} : { sample: sample.bind(rule) }),
+      sample: rule.sample.bind(rule),
       member: rule.member.bind(rule),
     })
     Object.freeze(this)

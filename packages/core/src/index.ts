@@ -1,35 +1,43 @@
+// The public API of seam-core. Internals (the assignment solver, raw rule
+// factories, expression helpers) are not exported.
+
 export * from "./values.js"
-export * from "./context.js"
 export {
-  evaluateMembership,
-  rules,
-  type Rule,
-  type RuleContext,
-  type RuleVerdict,
-  type TimePrecision,
-  type ValueType,
-} from "./rules.js"
-export * from "./expr.js"
+  cryptoRandom,
+  fixedClock,
+  seededRandom,
+  systemClock,
+  type Clock,
+  type Random,
+  type TimeWindow,
+} from "./context.js"
+export type { Rule, RuleContext, RuleVerdict, TimePrecision, ValueType } from "./rules.js"
+export { expr, type Expr, type MemberValue } from "./expr.js"
+export type { Failure, FailureKind } from "./failure.js"
+export type {
+  EntryObservation,
+  FieldObservation,
+  Outcome,
+  Provenance,
+  Snapshot,
+} from "./snapshot.js"
+export { defineManifest, type Manifest, type ManifestBuilder } from "./manifest.js"
+export type { FieldSpec, FieldType, Filter, Record_, ResourceSpec, StoreAdapter } from "./store.js"
+export { memoryStore, type MemoryStore } from "./memory-store.js"
+export { createSandbox, type Sandbox, type SandboxOptions } from "./sandbox.js"
+export { createSeam, type Seam, type SeamOptions } from "./seam.js"
+export { SetupError, type VerifyOptions, type VerifyResult } from "./engine.js"
 
 import { RuleExpr } from "./expr.js"
 import { rules } from "./rules.js"
 
-/** Rule builders for manifests: each returns a `RuleExpr`. */
+/** Rule builders for manifests: each returns a rule expression. */
 export const rule = {
   token: (options?: Parameters<typeof rules.token>[0]) => new RuleExpr(rules.token(options)),
   uuid: () => new RuleExpr(rules.uuid()),
   integer: (options: Parameters<typeof rules.integer>[0]) => new RuleExpr(rules.integer(options)),
   oneOf: <const T extends string>(values: readonly T[]) => new RuleExpr(rules.oneOf(values)),
-  matches: (pattern: RegExp) => new RuleExpr(rules.matches(pattern)),
+  matches: (pattern: RegExp, options: { sample: string }) =>
+    new RuleExpr(rules.matches(pattern, options)),
   instantInWindow: () => new RuleExpr(rules.instantInWindow()),
 }
-export * from "./assignment.js"
-export * from "./failure.js"
-export * from "./snapshot.js"
-export * from "./manifest.js"
-export * from "./store.js"
-export * from "./memory-store.js"
-export { createSandbox, type Sandbox } from "./sandbox.js"
-export * from "./seam.js"
-export type { VerifyOptions, VerifyResult } from "./engine.js"
-export { SetupError } from "./engine.js"

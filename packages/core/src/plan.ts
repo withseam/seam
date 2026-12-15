@@ -331,8 +331,7 @@ export function makePlan(env: PlanEnvironment, manifest: Manifest, purpose: Purp
         `[seam] the precondition comes from another sandbox ("${precondition.sandbox}"); this run uses "${env.sandbox}"; sandboxes are matched by object, not by name`,
       )
     }
-    if (precondition.lineage !== manifest.lineage)
-      throw new Error(`[seam] the precondition belongs to another lineage`)
+    // Manifest ids are unique, so an ancestor match also proves a shared root.
     preconditionLayer = manifest.ancestry.indexOf(precondition.manifestId)
     if (preconditionLayer < 0) {
       throw new Error(
