@@ -27,7 +27,7 @@ It states them as a constraint satisfaction problem (CSP) and uses the standard 
 | value        | a resource of the entry's type in the sandbox                                            |
 | domain D(e)  | the resources admissible for e (below)                                                   |
 | assignment σ | a total map from entries to values with σ(e) ∈ D(e); it need not satisfy the constraints |
-| constraint   | conditions 1–4 below                                                                     |
+| constraint   | conditions 1–5 below                                                                     |
 | solution     | an assignment that satisfies every constraint                                            |
 
 **Domains.** r ∈ D(e) iff r is admissible for e:
@@ -40,9 +40,10 @@ It states them as a constraint satisfaction problem (CSP) and uses the standard 
 **Constraints.**
 
 1. **All-different:** distinct entries of one resource type take distinct resources.
-2. **Reference equality:** a reference `ref(t, f)` in field `g` of e is the binary constraint `σ(e).g = σ(t).f`. A reference is a relation, not a value resolved in an order (ADR 0014).
+2. **Reference equality:** a reference `ref(t, f)` at path p of e (a field, or a leaf inside an `object` or `array` in a field) is the constraint `σ(e).p = σ(t).f`. The other leaves at p's siblings keep their own expressions. A reference is a relation, not a value resolved in an order (ADR 0014).
 3. **Completeness:** for every complete scope, every resource that satisfies its predicate under σ is in the image of σ, or is reserved.
 4. **Absence:** for every absence constraint, no resource satisfies its predicate under σ.
+5. **Removal:** for every removal newer than the `before` snapshot, no resource exists at the location that snapshot bound. A removal does not depend on σ, but it is part of the contract: if it fails, no assignment is a solution.
 
 **The contract holds** iff a solution exists. This is the mathematical condition. What the engine may report is a separate question (§3).
 
@@ -64,6 +65,7 @@ Let S be the set of solutions.
 - **Only bound entries are observed.** A bound entry's snapshot holds its location and its resource's fields. An ambiguous entry holds neither.
   - Field-level determination for ambiguous entries, such as twins that share a label, is **deferred**. There is no new provenance.
   - Inside one run, references to ambiguous entries are still constraints over S. They only never leave the run as values.
+  - **This replaces a guarantee.** DESIGN.md §3 property 5 says that anything depending on an unbound identity fails explicitly. That rule existed because a reference was resolved as a value: a reference to an undecided entry had no value to resolve. As a constraint, it needs none. Two orders and two invoices, each invoice referencing its order, with two solutions, now pass with all four entries ambiguous. That is correct: the state satisfies the manifest, nothing is guessed, and no identity is recorded. What stays is "no guessing": an ambiguous identity is never recorded and never pins a later run. DESIGN.md §3 is updated with the implementation.
 
 **Continuity across runs.** Only identities a `before` snapshot bound carry: they are pinned. Ambiguous identities are never reconstructed. A layer after the snapshot's manifest that **updates or removes** an inherited entry needs that entry's earlier identity. The snapshot must have bound it, or verification is refused before any I/O, as `remove` already is.
 
@@ -76,16 +78,17 @@ The reason is a false pass:
 
 With the rule, the author first has to make the twins distinguishable, by declaring a field that tells them apart (design principle 4).
 
-**A later binding is not retroactive.** An entry ambiguous in the `before` snapshot may become bound in a later run, for example because a newer layer adds a distinguishing field. That binding is about this run's state only. It does not prove that the entry was the same resource in the earlier scenario. The entry's observation records this run, and only an identity bound in the `before` snapshot is a pin.
+**A later binding is not retroactive.** An entry ambiguous in the `before` snapshot may become bound in a later run, for example because a newer layer adds a new entry that references it (a new entry is not an update of the ambiguous one, so the continuity rule allows it), or in a state check without `before`. That binding is about this run's state only. It does not prove that the entry was the same resource in the earlier scenario. The entry's observation records this run, and only an identity bound in the `before` snapshot is a pin.
 
 **State checks and transition checks guarantee different things.**
 
-|                              | Without `before` (a state check)                                                    | With `before` (a transition check)                                                                   |
-| ---------------------------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| What is checked              | The current state satisfies the manifest.                                           | The current state satisfies the manifest, and is reached from the `before` state.                    |
-| Inherited fields             | Checked against their expressions.                                                  | Pinned resources keep their observed values unless a change is declared (frame condition, ADR 0013). |
-| Update of an inherited entry | Indistinguishable from inserting a look-alike and deleting or keeping the original. | The pinned resource itself must carry the update. An entry ambiguous in `before` is refused.         |
-| Removal                      | Refused: nothing locates the entry.                                                 | Checked at the pinned location. An entry ambiguous in `before` is refused.                           |
+|                                  | Without `before` (a state check)                                                    | With `before` (a transition check)                                                                                                                                 |
+| -------------------------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| What is checked                  | The current state satisfies the manifest.                                           | The current state satisfies the manifest, and is reached from the `before` state.                                                                                  |
+| Inherited fields                 | Checked against their expressions.                                                  | Pinned resources keep their observed values unless a change is declared (frame condition, ADR 0013).                                                               |
+| Update of an inherited entry     | Indistinguishable from inserting a look-alike and deleting or keeping the original. | The pinned resource itself must carry the update. An entry ambiguous in `before` is refused.                                                                       |
+| Continuity of an unchanged entry | Not checked.                                                                        | Checked only for entries bound in `before` (pins). An entry ambiguous in `before` and unchanged since may be satisfied by a look-alike that replaced the original. |
+| Removal                          | Refused: nothing locates the entry.                                                 | Checked at the pinned location. An entry ambiguous in `before` is refused.                                                                                         |
 
 ## 3. Inconclusive is not violated
 
@@ -128,6 +131,7 @@ type EntryObservation =
 ```
 
 - **Setup's snapshot** is the fixture check's verdict, with every entry bound at the location setup wrote. Its fields have provenance `materialized`. That provenance, not an outcome, is how later runs recognise setup-created events.
+- **Setup's write receipt.** When setup writes resources and its fixture check then fails, `SetupError` keeps what it wrote, with locations, for cleanup. It is a plain record of writes, not a snapshot, so it can never be passed as `before`.
 - **A snapshot that is not `satisfied`** holds no entry observations, including when the contract held but the run was `inconclusive`. It is returned for diagnosis together with `failures`, and it is never accepted as `before`.
 - `VerifyResult.passed` stays, as `verdict === "satisfied"`.
 
@@ -137,8 +141,8 @@ No other type is added.
 
 1. **Domains.** Compute D(e) for every entry with reference-free filters, so the reads are supersets (ADR 0006).
 2. **Propagation.** Make the reference constraints **arc consistent**: remove a value from D(e) when no value in the other entry's domain satisfies the equality, and repeat to a fixpoint. This is arc consistency on the binary reference constraints only. All-different, completeness and absence are not propagated here. Arc consistency removes no value that belongs to a solution.
-3. **Witness.** Branch only on the undetermined values of referenced fields. With those values fixed, each resource type is the existing assignment problem: a matching that covers the entries and the required resources. `solveAssignment` per component decides it, completeness included. The first solution found is the witness and proves `satisfied`. An exhausted search proves `violated`.
-4. **Backbone by counterexample.** For each entry e, search for a solution σ with σ(e) ≠ σ₀(e), where σ₀ is the witness. Finding one makes e ambiguous; proving there is none makes e bound. Any solution found along the way decides every entry it differs on.
+3. **Witness.** Branch only on the undetermined values of referenced fields. With those values fixed, each resource type is the existing assignment problem: a matching that covers the entries and the required resources. `solveAssignment` per component decides it, completeness included. Absence (constraint 4) is checked in the same branch, after the referenced values are fixed and before the branch counts as a solution; removals (constraint 5) are checked once. The first solution found is the witness: it proves that the contract holds, which is necessary for `satisfied` but not sufficient (§3). An exhausted search without a solution proves `violated`.
+4. **Backbone by counterexample.** Each candidate counterexample is checked against constraints 1–5 exactly as a witness is. For each entry e, search for a solution σ with σ(e) ≠ σ₀(e), where σ₀ is the witness. Finding one makes e ambiguous; proving there is none makes e bound. Any solution found along the way decides every entry it differs on.
 5. **Budget.** Exhausting it in step 3 or step 4 gives `inconclusive`. Step 4 runs only after a witness exists: a `violated` run decides no identity.
 
 Inside a branch, the per-type problem and the exact forced-edge test are unchanged. A faster forced-edge algorithm remains deferred.
@@ -160,7 +164,7 @@ Inside a branch, the per-type problem and the exact forced-edge test are unchang
 An independent brute-force oracle is the specification for small manifests (≤ 6 entries, ≤ 6 resources per type):
 
 - It enumerates every assignment.
-- It checks constraints 1–4 literally, and keeps the solutions.
+- It checks constraints 1–5 literally, and keeps the solutions.
 - It derives the verdict and the backbone from S by definition.
 
 The engine is compared with it on generated manifests that include cross-type references, references between siblings, scopes and absences with references, pins and reservations.
