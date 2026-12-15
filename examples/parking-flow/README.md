@@ -144,3 +144,67 @@ Where PBT 100 spends its time: the app's HTTP handling 37 %, Seam (setup 16 %, v
 **Before a simplification of the harness**, every run waited a fixed 30 ms for MailPit after the app's requests, which was 65–75 % of the time: PBT 100 took 5.0 s and MBT 100 10.9 s. The wait was unnecessary: the app awaits MailPit's send API, which answers after it stored the message, so the mail is there before the run's window closes.
 
 So with a real database and mailbox, 100 PBT runs take about 1.3–2.0 s and 100 MBT sequences about 1.5–2.1 s here; several hundred runs fit an ordinary CI job. Seam is about a third of the time, the application and the reset the rest. Shrinking costs about as many runs again as finding the failure (18–24 executions after the first failure).
+
+## What a verification covered
+
+Every verification returns `coverage` (ADR 0015). For the registration step, verified from a fixture of the re-proposed state with `before`, an excerpt:
+
+```json
+{
+  "verdict": "satisfied",
+  "entries": {
+    "prospect0": {
+      "store": "db",
+      "resource": "parking_prospects",
+      "role": "checked",
+      "identity": "bound",
+      "pinned": false,
+      "fields": {
+        "id": {
+          "expression": "generated",
+          "against": "expression",
+          "redeclared": false,
+          "references": [],
+          "secret": false
+        },
+        "space_id": {
+          "expression": "reference",
+          "against": "expression",
+          "redeclared": false,
+          "references": ["space1"],
+          "secret": false
+        }
+      },
+      "unconstrained": []
+    },
+    "proposal2": {
+      "store": "db",
+      "resource": "parking_proposals",
+      "role": "checked",
+      "identity": "bound",
+      "pinned": true,
+      "fields": {
+        "status": {
+          "expression": "literal",
+          "against": "observed",
+          "redeclared": false,
+          "references": [],
+          "secret": false
+        }
+      },
+      "unconstrained": []
+    },
+    "proposal2Mail": {
+      "store": "mail",
+      "resource": "messages",
+      "role": "carried",
+      "identity": "bound",
+      "pinned": false,
+      "fields": {},
+      "unconstrained": ["cc", "created", "html", "messageId"]
+    }
+  }
+}
+```
+
+The new prospect is checked against its declaration, with its space a live reference to the space the test chose. The re-proposed proposal is pinned, and its status is held at the value `before` observed. The proposal mail happened in an earlier run, so it is carried, not checked again; its unconstrained fields show what that entry never constrained. There are no ids, emails or other values.

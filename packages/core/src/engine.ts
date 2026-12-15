@@ -21,6 +21,7 @@ import { failure, type Failure } from "./failure.js"
 import { locate, type Located } from "./location.js"
 import type { EntryDef, Manifest } from "./manifest.js"
 import { filterOf, satisfies } from "./match.js"
+import { coverageOf, type Coverage } from "./coverage.js"
 import { decide, fetch, type Bound, type Decision, type MissingContext } from "./decide.js"
 import {
   bind,
@@ -71,10 +72,33 @@ export interface VerifyResult {
   /** Inherited events carried from the precondition: events are history. */
   readonly carried: readonly string[]
   readonly snapshot: Snapshot
+  /**
+   * What this verification checked and what it did not (ADR 0015). Derived
+   * from the decision after it is made: no query, no search, no values.
+   */
+  readonly coverage: Coverage
 }
 
 /** An ambiguous entry's fields: frozen, without a prototype, so every read is undefined. */
 const NO_FIELDS: Readonly<Record<string, undefined>> = Object.freeze(Object.create(null))
+
+/**
+ * A record's fields as observations. Secret fields never become
+ * observations, even when a store returns them (DESIGN.md §11).
+ */
+function observe(
+  env: RunEnvironment,
+  entry: { store: string; resource: string },
+  record: Record_,
+  provenance: "observed" | "materialized",
+) {
+  const secrets = new Set(specOf(env, entry).secrets ?? [])
+  return Object.fromEntries(
+    Object.entries(record)
+      .filter(([f]) => !secrets.has(f))
+      .map(([f, value]) => [f, { value, provenance }]),
+  )
+}
 
 function runId(): string {
   return crypto.randomUUID()
@@ -207,12 +231,7 @@ export async function verify(
               ...base,
               identity: "bound",
               location: b.located.location,
-              fields: Object.fromEntries(
-                Object.entries(b.record).map(([f, value]) => [
-                  f,
-                  { value, provenance: "observed" },
-                ]),
-              ),
+              fields: observe(env, entry, b.record, "observed"),
             }
           : { ...base, identity: "ambiguous", fields: NO_FIELDS },
       )
@@ -223,6 +242,7 @@ export async function verify(
     passed,
     failures: Object.freeze(failures),
     carried: Object.freeze([...plan.carried].sort()),
+    coverage: coverageOf(env, plan, decision),
     snapshot: freezeSnapshot({
       runId: id,
       verdict,
@@ -366,9 +386,7 @@ export async function setup(env: RunEnvironment, manifest: Manifest): Promise<Sn
       store: entry.store,
       resource: entry.resource,
       location: located.location,
-      fields: Object.fromEntries(
-        Object.entries(stored).map(([f, value]) => [f, { value, provenance: "materialized" }]),
-      ),
+      fields: observe(env, entry, stored, "materialized"),
     })
     // The store must keep exactly what setup wrote.
     const changed: Failure[] = []
@@ -446,9 +464,7 @@ export async function setup(env: RunEnvironment, manifest: Manifest): Promise<Sn
       resource: entry.resource,
       location: b.located.location,
       // Setup constructed these values: later runs recognise its events by it.
-      fields: Object.fromEntries(
-        Object.entries(b.record).map(([f, value]) => [f, { value, provenance: "materialized" }]),
-      ),
+      fields: observe(env, entry, b.record, "materialized"),
     })
   }
   if (changed.length > 0) throw fail(changed)

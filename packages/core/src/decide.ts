@@ -72,6 +72,8 @@ export interface MissingContext {
 
 export interface Decision {
   readonly verdict: Verdict
+  /** Where the budget ran out, when inconclusive. */
+  readonly inconclusivePhase?: "witness" | "identity"
   /** The backbone, when the verdict is satisfied. */
   readonly bound: ReadonlyMap<string, Bound>
   readonly ambiguous: ReadonlySet<string>
@@ -81,6 +83,8 @@ export interface Decision {
   readonly failures: readonly Failure[]
   /** Entries to explain field by field. */
   readonly missing: ReadonlyMap<string, MissingContext>
+  /** The resource types this decision read, for coverage. */
+  readonly read: readonly { readonly store: string; readonly resource: string }[]
 }
 
 type Bounded = { readonly id: string } & Bound
@@ -94,8 +98,17 @@ interface DeadEnd {
 
 const pairKey = (entry: string, field: string) => JSON.stringify([entry, field])
 
-export async function decide(env: DecideEnvironment, plan: Plan, now: Instant): Promise<Decision> {
+export async function decide(
+  env: DecideEnvironment,
+  plan: Plan,
+  now: Instant,
+  /** Internal: tests pass a small budget; callers use the default. */
+  budget: number = SEARCH_BUDGET,
+): Promise<Decision> {
   const { manifest } = plan
+  const reads = new Map<string, { store: string; resource: string }>()
+  const readList = () =>
+    Object.freeze([...reads].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, t]) => Object.freeze(t)))
   const entries = plan.toVerify
   const variables = new Set(entries.map((e) => e.key))
   const carriedEvents = new Set(plan.carried)
@@ -176,8 +189,10 @@ export async function decide(env: DecideEnvironment, plan: Plan, now: Instant): 
   const records = new Map<string, Map<string, Bound>>()
   for (const [type, { store, resource, filters }] of [...types].sort(([a], [b]) =>
     a < b ? -1 : 1,
-  ))
+  )) {
+    reads.set(type, { store, resource })
     records.set(type, await fetch(env, plan, store, resource, union(filters)))
+  }
 
   // Domains: reference-free constraints, pins, reservations, secrets.
   // Candidates come from an index on one scalar literal: an index only
@@ -288,7 +303,7 @@ export async function decide(env: DecideEnvironment, plan: Plan, now: Instant): 
     const { store, resource } = vars.get(key)!.entry
     return failure(key, "missing", `${key}: no ${store}.${resource} resource satisfies the entry`)
   }
-  const removalFailures = await checkRemovals(env, plan)
+  const removalFailures = await checkRemovals(env, plan, reads)
   const violated = (dead: DeadEnd): Decision =>
     Object.freeze({
       verdict: "violated" as const,
@@ -297,6 +312,7 @@ export async function decide(env: DecideEnvironment, plan: Plan, now: Instant): 
       failedEntries: dead.failedEntries,
       failures: [...dead.failures, ...removalFailures],
       missing: dead.missing,
+      read: readList(),
     })
 
   // A removal that did not happen disproves the contract, whatever the search would find.
@@ -579,7 +595,7 @@ export async function decide(env: DecideEnvironment, plan: Plan, now: Instant): 
   const search = (forbid?: { key: string; id: string }): Leaf | undefined => {
     const values = new Map(fixedValues)
     const walk = (i: number): Leaf | undefined => {
-      if (order.length > 0 && (spent += cost) > SEARCH_BUDGET) {
+      if (order.length > 0 && (spent += cost) > budget) {
         exhausted = true
         return undefined
       }
@@ -622,6 +638,8 @@ export async function decide(env: DecideEnvironment, plan: Plan, now: Instant): 
   if (exhausted) {
     return Object.freeze({
       verdict: "inconclusive" as const,
+      read: readList(),
+      inconclusivePhase: solutions > 0 ? ("identity" as const) : ("witness" as const),
       bound: new Map(),
       ambiguous: new Set<string>(),
       failedEntries: new Map(),
@@ -649,6 +667,7 @@ export async function decide(env: DecideEnvironment, plan: Plan, now: Instant): 
   }
   return Object.freeze({
     verdict: "satisfied" as const,
+    read: readList(),
     bound,
     ambiguous,
     failedEntries: new Map(),
@@ -658,7 +677,11 @@ export async function decide(env: DecideEnvironment, plan: Plan, now: Instant): 
 }
 
 /** Removals are transitions, checked where the before snapshot bound the resource. */
-async function checkRemovals(env: DecideEnvironment, plan: Plan): Promise<Failure[]> {
+async function checkRemovals(
+  env: DecideEnvironment,
+  plan: Plan,
+  reads: Map<string, { store: string; resource: string }>,
+): Promise<Failure[]> {
   const failures: Failure[] = []
   for (const [key, removal] of plan.removals) {
     const prior = own(plan.precondition?.entries, key) as Extract<
@@ -671,6 +694,10 @@ async function checkRemovals(env: DecideEnvironment, plan: Plan): Promise<Failur
       specOf(env, removal.entry),
       prior.location,
     )
+    reads.set(typeKey(removal.entry), {
+      store: removal.entry.store,
+      resource: removal.entry.resource,
+    })
     const found = await fetch(env, plan, removal.entry.store, removal.entry.resource, [at.location])
     if (found.has(at.id))
       failures.push(failure(key, "unexpected", `${key}: removed, but its resource still exists`))

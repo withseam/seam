@@ -83,6 +83,16 @@ What the pieces mean:
 - **Constraints.** `complete` and `absent` declare what else must or must
   not exist.
 
+- **Coverage.** `result.coverage` states what the verification checked and
+  what it did not: each entry's identity (bound, ambiguous, or undecided when
+  the run did not pass), whether `before` pinned it, how each field was checked
+  (against its expression, or held at the value `before` observed), the scopes,
+  removals and resource types read. For a run that did not pass, it lists what
+  was in scope, not what held: only `satisfied` establishes that every listed
+  constraint was evaluated and held. It holds no values, makes no query and
+  never changes the verdict ([ADR 0015](./docs/adr/0015-verification-coverage.md),
+  schema in [docs/coverage.schema.json](./docs/coverage.schema.json)).
+
 A complete, runnable example is in
 [examples/signup-flow](./examples/signup-flow). It shows a sign-up scenario
 and an upgrade scenario stitched by one contract, across PostgreSQL and

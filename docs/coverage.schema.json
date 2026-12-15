@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/yoshinoriishii/seam/docs/coverage.schema.json",
+  "title": "Seam verification coverage (ADR 0015)",
+  "type": "object",
+  "required": ["verdict", "entries", "removals", "scopes", "resourceTypes"],
+  "additionalProperties": false,
+  "properties": {
+    "verdict": { "enum": ["satisfied", "violated", "inconclusive"] },
+    "inconclusive": {
+      "type": "object",
+      "required": ["phase"],
+      "additionalProperties": false,
+      "properties": { "phase": { "enum": ["witness", "identity"] } }
+    },
+    "entries": { "type": "object", "additionalProperties": { "$ref": "#/$defs/entry" } },
+    "removals": { "type": "array", "items": { "type": "string" } },
+    "scopes": { "type": "array", "items": { "$ref": "#/$defs/scope" } },
+    "resourceTypes": { "type": "array", "items": { "$ref": "#/$defs/resourceType" } }
+  },
+  "$defs": {
+    "resourceType": {
+      "type": "object",
+      "required": ["store", "resource"],
+      "additionalProperties": false,
+      "properties": { "store": { "type": "string" }, "resource": { "type": "string" } }
+    },
+    "entry": {
+      "type": "object",
+      "required": ["store", "resource", "role", "identity", "pinned", "fields", "unconstrained"],
+      "additionalProperties": false,
+      "properties": {
+        "store": { "type": "string" },
+        "resource": { "type": "string" },
+        "role": { "enum": ["checked", "carried"] },
+        "identity": { "enum": ["bound", "ambiguous", "undecided"] },
+        "pinned": { "type": "boolean" },
+        "fields": { "type": "object", "additionalProperties": { "$ref": "#/$defs/field" } },
+        "unconstrained": {
+          "oneOf": [{ "type": "array", "items": { "type": "string" } }, { "const": "unknown" }]
+        }
+      }
+    },
+    "field": {
+      "type": "object",
+      "required": ["expression", "against", "redeclared", "references", "secret"],
+      "additionalProperties": false,
+      "properties": {
+        "expression": { "enum": ["literal", "rule", "reference", "generated", "structure"] },
+        "against": { "enum": ["expression", "observed"] },
+        "redeclared": { "type": "boolean" },
+        "references": { "type": "array", "items": { "type": "string" } },
+        "secret": { "type": "boolean" }
+      }
+    },
+    "scope": {
+      "type": "object",
+      "required": ["kind", "store", "resource", "fields", "references"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "enum": ["complete", "absent"] },
+        "store": { "type": "string" },
+        "resource": { "type": "string" },
+        "fields": { "type": "array", "items": { "type": "string" } },
+        "references": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  }
+}
