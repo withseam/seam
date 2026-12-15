@@ -42,4 +42,9 @@ describe.skipIf(!url)("MailPit capacity", () => {
       await mailpitStore({ url: url!, maxMessages: 0 }).discover("messages", [{}]),
     ).toHaveLength(1)
   })
+
+  test("an invalid capacity is refused", () => {
+    expect(() => mailpitStore({ url: url!, maxMessages: -1 })).toThrow(/maxMessages must be/)
+    expect(() => mailpitStore({ url: url!, maxMessages: 1.5 })).toThrow(/maxMessages must be/)
+  })
 })

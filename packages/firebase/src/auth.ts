@@ -103,6 +103,12 @@ export function firebaseAuthStore(options: FirebaseAuthOptions): FirebaseAuthSto
     }
     return userInfo
   }
+  const lookup = async (localId: string): Promise<UserInfo | undefined> => {
+    const { users: found = [] } = await post<{ users?: UserInfo[] }>(`${project}/accounts:lookup`, {
+      localId: [localId],
+    })
+    return found.find((u) => u.localId === localId)
+  }
   const check = (resource: string) => {
     if (resource !== "users") throw new Error(`[seam-firebase] unknown resource type "${resource}"`)
   }
@@ -121,8 +127,10 @@ export function firebaseAuthStore(options: FirebaseAuthOptions): FirebaseAuthSto
         emailVerified: values.emailVerified === true,
         disabled: values.disabled === true,
       })
-      const user = (await users()).find((u) => u.localId === localId)
-      if (!user) throw new Error(`[seam-firebase] the created user ${localId} is not listed`)
+      // Read back this one user, not the whole listing, so a listing cap
+      // cannot hide the write from setup's receipt.
+      const user = await lookup(localId)
+      if (!user) throw new Error(`[seam-firebase] the created user ${localId} cannot be read back`)
       return read(user)
     },
     async discover(resource, _filters: readonly Filter[]) {
@@ -132,7 +140,7 @@ export function firebaseAuthStore(options: FirebaseAuthOptions): FirebaseAuthSto
     async checkSecret(resource, location, field, value) {
       check(resource)
       if (field !== "password" || typeof value !== "string") return false
-      const user = (await users()).find((u) => u.localId === location.uid)
+      const user = typeof location.uid === "string" ? await lookup(location.uid) : undefined
       if (!user?.email) return false
       // Sign-in refuses a disabled user, so its password cannot be checked.
       if (user.disabled) {

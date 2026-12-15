@@ -78,10 +78,11 @@ export function parseJson(text: string, path: string): SeamValue {
   const reviver = (_key: string, value: unknown, context?: { source?: string }) => {
     if (typeof value === "number" && context?.source !== undefined) {
       const source = context.source
-      // An integer numeral is compared exactly: a rounded double can print
-      // the same digits (1000000000000000100 holds ...128).
-      const lossy = /^-?\d+$/.test(source)
-        ? !Number.isFinite(value) || BigInt(source) !== BigInt(value)
+      // An integral value is compared with the exact integer the double
+      // holds, whatever the spelling: a rounded double can print the same
+      // digits (1000000000000000100 and 1000000000000000100.0 hold ...128).
+      const lossy = Number.isInteger(value)
+        ? decimalKey(source) !== decimalKey(BigInt(value).toString())
         : decimalKey(source) !== decimalKey(String(value))
       if (lossy) {
         throw new Error(

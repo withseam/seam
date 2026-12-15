@@ -89,6 +89,9 @@ export function mailpitStore(options: MailpitOptions): MailpitStore {
   // complete scope or an absence it should fail.
   const pageSize = options.pageSize ?? 500
   const maxMessages = options.maxMessages ?? 500
+  if (!Number.isSafeInteger(maxMessages) || maxMessages < 0) {
+    throw new Error(`[seam-mailpit] maxMessages must be 0 (unlimited) or a positive integer`)
+  }
   const list = async (): Promise<Summary[]> => {
     const all: Summary[] = []
     for (let start = 0; ; start += pageSize) {

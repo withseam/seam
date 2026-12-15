@@ -149,3 +149,7 @@ there:
 
 The conformance kit runs on memory, MySQL and PostgreSQL. The other adapters
 have their own integration tests. The gaps are tracked in #34 and #45.
+
+Firestore's direct read by id answers 404 both for a missing document and for
+a missing database; seam-firebase lists the collection once before trusting a
+404, so a misnamed `database` fails instead of reading as absent.

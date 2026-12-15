@@ -4,7 +4,7 @@
 
 import { createServer } from "node:http"
 import { beforeEach, describe, expect, test } from "vitest"
-import { createSeam, defineManifest, expr } from "seam-core"
+import { SetupError, createSeam, defineManifest, expr } from "seam-core"
 import {
   firebaseAuthStore,
   firestoreStore,
@@ -66,9 +66,10 @@ describe.skipIf(!firestoreUrl || !authUrl)("Firebase adapters audit", () => {
   test("a sign-in failure that is not a wrong password throws, never reads as a mismatch", async () => {
     // A service that lists one user and answers every sign-in with a 503.
     const fake = createServer((request, response) => {
-      if (request.url?.includes("accounts:query")) {
+      const user = { localId: "u1", email: "a@example.test" }
+      if (request.url?.includes("accounts:query") || request.url?.includes("accounts:lookup")) {
         response.writeHead(200, { "content-type": "application/json" })
-        response.end(JSON.stringify({ userInfo: [{ localId: "u1", email: "a@example.test" }] }))
+        response.end(JSON.stringify({ userInfo: [user], users: [user] }))
       } else response.writeHead(503).end("unavailable")
     })
     await new Promise<void>((resolve) => fake.listen(0, "127.0.0.1", resolve))
@@ -96,5 +97,43 @@ describe.skipIf(!firestoreUrl || !authUrl)("Firebase adapters audit", () => {
     // Sign-in refuses a disabled user, so the password cannot be checked:
     // setup refuses it explicitly instead of reporting a wrong password.
     await expect(seam.setup(m)).rejects.toThrow(/password of a disabled user cannot be checked/)
+  })
+
+  test("a direct read of a missing database is an error, never an absent document", async () => {
+    // Every request answers 404, as for a misnamed database.
+    const fake = createServer((_, response) => response.writeHead(404).end("{}"))
+    await new Promise<void>((resolve) => fake.listen(0, "127.0.0.1", resolve))
+    const { port } = fake.address() as { port: number }
+    try {
+      const store = firestoreStore({
+        url: `http://127.0.0.1:${port}`,
+        projectId,
+        database: "missing",
+        collections: ["many"],
+      })
+      await expect(store.discover("many", [{ id: "d1" }])).rejects.toThrow()
+    } finally {
+      await new Promise((resolve) => fake.close(resolve))
+    }
+  })
+
+  test("setup at the listing cap keeps the receipt of the user it created", async () => {
+    const url = `${authUrl}/identitytoolkit.googleapis.com/v1/projects/${projectId}/accounts`
+    for (let i = 0; i < 5; i++) {
+      await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: "Bearer owner" },
+        body: JSON.stringify({ email: `u${i}@example.test` }),
+      })
+    }
+    const capped = firebaseAuthStore({ url: authUrl!, projectId, listingCap: 6 })
+    const m = defineManifest("sixth", (s) =>
+      s.entry("u", "auth", "users", { uid: expr.generated(), email: "sixth@example.test" }),
+    )
+    const error = await createSeam({ stores: { auth: capped } })
+      .setup(m)
+      .catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(SetupError)
+    expect((error as SetupError).materialized.u?.location?.uid).toEqual(expect.any(String))
   })
 })
