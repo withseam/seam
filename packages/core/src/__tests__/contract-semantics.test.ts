@@ -103,8 +103,8 @@ describe("a fixture is exactly what setup constructed, read back (ADR 0010 §3)"
     const fixture = await seam.setup(
       defineManifest("s", (m) => m.entry("a", "db", "rows", { id: expr.generated(), x: 1 })),
     )
-    expect(fixture.entries.a!.fields.x!.provenance).toBe("observed")
-    expect(fixture.entries.a!.outcome).toBe("materialized")
+    expect(fixture.entries.a!.fields.x!.provenance).toBe("materialized")
+    expect(fixture.entries.a!.identity).toBe("bound")
   })
 })
 
@@ -244,7 +244,8 @@ describe("diagnosis never changes a decision (ADR 0010 §7)", () => {
       manifest,
     )
     expect(result.passed).toBe(false)
-    expect(result.snapshot.entries.a).toMatchObject({ outcome: "failed", fields: {} })
+    expect(result.snapshot.verdict).toBe("violated")
+    expect(result.snapshot.entries).toEqual({})
   })
 
   test("verification without explanation decides the same", async () => {
@@ -263,7 +264,7 @@ describe("diagnosis never changes a decision (ADR 0010 §7)", () => {
     const decision = (r: typeof explained) => ({
       passed: r.passed,
       outcomes: Object.fromEntries(
-        Object.entries(r.snapshot.entries).map(([k, e]) => [k, [e.outcome, e.location]]),
+        Object.entries(r.snapshot.entries).map(([k, e]) => [k, [e.identity, e.location]]),
       ),
     })
     expect(decision(silent)).toEqual(decision(explained))

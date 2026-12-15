@@ -96,7 +96,7 @@ for (const database of databases) {
       })
       const result = await seam.verify(blog)
       expect(result.failures).toEqual([])
-      expect(result.snapshot.entries.tagB!.outcome).toBe("verified")
+      expect(result.snapshot.entries.tagB!.identity).toBe("bound")
     })
 
     test("a change the application did not make fails verification", async () => {

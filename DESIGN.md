@@ -125,27 +125,32 @@ whose need has been shown (AGENTS.md).
 
 ## 3. Guarantees and non-guarantees
 
-`passed: true` from `verify` guarantees, for the state being verified:
+`passed: true` from `verify` (the verdict `satisfied`, ADR 0011) guarantees, for the state being verified:
 
-1. **Membership.** Every verified entry was located, and each of its declared
-   expressions was satisfied: a literal is equal (type-aware, lossless), a rule
-   holds its membership predicate, a reference equals the referenced
-   observation.
-2. **Injective identity.** Distinct entries were bound to distinct resources.
-   Setup creates one resource per entry, so verification requires one resource
+1. **A solution exists.** Every verified entry can be given its own resource
+   so that, together, every declared expression holds: a literal is equal
+   (type-aware, lossless), a rule holds its membership predicate, and a
+   reference is an equality between two entries' fields. Completeness,
+   absence and removals hold under that same assignment.
+2. **Injective identity.** Distinct entries take distinct resources. Setup
+   creates one resource per entry, so verification requires one resource
    per entry.
 3. **Declared completeness.** For every declared complete scope, the resources
    that satisfy the scope's predicate are exactly the entries declared in it.
 4. **Declared absence.** No resource matches an absence constraint.
-5. **No guessing.** An identity that cannot be decided uniquely is never bound.
-   It is reported as unbound, and anything that depends on it fails explicitly.
-6. **Order independence.** Within the dependency order that references impose,
-   the verdict does not depend on declaration order.
+5. **No guessing.** An entry is bound only when every solution gives it the
+   same resource (the backbone). Otherwise it is reported as ambiguous, and
+   nothing about it is recorded or carried to a later run.
+6. **Order independence.** The verdict and every identity depend only on the
+   manifest and the stores, never on declaration order or evaluation order.
 7. **Observations are facts.** A snapshot contains only values that were
-   written or read in its run (or carried over from its `before` snapshot with their
-   original provenance). It never contains a declared expectation presented as
-   an observation, never contains a value for an unbound identity, and never
-   marks a failed entry as verified.
+   written or read in its run (or carried over from its `before` snapshot with
+   their original provenance). It never contains a declared expectation
+   presented as an observation or a value for an ambiguous identity. Only a
+   satisfied run's snapshot holds entries.
+8. **Inconclusive is not a pass.** When the search budget runs out before
+   the verdict or every identity is decided, the verdict is `inconclusive`:
+   `passed` is false and the snapshot is never accepted as `before`.
 
 Seam does **not** guarantee:
 
@@ -207,9 +212,8 @@ Seam guarantees less than the formal concept, the difference is stated.
   - **Verification** treats it as an **equality constraint** between two
     entries' fields, not a value to look up.
 
-  The current engine checks references in dependency order, and a reference
-  to an unbound entry fails (#82). ADR 0011 (proposed) makes the constraint
-  hold over the whole manifest.
+  The constraint holds over the whole manifest (ADR 0011): a later reference
+  can decide which resource an earlier entry is.
 
 - **Snapshot versus snapshot testing.** In snapshot testing (golden-master
   testing), a stored output becomes the expected value of later runs, and
@@ -254,13 +258,13 @@ What a passing `verify` detects, and what it does not:
  manifest ──▶│ DSL ─▶ IR (manifests, entries, expressions, scopes, absences)    │
   builders   │          │                                                       │
              │          ▼                                                       │
-             │   Planner: dependency graph (refs) ─▶ strata                     │
+             │   Planner: pins, carried values, setup order                     │
              │          │                                                       │
              │   ┌──────┴───────┐                                               │
              │   ▼              ▼                                               │
              │ Setup evaluator  Verification evaluator                          │
-             │  (sample rules,   (expectations, candidate discovery,            │
-             │   resolve refs,    global identity matching, completeness,       │
+             │  (sample rules,   (domains, reference constraints, search,       │
+             │   resolve refs,    backbone identity, completeness,              │
              │   materialize)     absence, membership)                          │
              │   │              │                                               │
              │   └──────┬───────┘                                               │
@@ -388,91 +392,73 @@ Three independent concepts (ADR 0004):
 
 ### Verification algorithm
 
-Identity is decided per resource type as an **assignment problem**:
+Verification is a constraint satisfaction problem over the whole manifest
+(ADR 0011):
 
-- The left side holds the entries.
-- The right side holds the resources.
-- An edge means that the resource satisfies every constraint of the entry.
-- A resource is **required** when it satisfies the predicate of a complete
-  scope.
+- each verified entry is a **variable**, and its **domain** is the resources
+  of its type that satisfy its reference-free constraints, its pin, the
+  reservations, the event gate and its secrets;
+- an **assignment** gives every entry a resource from its domain;
+- a **solution** is an assignment that satisfies all-different, every
+  reference equality (at the reference's leaf, inside structures too),
+  completeness, absence and removals.
 
-An assignment is **valid** when it is a matching that covers every entry and
-every required resource. Covering the required resources is exactly
-completeness: no resource in a complete scope is left without an entry. Such a
-matching exists if and only if one matching covers all entries and another
-covers all required resources (the Mendelsohn–Dulmage theorem), so existence
-is two Hopcroft–Karp runs. An entry is **bound** to a resource only when every
-valid assignment gives it that resource. An edge of a valid assignment is
-tested by removing it and solving again. Identity is therefore decided by
-assignments that satisfy all constraints, completeness included, and never by
-matching entries alone.
+The verdict is `satisfied` when a solution exists and every identity is
+decided, `violated` when no solution exists, and `inconclusive` when the
+search budget runs out first. An entry is **bound** to a resource only when
+every solution gives it that resource; otherwise it is **ambiguous**.
 
-1. **Plan.** Build the dependency graph from references and split entries into
-   strata. An entry is in stratum _k_ when everything it references is in
-   strata below _k_.
-2. **Per stratum, per resource type:**
-   1. Resolve references through observations bound in earlier strata, or
-      carried over from the `before` snapshot. A reference to an unbound or failed
-      entry fails the referencing entry (`unresolved` / `ambiguous_identity`)
-      instead of resolving through a declaration.
-   2. **Participants.** The entries are:
-      - this stratum's entries of the type;
-      - every entry of the type left unbound by an earlier stratum (its
-        constraints are already concrete).
-
-      A complete scope takes part, and its resources count as required, only
-      when no later stratum has entries of this type. Otherwise a later entry
-      could still be the one that covers a scope resource.
-
-   3. **Candidates.** Query the adapter for the union of the participants'
-      filters. Each participant (an entry, including an earlier unbound one,
-      or a participating scope) contributes the conjunction of its pushable
-      equalities. A participant with no pushable equality contributes every
-      resource of the type, which makes the query an unfiltered scan. An
-      adapter that cannot scan the type rejects such a manifest explicitly
-      when it is bound. The query is repeated in each stratum, so an earlier
-      unbound entry always sees fresh candidates.
-   4. **Reservations.** A resource is reserved when it is bound in this run or
-      is the carried location of an entry the policy skips. A reserved
-      resource leaves the graph, but it still counts for completeness: a
-      required resource that is reserved is already covered by the entry that
-      holds it. Only the required resources that are not reserved must be
-      covered by the remaining graph.
-   5. **Solve.** Require a valid assignment. Bind forced edges as defined
-      above. The other entries are verified, since a valid assignment exists,
-      but stay **unbound**.
-
-   Binding in an early stratum is sound. A later stratum only adds entries
-   and required resources. Every valid assignment of the larger problem,
-   restricted to the earlier entries, covers those entries, so an edge forced
-   earlier stays forced. Because unbound entries re-enter every later problem
-   of their type, the assignment stays injective across strata: three entries
-   can never pass against two resources.
-
-3. **After all strata**, for each resource type, solve once more with all of
-   its unbound entries and all of its complete scopes. Earlier bindings and
-   carried locations stay fixed, and they cover the required resources they
-   hold (step 2.4). Fail if no valid assignment exists, and bind the newly forced
-   edges. Check each absence constraint.
+1. **Plan** (pure). Bind the manifest, validate the `before` snapshot,
+   compute expected expressions, pins and reservations. An inherited entry
+   that a newer layer updates or removes must be bound in `before`.
+2. **Evidence** (I/O). One read per resource type with the union of the
+   entries' and scopes' reference-free filters, so the read is a superset of
+   every candidate (ADR 0006). An adapter that cannot scan a type rejects a
+   manifest that needs an unfiltered read.
+3. **Domains** (pure). Each entry's candidates, through an index on its most
+   selective scalar literal or reference; every constraint is still checked.
+4. **Arc consistency** on the binary reference equalities `e.g = ref(t, f)`:
+   a resource is removed from a domain when no resource of the other entry
+   matches it. This removes no resource that belongs to a solution.
+5. **Search.** Referenced fields with one possible value are fixed. The
+   search branches on the values of the others. With those values fixed,
+   every resource type is an independent **assignment problem**: a matching
+   that covers every entry and every required resource (a resource in a
+   complete scope). The branches partition the solutions.
+   - Each branch is first checked as a relaxation, with unfixed references
+     unconstrained, which only admits more solutions; a failing relaxation
+     prunes the branch.
+   - The first branch with a solution is the witness.
+   - Within a branch, an entry is forced when every valid matching gives it
+     the same resource. From one matching, an entry can move exactly when it
+     lies on an alternating cycle or on an alternating path from an entry whose
+     resource is not required to a free resource; both are found in linear
+     time.
+   - For each entry the witness binds in a type that some branching value
+     reaches, a counterexample is searched: a solution that avoids its
+     resource. Finding one makes it ambiguous; exhausting the search binds it.
+     Entries of other types are decided by the witness alone.
+6. **Budget.** The search is charged by the size of the domains for every
+   branch it evaluates. A decision that needs no branching is never charged.
+   Running out gives `inconclusive`.
 
 Overlapping scopes need no special case: a resource required by two scopes
-is simply required. An earlier stratum never counts a resource that a later
-entry will claim, which was the legacy #57 limitation.
+is simply required.
 
 **Decision and diagnosis** (ADR 0010 §7):
 
-- The decision stages are planning, evidence gathering per stratum, the pure
-  assignment kernel, the final barrier, and absence and removals. They
-  produce a frozen decision.
-- A component with no valid assignment binds nothing.
+- The decision is frozen before diagnosis. A violated run binds nothing.
+- Diagnosis is independent of the search: references with a single possible
+  value are fixed and shown resolved, each entry and scope is judged against
+  that, and an entry referencing a failed one fails as `unresolved`.
 - Explanation runs afterwards. It may query the stores, but it never changes
-  the verdict, the outcomes or the bindings.
+  the verdict or the identities.
 - Locations are canonical, type-tagged encodings of scalar key values
   (ADR 0010 §5).
 
-Rejected cases are explicit errors, not best effort: a scope whose predicate
-references an unbound entry, an entry with no locator at all, and an entry
-whose key fields are all generated with no selector to find it.
+Rejected cases are explicit errors, not best effort: an entry with no locator
+at all, and an entry whose key fields are all generated with no selector to
+find it.
 
 ## 9. Setup and verification semantics
 
@@ -536,7 +522,7 @@ is an error. It is never silently omitted.
 - **Every persistent entry is verified on every run** (ADR 0012). There is no
   delta depth. An event is verified only by the run whose new layers add or
   change it. An inherited event is carried unchanged, with its original
-  outcome and run, and its location is reserved so that no new entry can
+  observation and run, and its location is reserved so that no new entry can
   claim it.
 
 **Removals.** A removal newer than the `before` snapshot is checked at the
@@ -546,7 +532,7 @@ removal cannot be checked, and verification refuses it instead of passing.
 **The `before` snapshot.** `verify(manifest, { before })` accepts a snapshot
 only if all of the following hold:
 
-- it is a snapshot of a run that passed;
+- it is the snapshot of a satisfied run;
 - it was observed in the same sandbox;
 - its manifest is the verified manifest itself or one of its ancestors, matched
   by the manifests' unique ids, never by name.
@@ -563,27 +549,38 @@ A snapshot is the only thing that crosses from one run to the next (ADR 0005):
 ```ts
 interface Snapshot {
   runId: string
-  passed: boolean
+  verdict: "satisfied" | "violated" | "inconclusive"
   manifest: string // the manifest's name, for people
   manifestId: string // the manifest's unique id, used to check `before`
   sandbox: string // the sandbox the run observed
-  entries: Record<EntryKey, EntryObservation>
+  entries: Record<EntryKey, EntryObservation> // empty unless satisfied
 }
-interface EntryObservation {
-  outcome: "materialized" | "verified" | "failed" | "unbound"
-  run: string // the run that established this outcome (earlier for carried entries)
-  location?: Location // where the resource is, when known
-  fields: Record<Field, { value: SeamValue; provenance: "materialized" | "observed" | "carried" }>
-}
+type EntryObservation =
+  | {
+      identity: "bound"
+      run: string // the run that observed it (earlier for carried entries)
+      location: Location
+      fields: Record<
+        Field,
+        { value: SeamValue; provenance: "materialized" | "observed" | "carried" }
+      >
+    }
+  | { identity: "ambiguous"; run: string; fields: Record<Field, undefined> } // always empty
 ```
 
-- Failed entries carry their outcome and no field values.
-- Unbound entries carry no values for unidentified fields. An unbound value is
+- Only a satisfied run's snapshot holds entries. A violated or inconclusive
+  run returns its snapshot for diagnosis, with no entries, and it is never
+  accepted as `before`.
+- An ambiguous entry carries no location and no values: an unknown value is
   the absence of an observation, distinct from a literal `null`.
-- A carried event keeps its earlier outcome and `run`. The run's report lists
-  it as carried. Carrying is never an outcome of its own.
-- `verify(manifest, { before })` validates the snapshot (§9). A failed run's
-  snapshot is returned for diagnosis, but it is never accepted as `before`. Refs to unbound entries fail explicitly in any later run.
+- Setup's snapshot binds every entry at the location setup wrote, with
+  provenance `materialized`; later runs recognise setup-created events by it.
+  When setup fails, `SetupError.materialized` is a plain write receipt for
+  cleanup, not a snapshot.
+- A carried event keeps its earlier observation and `run`. The run's report
+  lists it as carried.
+- An entry bound in a later run is not bound retroactively: only an identity
+  bound in the `before` snapshot is a pin.
 - Snapshots are immutable values. Run-local mutable state lives in the run
   context and never in the definition.
 
@@ -669,8 +666,8 @@ An instance belongs to a **sandbox**, created with `createSandbox({ name, stores
 
 - **It owns the stores.** Every instance on it sees the same names and adapters,
   and one adapter under two names is refused.
-- Its name and unique id are recorded in every snapshot. Preconditions are
-  matched by the id, so two sandboxes with one name are different.
+- Its name and unique id are recorded in every snapshot. `before` snapshots
+  are matched by the id, so two sandboxes with one name are different.
 - It holds the ledger of events that setups created, including writes whose
   outcome is unknown (ADR 0010 §4).
 - Instances that work against the same stores share the sandbox object.
@@ -699,8 +696,8 @@ An instance belongs to a **sandbox**, created with `createSandbox({ name, stores
 
 A failure is structured: `{ path, kind, message, expected?, actual?, hint? }`.
 Kinds include `cell_mismatch`, `missing`, `unexpected` (a resource in a complete
-scope or an absence constraint), `unpairable`, `ambiguous_identity`,
-`identity_conflict`, `unresolved`, `unsupported` (a capability or rule) and
+scope or an absence constraint), `unpairable`, `identity_conflict`,
+`unresolved`, `inconclusive` (the search budget ran out), `unsupported` (a capability or rule) and
 `store` (I/O). A configuration error (a missing test window, an unsupported
 rule for a field, a missing capability) is thrown when the manifest is bound or
 the run starts, before any I/O, so it never depends on live state.

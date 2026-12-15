@@ -60,7 +60,7 @@ const signedUp = defineManifest("signedUp", (m) => {
 const start = now()
 await signUpThroughTheUi("kim@example.test")
 const verified = await seam.verify(signedUp, { window: { start, end: now() } })
-verified.snapshot.entries.user.fields.id.value // the id the database generated
+verified.snapshot.entries.user?.fields.id?.value // the id the database generated (undefined if ambiguous)
 
 // Scenario B starts at the same seam without replaying A.
 const fixture = await seam.setup(signedUp)
@@ -73,8 +73,13 @@ What the pieces mean:
   their own kinds.
 - **Rules.** `rule.*` declares a set of acceptable values. Setup samples one
   member; verification checks membership.
-- **References.** `expr.ref(entry, field)` resolves only through observed
-  values, even across stores.
+- **References.** `expr.ref(entry, field)` is a lookup in setup (it copies
+  the value setup wrote) and an equality in verification, even across stores.
+- **Verdict.** A verification is `satisfied`, `violated` or `inconclusive`
+  (`result.snapshot.verdict`). An entry is bound only when every way of
+  matching the manifest to the stores gives it the same resource; otherwise
+  it is ambiguous and nothing about it is recorded. Only a satisfied
+  snapshot can be passed as `before`.
 - **Constraints.** `complete` and `absent` declare what else must or must
   not exist.
 

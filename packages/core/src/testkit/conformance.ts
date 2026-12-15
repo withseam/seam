@@ -166,7 +166,7 @@ export function conformanceSuite(
         check(!(await seam.verify(manifestOf(decls))).passed, `a removed ${target.key} passed`)
       }))
 
-    test("the verdict and outcomes do not depend on declaration order", () =>
+    test("the verdict and identities do not depend on declaration order", () =>
       forEachCase(async (random) => {
         const { decls } = generate(random)
         const seam = seamFor()
@@ -177,10 +177,13 @@ export function conformanceSuite(
         const summary = async (order: readonly Decl[]) => {
           const result = await seam.verify(manifestOf(order))
           return JSON.stringify({
-            passed: result.passed,
+            verdict: result.snapshot.verdict,
             kinds: result.failures.map((f) => f.kind).sort(),
-            outcomes: Object.entries(result.snapshot.entries)
-              .map(([key, entry]) => `${key}:${entry.outcome}`)
+            identities: Object.entries(result.snapshot.entries)
+              .map(
+                ([key, entry]) =>
+                  `${key}:${entry.identity}:${JSON.stringify(entry.location ?? null)}`,
+              )
               .sort(),
           })
         }
@@ -191,7 +194,7 @@ export function conformanceSuite(
         }
       }))
 
-    test("observations are facts: verified entries hold what the store holds, others hold nothing", () =>
+    test("observations are facts: bound entries hold what the store holds, others hold nothing", () =>
       forEachCase(async (random) => {
         const { decls, entries } = generate(random)
         const seam = seamFor()
@@ -203,11 +206,17 @@ export function conformanceSuite(
           if (located) await harness.update(target.resource, located, { label: "broken" })
         }
         const result = await seam.verify(manifestOf(decls))
+        if (result.snapshot.verdict !== "satisfied") {
+          check(
+            Object.keys(result.snapshot.entries).length === 0,
+            `a ${result.snapshot.verdict} snapshot carries entries`,
+          )
+        }
         for (const [key, entry] of Object.entries(result.snapshot.entries)) {
-          if (entry.outcome !== "verified") {
+          if (entry.identity !== "bound") {
             check(
-              Object.keys(entry.fields).length === 0,
-              `${key} is ${entry.outcome} but carries values`,
+              Object.keys(entry.fields).length === 0 && entry.location === undefined,
+              `${key} is ambiguous but carries values`,
             )
             continue
           }
@@ -225,7 +234,7 @@ export function conformanceSuite(
         }
       }))
 
-    test("one resource never satisfies two entries, and twins stay unbound", async () => {
+    test("one resource never satisfies two entries, and twins stay ambiguous", async () => {
       await harness.reset()
       const twins = manifestOf([
         (s) => s.entry("x", "db", "kit_a", { id: expr.generated(), label: "twin" }),
@@ -238,16 +247,17 @@ export function conformanceSuite(
       const result = await seam.verify(twins)
       check(result.passed, `twins failed: ${JSON.stringify(result.failures)}`)
       check(
-        result.snapshot.entries.x!.outcome === "unbound" &&
-          result.snapshot.entries.y!.outcome === "unbound",
+        result.snapshot.entries.x!.identity === "ambiguous" &&
+          result.snapshot.entries.y!.identity === "ambiguous",
         "an indistinguishable entry was bound by guessing",
       )
     })
 
-    test("a reference to an unbound entry fails instead of guessing", async () => {
+    test("a reference decides an identity only when every solution agrees (ADR 0011)", async () => {
       await harness.reset()
       await harness.insert("kit_a", { label: "twin" })
       await harness.insert("kit_a", { label: "twin" })
+      const [first] = await harness.store.discover("kit_a", [{ label: "twin" }])
       const s = manifestOf([
         (s) => s.entry("x", "db", "kit_a", { id: expr.generated(), label: "twin" }),
         (s) => s.entry("y", "db", "kit_a", { id: expr.generated(), label: "twin" }),
@@ -258,11 +268,18 @@ export function conformanceSuite(
             parent: expr.ref("x", "id"),
           }),
       ])
+      const seam = seamFor()
       await harness.insert("kit_b", { label: "c", parent: null })
-      const result = await seamFor().verify(s)
+      check(!(await seam.verify(s)).passed, "a child referencing no twin passed")
+      const [orphan] = await harness.store.discover("kit_b", [{ label: "c" }])
+      await harness.update("kit_b", { id: orphan!.id! }, { parent: first!.id! })
+      const result = await seam.verify(s)
+      check(result.passed, `the child decides x: ${JSON.stringify(result.failures)}`)
       check(
-        result.failures.some((f) => f.kind === "ambiguous_identity"),
-        `expected ambiguous_identity, got ${JSON.stringify(result.failures)}`,
+        result.snapshot.entries.x!.identity === "bound" &&
+          valueEquals(result.snapshot.entries.x!.location!.id!, first!.id!) &&
+          result.snapshot.entries.y!.identity === "bound",
+        "the reference did not decide both twins",
       )
     })
 

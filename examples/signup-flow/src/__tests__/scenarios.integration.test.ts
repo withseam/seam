@@ -73,16 +73,16 @@ describe.skipIf(!databaseUrl || !mailpitUrl)("sign-up flow, stitched by state co
   test("1. sign-up: the application produces the signedUp contract", async () => {
     const snapshot = await signUpScenario()
     expect(typeof snapshot.entries.user!.fields.id!.value).toBe("bigint")
-    expect(snapshot.entries.welcome!.outcome).toBe("verified")
+    expect(snapshot.entries.welcome!.identity).toBe("bound")
   })
 
   test("2. upgrade, independently: a fixture from the same contract replaces sign-up", async () => {
     const fixture = await seam.setup(signedUp) // writes the user, sends a seeded welcome mail
     const result = await upgradeScenario(fixture)
     expect(result.failures).toEqual([])
-    expect(result.snapshot.entries.receipt!.outcome).toBe("verified")
+    expect(result.snapshot.entries.receipt!.identity).toBe("bound")
     // The seeded welcome mail is carried as a fixture fact, never as evidence.
-    expect(result.snapshot.entries.welcome!.outcome).toBe("materialized")
+    expect(result.snapshot.entries.welcome!.identity).toBe("bound")
   })
 
   test("2'. upgrade, chained: the same scenario after the real sign-up", async () => {

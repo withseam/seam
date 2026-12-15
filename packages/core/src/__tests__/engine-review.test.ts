@@ -13,6 +13,7 @@ import {
   type Clock,
   type ManifestBuilder,
   type StoreAdapter,
+  type Snapshot,
 } from "../index.js"
 
 const clock = fixedClock(Instant.parse("2026-06-01T10:00:00Z"))
@@ -61,7 +62,7 @@ describe("setup is checked against what it wrote", () => {
     await expect(seam.setup(manifest)).rejects.toBeInstanceOf(SetupError)
   })
 
-  test("a failed setup's snapshot did not pass and is never a precondition", async () => {
+  test("a failed setup keeps a write receipt, which is never a before snapshot", async () => {
     const { db, seam } = world()
     db.insert("things", { label: "old", owner: 1 })
     const manifest = defineManifest("s", (s) => {
@@ -69,13 +70,14 @@ describe("setup is checked against what it wrote", () => {
       s.complete("db", "things", { owner: 1 })
     })
     const error = (await seam.setup(manifest).catch((e: unknown) => e)) as SetupError
-    expect(error.materialized.passed).toBe(false)
+    // The receipt keeps where setup wrote, for cleanup.
+    expect(error.materialized.p!.location).toEqual({ id: 1 })
     await expect(
       seam.verify(
         manifest.extend("next", () => {}),
-        { before: error.materialized },
+        { before: error.materialized as unknown as Snapshot },
       ),
-    ).rejects.toThrow(/did not pass/)
+    ).rejects.toThrow(/not satisfied/)
   })
 
   test("a pattern rule needs a sample that setup can write", () => {
@@ -109,7 +111,7 @@ describe("setup is checked against what it wrote", () => {
     const manifest = defineManifest("s", (s) =>
       s.entry("p", "db", "people", { id: 1, at: expr.rule(exactlyNow) }),
     )
-    await expect(seam.setup(manifest)).resolves.toMatchObject({ passed: true })
+    await expect(seam.setup(manifest)).resolves.toMatchObject({ verdict: "satisfied" })
   })
 })
 
@@ -158,7 +160,8 @@ describe("names and order never change a verdict", () => {
     const ab = await run("a", "b")
     const ba = await run("b", "a")
     expect(ab).toEqual(ba)
-    expect(ab.kinds).toContain("ambiguous_identity")
+    // The scopes decide X and Y over the whole manifest (ADR 0011).
+    expect(ab).toEqual({ passed: true, kinds: [] })
   })
 })
 

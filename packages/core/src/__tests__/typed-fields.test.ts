@@ -35,7 +35,7 @@ describe("field types are checked when binding (JSON included)", () => {
         }),
       })
     })
-    await expect(seam.setup(manifest)).resolves.toMatchObject({ passed: true })
+    await expect(seam.setup(manifest)).resolves.toMatchObject({ verdict: "satisfied" })
   })
 
   test("a non-JSON value nested in a json structure is refused before any write", async () => {

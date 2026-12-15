@@ -21,7 +21,8 @@ import {
 import { failure, type Failure } from "./failure.js"
 import { locate, type Located } from "./location.js"
 import type { EntryDef, Manifest } from "./manifest.js"
-import { decideType, filterOf, satisfies } from "./match.js"
+import { filterOf, satisfies } from "./match.js"
+import { decide, fetch, type Bound, type Decision, type MissingContext } from "./decide.js"
 import { bind, makePlan, own, specOf, strata, typeKey, type Plan, type Purpose } from "./plan.js"
 import { storedRange, type RuleContext } from "./rules.js"
 import type { SandboxLedger } from "./sandbox.js"
@@ -70,394 +71,6 @@ function runId(): string {
 
 // ---------------------------------------------------------------------------
 // Verification
-
-interface Participant {
-  readonly entry: EntryDef
-  readonly fields: ReadonlyMap<string, Expr>
-}
-
-interface Bound {
-  readonly record: Record_
-  readonly located: Located
-}
-
-/** What an entry that no candidate satisfied needs for an explanation. */
-interface MissingContext {
-  readonly participant: Participant
-  readonly spec: ResourceSpec
-  readonly records: readonly Record_[]
-  readonly secretMismatch: ReadonlySet<string>
-}
-
-/** The frozen result of the decision stages. */
-interface Decision {
-  readonly bound: ReadonlyMap<string, Bound>
-  readonly unbound: ReadonlySet<string>
-  /** Entries that failed, with the failures that explain them. */
-  readonly failedEntries: ReadonlyMap<string, readonly Failure[]>
-  /** Failures not tied to one entry: scopes, conflicts, absence, removals. */
-  readonly failures: readonly Failure[]
-  readonly missing: ReadonlyMap<string, MissingContext>
-}
-
-type Resolved = { ok: true; expr: Expr } | { ok: false; failure: Failure }
-
-/** Values a reference can resolve through: bound before this stage, or carried. */
-interface View {
-  readonly bound: ReadonlyMap<string, Bound>
-  readonly unbound: ReadonlySet<string>
-}
-
-async function decide(env: RunEnvironment, plan: Plan, now: Instant): Promise<Decision> {
-  const { manifest } = plan
-  const carried = (key: string): EntryObservation | undefined =>
-    own(plan.precondition?.entries, key)
-  const carriedEvents = new Set(plan.carried)
-  const ruleContext = (spec: ResourceSpec, field: string): RuleContext => ({
-    now,
-    random: env.random,
-    window: plan.window,
-    precision: spec.precision?.[field],
-  })
-
-  const bound = new Map<string, Bound>()
-  const unbound = new Map<string, Participant>()
-  const failedEntries = new Map<string, Failure[]>()
-  const failures: Failure[] = []
-  const missing = new Map<string, MissingContext>()
-  const reserved = new Set(plan.reserved)
-  const view = (): View => ({ bound: new Map(bound), unbound: new Set(unbound.keys()) })
-  const fail = (key: string, f: Failure | undefined) => {
-    failedEntries.set(key, [...(failedEntries.get(key) ?? []), ...(f ? [f] : [])])
-    unbound.delete(key)
-    bound.delete(key)
-  }
-
-  /** References resolve through observations only, from a fixed view. */
-  const resolve = (expr: Expr, path: string, from: View): Resolved => {
-    if (expr instanceof RefExpr) {
-      const inRun = from.bound.get(expr.entry)
-      // A carried event resolves through what its own run observed.
-      const value = inRun
-        ? own(inRun.record, expr.field)
-        : carriedEvents.has(expr.entry)
-          ? own(carried(expr.entry)?.fields, expr.field)?.value
-          : undefined
-      if (value !== undefined) return { ok: true, expr: new Literal(value) }
-      if (from.unbound.has(expr.entry)) {
-        return {
-          ok: false,
-          failure: failure(
-            path,
-            "ambiguous_identity",
-            `ref("${expr.entry}", "${expr.field}"): "${expr.entry}" matches several resources, so its value is unknown`,
-          ),
-        }
-      }
-      return {
-        ok: false,
-        failure: failure(
-          path,
-          "unresolved",
-          `ref("${expr.entry}", "${expr.field}") has no observed value`,
-        ),
-      }
-    }
-    if (expr instanceof ObjectExpr || expr instanceof ArrayExpr) {
-      for (const ref of refsOf(expr)) {
-        const r = resolve(ref, path, from)
-        if (!r.ok) return r
-      }
-      const substitute = (e: Expr): unknown =>
-        e instanceof RefExpr
-          ? (resolve(e, path, from) as { expr: Expr }).expr
-          : e instanceof ObjectExpr
-            ? new ObjectExpr(
-                Object.fromEntries(Object.entries(e.fields).map(([k, v]) => [k, substitute(v)])),
-              )
-            : e instanceof ArrayExpr
-              ? new ArrayExpr(e.items.map(substitute))
-              : e
-      return { ok: true, expr: substitute(expr) as Expr }
-    }
-    return { ok: true, expr }
-  }
-
-  const resolveFields = (fields: ReadonlyMap<string, Expr>, path: string, from: View) => {
-    const resolved = new Map<string, Expr>()
-    for (const [field, expr] of fields) {
-      const r = resolve(expr, `${path}.${field}`, from)
-      if (!r.ok) return r
-      resolved.set(field, r.expr)
-    }
-    return { ok: true as const, fields: resolved }
-  }
-
-  const lastStratum = new Map<string, number>()
-  const stratumOf = new Map<string, number>()
-  plan.strata.forEach((group, index) =>
-    group.forEach((entry) => {
-      lastStratum.set(typeKey(entry), index)
-      stratumOf.set(entry.key, index)
-    }),
-  )
-  const scopesOf = (type: string) =>
-    manifest.constraints.filter((c) => c.kind === "complete" && typeKey(c) === type)
-  // A type's complete scopes take part in its last stratum when everything
-  // they reference is decided before it; otherwise at the final barrier.
-  const scopesReadyAt = (type: string, index: number) =>
-    scopesOf(type).every((c) =>
-      [...c.where.values()]
-        .flatMap(refsOf)
-        .every((ref) => (stratumOf.get(ref.entry) ?? -1) < index),
-    )
-  const scopesDone = new Set<string>()
-
-  /** Gathers evidence for one resource type (I/O), then decides it (pure). */
-  const gatherAndDecide = async (
-    store: string,
-    resource: string,
-    participants: readonly Participant[],
-    withScopes: boolean,
-    from: View,
-  ) => {
-    const spec = specOf(env, { store, resource })
-    const scopes: { fields: ReadonlyMap<string, Expr>; path: string }[] = []
-    if (withScopes) {
-      for (const constraint of scopesOf(typeKey({ store, resource }))) {
-        const path = `complete(${store}.${resource})`
-        const r = resolveFields(constraint.where, path, from)
-        if (!r.ok) failures.push(r.failure)
-        else scopes.push({ fields: r.fields, path })
-      }
-    }
-    if (participants.length === 0 && scopes.length === 0) return
-    const filters = [
-      ...participants.map((p) => filterOf(p.fields, spec)),
-      ...scopes.map((s) => filterOf(s.fields)),
-    ]
-    const records = await fetch(env, plan, store, resource, filters)
-    const context = (field: string) => ruleContext(spec, field)
-
-    const candidates = new Map<string, Bound>()
-    const required = new Set<string>()
-    for (const [id, item] of records) {
-      if (reserved.has(id)) continue // held by a bound or skipped entry: covered
-      candidates.set(id, item)
-      if (
-        scopes.some((s) => satisfies(spec, s.fields, item.record, s.path, context).length === 0)
-      ) {
-        required.add(id)
-      }
-    }
-
-    // Evidence per participant: field constraints and pins (pure), then
-    // secret checks (I/O). Pins narrow candidates, never scopes.
-    const edges = new Map<string, Set<string>>()
-    const secretMismatch = new Map<string, Set<string>>()
-    for (const p of participants) {
-      const pin = plan.pins.get(p.entry.key)
-      const ok = new Set(
-        [...candidates]
-          .filter(([id]) => !pin || id === pin.id)
-          .filter(([, c]) => satisfies(spec, p.fields, c.record, p.entry.key, context).length === 0)
-          .map(([id]) => id),
-      )
-      for (const [field, expr] of p.fields) {
-        if (!spec.secrets?.includes(field)) continue
-        for (const id of [...ok]) {
-          const matches = await env.stores[store]!.checkSecret!(
-            resource,
-            candidates.get(id)!.located.location,
-            field,
-            (expr as Literal).value,
-          )
-          if (!matches) {
-            ok.delete(id)
-            if (!secretMismatch.has(p.entry.key)) secretMismatch.set(p.entry.key, new Set())
-            secretMismatch.get(p.entry.key)!.add(id)
-          }
-        }
-      }
-      edges.set(p.entry.key, ok)
-    }
-
-    const decided = decideType({ edges, required })
-    for (const [entry, id] of decided.bound) {
-      bound.set(entry, candidates.get(id)!)
-      unbound.delete(entry)
-      reserved.add(id)
-    }
-    for (const entry of decided.unbound) {
-      unbound.set(
-        entry,
-        participants.find((p) => p.entry.key === entry)!,
-      )
-    }
-    for (const entry of decided.missing) {
-      const p = participants.find((q) => q.entry.key === entry)!
-      fail(
-        entry,
-        failure(entry, "missing", `${entry}: no ${store}.${resource} resource satisfies the entry`),
-      )
-      missing.set(entry, {
-        participant: p,
-        spec,
-        records: [...records.values()].map((r) => r.record),
-        secretMismatch: secretMismatch.get(entry) ?? new Set(),
-      })
-    }
-    for (const entries of decided.conflicting) {
-      for (const entry of entries) fail(entry, undefined)
-      failures.push(
-        failure(
-          entries.join(", "),
-          "identity_conflict",
-          `entries ${entries.join(", ")} cannot each have their own resource`,
-        ),
-      )
-    }
-    for (const { entries, required: extra } of decided.incomplete) {
-      for (const entry of entries) fail(entry, undefined)
-      const shown = extra.map((id) => formatValue(records.get(id)!.located.location)).join(", ")
-      failures.push(
-        failure(
-          `complete(${store}.${resource})`,
-          "unexpected",
-          `resources in a complete scope that no entry can account for, among: ${shown}`,
-        ),
-      )
-    }
-  }
-
-  // Strata: every stratum resolves against the decisions made before it.
-  for (const [index, group] of plan.strata.entries()) {
-    const from = view()
-    const byType = new Map<string, Participant[]>()
-    for (const entry of group) {
-      const r = resolveFields(plan.expected.get(entry.key)!, entry.key, from)
-      if (!r.ok) {
-        fail(entry.key, r.failure)
-        continue
-      }
-      const list = byType.get(typeKey(entry)) ?? []
-      list.push({ entry, fields: r.fields })
-      byType.set(typeKey(entry), list)
-    }
-    // Entries left unbound by earlier strata take part again.
-    for (const p of unbound.values()) {
-      const list = byType.get(typeKey(p.entry))
-      if (list && !list.some((q) => q.entry.key === p.entry.key)) list.push(p)
-    }
-    for (const [type, participants] of [...byType].sort(([a], [b]) => (a < b ? -1 : 1))) {
-      const { store, resource } = participants[0]!.entry
-      const withScopes = lastStratum.get(type) === index && scopesReadyAt(type, index)
-      if (withScopes) scopesDone.add(type)
-      await gatherAndDecide(store, resource, participants, withScopes, from)
-    }
-  }
-
-  // Final barrier: every remaining complete scope resolves against the same
-  // view, so no scope sees another's results; a reference to an entry still
-  // unbound here is rejected (ADR 0004).
-  const barrier = view()
-  const remaining = new Map(
-    manifest.constraints.filter((c) => c.kind === "complete").map((c) => [typeKey(c), c] as const),
-  )
-  for (const [type, { store, resource }] of [...remaining].sort(([a], [b]) => (a < b ? -1 : 1))) {
-    if (scopesDone.has(type)) continue
-    const participants = [...unbound.values()].filter((p) => typeKey(p.entry) === type)
-    await gatherAndDecide(store, resource, participants, true, barrier)
-  }
-
-  // Absence and removals.
-  const final = view()
-  for (const constraint of manifest.constraints) {
-    if (constraint.kind !== "absent") continue
-    const path = `absent(${constraint.store}.${constraint.resource})`
-    const r = resolveFields(constraint.where, path, final)
-    if (!r.ok) {
-      failures.push(r.failure)
-      continue
-    }
-    const spec = specOf(env, constraint)
-    const records = await fetch(env, plan, constraint.store, constraint.resource, [
-      filterOf(r.fields),
-    ])
-    for (const { record, located } of records.values()) {
-      if (satisfies(spec, r.fields, record, path, (f) => ruleContext(spec, f)).length === 0) {
-        failures.push(
-          failure(path, "unexpected", `${path}: found ${formatValue(located.location)}`),
-        )
-      }
-    }
-  }
-  for (const [key, removal] of plan.removals) {
-    const prior = carried(key)!
-    const at = locate(
-      removal.entry.store,
-      removal.entry.resource,
-      specOf(env, removal.entry),
-      prior.location!,
-    )
-    const records = await fetch(env, plan, removal.entry.store, removal.entry.resource, [
-      at.location,
-    ])
-    if (records.has(at.id)) {
-      failures.push(failure(key, "unexpected", `${key}: removed, but its resource still exists`))
-    }
-  }
-
-  return Object.freeze({
-    bound,
-    unbound: new Set(unbound.keys()),
-    failedEntries,
-    failures,
-    missing,
-  })
-}
-
-/**
- * The only discovery path. Records are copied, located canonically and
- * de-duplicated (two different records at one location are an error); for
- * events, only those that occurred in the window and that no setup created.
- */
-async function fetch(
-  env: RunEnvironment,
-  plan: Plan,
-  store: string,
-  resource: string,
-  filters: readonly Filter[],
-): Promise<Map<string, Bound>> {
-  const spec = specOf(env, { store, resource })
-  const found = new Map<string, Bound>()
-  for (const raw of await env.stores[store]!.discover(resource, filters)) {
-    const record = toSeamValue(raw, `${store}.${resource}`) as Record_
-    const located = locate(store, resource, spec, record)
-    const seen = found.get(located.id)
-    if (seen) {
-      if (!valueEquals(seen.record, record)) {
-        throw new Error(
-          `[seam] ${store}.${resource} returned two different records at one location ${formatValue(located.location)}`,
-        )
-      }
-      continue
-    }
-    found.set(located.id, { record, located })
-  }
-  if (!plan.isEvent({ store, resource })) return found
-  const window = plan.window!
-  const precision = spec.precision?.[spec.occurredAt!]
-  const start = storedRange(window.start, precision)[0]
-  const end = storedRange(window.end, precision)[1]
-  for (const [id, { record }] of [...found]) {
-    const at = record[spec.occurredAt!]
-    const inWindow = at instanceof Instant && at.compare(start) >= 0 && at.compare(end) <= 0
-    // Store names are sandbox-wide, so location ids identify events for every instance.
-    if (!inWindow || plan.excludedEvents.has(id)) found.delete(id)
-  }
-  return found
-}
 
 /**
  * Explains why entries found no resource. Runs after the decision, may query
@@ -565,38 +178,43 @@ export async function verify(
   const now = env.clock.now()
   const { decision, failures } = await run(env, plan, now, options.explain ?? true)
 
-  // The snapshot: facts only.
+  // The snapshot: facts only, and only from a satisfied run (ADR 0011 §4).
+  const { verdict } = decision
   const entries = new Map<string, EntryObservation>()
-  for (const entry of manifest.entries.values()) {
-    if (plan.carried.includes(entry.key)) {
-      entries.set(entry.key, own(plan.precondition?.entries, entry.key)!)
-      continue
-    }
-    const base = { run: id, store: entry.store, resource: entry.resource }
-    const b = decision.bound.get(entry.key)
-    if (b && !decision.failedEntries.has(entry.key)) {
-      entries.set(entry.key, {
-        ...base,
-        outcome: "verified",
-        location: b.located.location,
-        fields: Object.fromEntries(
-          Object.entries(b.record).map(([f, value]) => [f, { value, provenance: "observed" }]),
-        ),
-      })
-    } else if (decision.unbound.has(entry.key) && !decision.failedEntries.has(entry.key)) {
-      entries.set(entry.key, { ...base, outcome: "unbound", fields: {} })
-    } else {
-      entries.set(entry.key, { ...base, outcome: "failed", fields: {} })
+  if (verdict === "satisfied") {
+    for (const entry of manifest.entries.values()) {
+      if (plan.carried.includes(entry.key)) {
+        entries.set(entry.key, own(plan.precondition?.entries, entry.key)!)
+        continue
+      }
+      const base = { run: id, store: entry.store, resource: entry.resource }
+      const b = decision.bound.get(entry.key)
+      entries.set(
+        entry.key,
+        b
+          ? {
+              ...base,
+              identity: "bound",
+              location: b.located.location,
+              fields: Object.fromEntries(
+                Object.entries(b.record).map(([f, value]) => [
+                  f,
+                  { value, provenance: "observed" },
+                ]),
+              ),
+            }
+          : { ...base, identity: "ambiguous", fields: {} },
+      )
     }
   }
-  const passed = failures.length === 0
+  const passed = verdict === "satisfied" && failures.length === 0
   return Object.freeze({
     passed,
     failures: Object.freeze(failures),
     carried: Object.freeze([...plan.carried].sort()),
     snapshot: freezeSnapshot({
       runId: id,
-      passed,
+      verdict,
       manifest: manifest.name,
       manifestId: manifest.id,
       sandbox: env.sandbox,
@@ -616,8 +234,11 @@ export class SetupError extends Error {
   constructor(
     message: string,
     readonly failures: readonly Failure[],
-    /** What was materialized, for cleanup and diagnosis. Never a precondition. */
-    readonly materialized: Snapshot,
+    /**
+     * What was materialized, for cleanup and diagnosis. Not a snapshot, so it
+     * can never be passed as `before`.
+     */
+    readonly materialized: Readonly<Record<string, EntryObservation>>,
   ) {
     super(message)
     this.name = "SetupError"
@@ -631,10 +252,10 @@ export async function setup(env: RunEnvironment, manifest: Manifest): Promise<Sn
   const window = { start: now, end: now }
   const materialized = new Map<string, EntryObservation>()
   const writtenValues = new Map<string, [string, SeamValue][]>()
-  const snapshot = (passed: boolean, entries: ReadonlyMap<string, EntryObservation>) =>
+  const snapshot = (entries: ReadonlyMap<string, EntryObservation>) =>
     freezeSnapshot({
       runId: id,
-      passed,
+      verdict: "satisfied",
       manifest: manifest.name,
       manifestId: manifest.id,
       sandbox: env.sandbox,
@@ -647,7 +268,7 @@ export async function setup(env: RunEnvironment, manifest: Manifest): Promise<Sn
         .map((f) => `  ${f.kind} ${f.path}: ${f.message}`)
         .join("\n")}`,
       failures,
-      snapshot(false, materialized),
+      Object.freeze(Object.fromEntries(materialized)),
     )
 
   const evaluate = (
@@ -723,7 +344,7 @@ export async function setup(env: RunEnvironment, manifest: Manifest): Promise<Sn
         throw error
       }
       materialized.set(entry.key, {
-        outcome: "materialized",
+        identity: "bound",
         run: id,
         store: entry.store,
         resource: entry.resource,
@@ -764,10 +385,15 @@ export async function setup(env: RunEnvironment, manifest: Manifest): Promise<Sn
 
   // The fixture check: the same decision kernel, pinned to what setup wrote,
   // with setup's own events as the subject (ADR 0010 §6).
-  const written = new Map([...materialized].map(([key, e]) => [key, e.location!]))
+  const written = new Map(
+    [...materialized].map(([key, e]) => [
+      key,
+      (e as Extract<EntryObservation, { identity: "bound" }>).location,
+    ]),
+  )
   const plan = makePlan(env, manifest, { kind: "fixture", written, now })
   const { decision, failures } = await run(env, plan, now, true)
-  if (failures.length > 0) throw fail(failures)
+  if (decision.verdict !== "satisfied" || failures.length > 0) throw fail(failures)
 
   // The fixture is what setup constructed, read back after every write
   // (ADR 0010 §3): each written value must still be there.
@@ -790,16 +416,17 @@ export async function setup(env: RunEnvironment, manifest: Manifest): Promise<Sn
       }
     }
     readback.set(entry.key, {
-      outcome: "materialized",
+      identity: "bound",
       run: id,
       store: entry.store,
       resource: entry.resource,
       location: b.located.location,
+      // Setup constructed these values: later runs recognise its events by it.
       fields: Object.fromEntries(
-        Object.entries(b.record).map(([f, value]) => [f, { value, provenance: "observed" }]),
+        Object.entries(b.record).map(([f, value]) => [f, { value, provenance: "materialized" }]),
       ),
     })
   }
   if (changed.length > 0) throw fail(changed)
-  return snapshot(true, readback)
+  return snapshot(readback)
 }
