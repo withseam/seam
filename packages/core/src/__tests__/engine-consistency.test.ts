@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest"
 import {
   Instant,
   SetupError,
+  createSandbox,
   createSeam,
   defineManifest,
   expr,
@@ -11,6 +12,7 @@ import {
   seededRandom,
   type MemoryStore,
   type RoundingMode,
+  type Sandbox,
   type StoreAdapter,
 } from "../index.js"
 
@@ -20,15 +22,12 @@ const resources = {
 }
 const clock = fixedClock(Instant.parse("2026-06-01T10:00:00.600Z"))
 
-function world(db: MemoryStore = memoryStore(resources), sandbox?: string, store?: StoreAdapter) {
+function world(db: MemoryStore = memoryStore(resources), sandbox?: Sandbox, store?: StoreAdapter) {
   return {
     db,
-    seam: createSeam({
-      sandbox,
-      stores: { db: store ?? db },
-      clock,
-      random: seededRandom(1),
-    }),
+    seam: sandbox
+      ? createSeam({ sandbox, clock, random: seededRandom(1) })
+      : createSeam({ stores: { db: store ?? db }, clock, random: seededRandom(1) }),
   }
 }
 
@@ -138,12 +137,14 @@ describe("preconditions are matched by identity", () => {
     const db = memoryStore(resources)
     const fixture = await world(db).seam.setup(manifest)
     await expect(world(db).seam.verify(next, { precondition: fixture })).rejects.toThrow(
-      /from sandbox/,
+      /another sandbox/,
     )
 
     const shared = memoryStore(resources)
-    const one = world(shared, "staging-1")
-    const two = world(shared, "staging-1")
+    // Instances on the same stores share the sandbox object, not just a name.
+    const sandbox = createSandbox({ name: "staging-1", stores: { db: shared } })
+    const one = world(shared, sandbox)
+    const two = world(shared, sandbox)
     const sharedFixture = await one.seam.setup(manifest)
     expect((await two.seam.verify(next, { precondition: sharedFixture })).passed).toBe(true)
   })

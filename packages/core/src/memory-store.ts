@@ -4,10 +4,8 @@
  */
 
 import type { Filter, Record_, ResourceSpec, StoreAdapter } from "./store.js"
-import { formatValue, toSeamValue, valueEquals, type SeamObject, type SeamValue } from "./values.js"
-
-const locationOf = (spec: ResourceSpec, row: Record_): SeamObject =>
-  Object.fromEntries(spec.key.map((field) => [field, row[field]!]))
+import { locate } from "./location.js"
+import { toSeamValue, valueEquals, type SeamValue } from "./values.js"
 
 export interface MemoryStore extends StoreAdapter {
   /** Direct access for tests that play the application. */
@@ -23,7 +21,7 @@ export function memoryStore(resources: Record<string, ResourceSpec>): MemoryStor
   // Keys present per table, so a duplicate is found without scanning rows.
   const keys = new Map<string, Set<string>>(Object.keys(resources).map((name) => [name, new Set()]))
   const keyOf = (resource: string, row: Record_) =>
-    formatValue(locationOf(resources[resource]!, row))
+    locate("memory", resource, resources[resource]!, row).id
 
   const table = (resource: string): Record_[] => {
     const rows = tables.get(resource)
@@ -75,7 +73,7 @@ export function memoryStore(resources: Record<string, ResourceSpec>): MemoryStor
         matches(row, where) ? (toSeamValue({ ...row, ...changes }) as Record_) : row,
       )
       // Keys stay unique, as insert requires; on a conflict nothing changes.
-      const nextKeys = next.map((row) => formatValue(locationOf(spec, row)))
+      const nextKeys = next.map((row) => locate("memory", resource, spec, row).id)
       const unique = new Set(nextKeys)
       if (unique.size !== nextKeys.length) {
         throw new Error(`[seam] memory store: the update would duplicate a key in ${resource}`)

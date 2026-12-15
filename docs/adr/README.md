@@ -3,14 +3,15 @@
 Each ADR records one decision: its context, the decision, and its consequences.
 ADRs are not edited after acceptance; a later ADR supersedes an earlier one.
 
-| ADR                                            | Decision                                                                 |
-| ---------------------------------------------- | ------------------------------------------------------------------------ |
-| [0001](0001-expressions-are-not-data.md)       | Manifests are an IR of typed expressions; data is never reinterpreted    |
-| [0002](0002-lossless-values.md)                | One lossless runtime value model, owned by the core                      |
-| [0003](0003-rules-defined-once.md)             | A value rule is defined once: sampling, membership, type, context        |
-| [0004](0004-identity-reference-scope.md)       | Identity, reference and scope are separate; identity is matched globally |
-| [0005](0005-observation-snapshots.md)          | Observations are provenance-tagged snapshots, separate from manifests    |
-| [0006](0006-adapter-protocol-and-instances.md) | Adapters do I/O and normalization only; instances replace registries     |
-| [0007](0007-type-checking-cost.md)             | Type-checking cost is a design constraint                                |
-| [0008](0008-repository-and-packages.md)        | Rename to Seam, no backward compatibility, packages split by dependency  |
-| [0009](0009-manifest-naming.md)                | The declaration is a Manifest; state means real state                    |
+| ADR                                            | Decision                                                                                  |
+| ---------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| [0001](0001-expressions-are-not-data.md)       | Manifests are an IR of typed expressions; data is never reinterpreted                     |
+| [0002](0002-lossless-values.md)                | One lossless runtime value model, owned by the core                                       |
+| [0003](0003-rules-defined-once.md)             | A value rule is defined once: sampling, membership, type, context                         |
+| [0004](0004-identity-reference-scope.md)       | Identity, reference and scope are separate; identity is matched globally                  |
+| [0005](0005-observation-snapshots.md)          | Observations are provenance-tagged snapshots, separate from manifests                     |
+| [0006](0006-adapter-protocol-and-instances.md) | Adapters do I/O and normalization only; instances replace registries                      |
+| [0007](0007-type-checking-cost.md)             | Type-checking cost is a design constraint                                                 |
+| [0008](0008-repository-and-packages.md)        | Rename to Seam, no backward compatibility, packages split by dependency                   |
+| [0009](0009-manifest-naming.md)                | The declaration is a Manifest; state means real state                                     |
+| [0010](0010-verification-semantics.md)         | Live references, stable identity, exact fixtures, sandbox provenance, canonical locations |
