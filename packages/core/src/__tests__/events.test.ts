@@ -69,7 +69,7 @@ describe("events are evidence only when the application produced them during the
     w.at("10:00:05")
     w.send("a@example.test", "Welcome")
     const window = { start: t("10:00:01"), end: t("10:00:09") }
-    const result = await w.seam.verify(welcomed, { precondition: fixture, window })
+    const result = await w.seam.verify(welcomed, { before: fixture, window })
     expect(result.failures).toEqual([])
     expect(result.snapshot.entries.welcome!.outcome).toBe("verified")
   })
@@ -80,16 +80,14 @@ describe("events are evidence only when the application produced them during the
     w.at("09:59:00")
     w.send("a@example.test", "Welcome")
     const window = { start: t("10:00:01"), end: t("10:00:09") }
-    const result = await w.seam.verify(welcomed, { precondition: fixture, window })
+    const result = await w.seam.verify(welcomed, { before: fixture, window })
     expect(result.failures.map((f) => f.kind)).toEqual(["missing"])
   })
 
   test("verifying an event needs a window, before any I/O", async () => {
     const w = world()
     const fixture = await w.seam.setup(signedUp)
-    await expect(w.seam.verify(welcomed, { precondition: fixture })).rejects.toThrow(
-      /verifies events/,
-    )
+    await expect(w.seam.verify(welcomed, { before: fixture })).rejects.toThrow(/verifies events/)
   })
 
   test("a mail setup created never satisfies an expectation that the application sends one", async () => {
@@ -106,7 +104,7 @@ describe("events are evidence only when the application produced them during the
     )
     // The window covers the setup's mail, and the application sends nothing.
     const window = { start: t("09:00:00"), end: t("11:00:00") }
-    const result = await w.seam.verify(resent, { precondition: fixture, window })
+    const result = await w.seam.verify(resent, { before: fixture, window })
     expect(result.passed).toBe(false)
     expect(result.failures.map((f) => [f.path, f.kind])).toEqual([["again", "missing"]])
   })
@@ -128,13 +126,13 @@ describe("events are evidence only when the application produced them during the
     w.at("10:00:05")
     w.send("a@example.test", "Welcome")
     const step = await w.seam.verify(welcomed, {
-      precondition: fixture,
+      before: fixture,
       window: { start: t("10:00:01"), end: t("10:00:09") },
     })
     const later = welcomed.extend("later", (s) => s.update("user", { email: "a@example.test" }))
     // A later run's window does not contain the old mail; it is carried.
     const result = await w.seam.verify(later, {
-      precondition: step.snapshot,
+      before: step.snapshot,
       window: { start: t("10:10:00"), end: t("10:11:00") },
     })
     expect(result.failures).toEqual([])
@@ -150,15 +148,15 @@ describe("events are evidence only when the application produced them during the
     w.send("a@example.test", "Welcome")
     w.send("a@example.test", "Welcome")
     const window = { start: t("10:00:01"), end: t("10:00:09") }
-    const step = await w.seam.verify(welcomed, { precondition: fixture, window })
+    const step = await w.seam.verify(welcomed, { before: fixture, window })
     expect(step.snapshot.entries.welcome!.outcome).toBe("unbound")
     const later = welcomed.extend("later", () => {})
     await expect(
       w.seam.verify(later, {
-        precondition: step.snapshot,
+        before: step.snapshot,
         window: { start: t("10:10:00"), end: t("10:11:00") },
       }),
-    ).rejects.toThrow(/no precondition observed it/)
+    ).rejects.toThrow(/no before snapshot observed it/)
   })
 
   test("completeness and absence over events cover what happened in the window", async () => {
@@ -171,11 +169,9 @@ describe("events are evidence only when the application produced them during the
     w.at("10:00:05")
     w.send("a@example.test", "Welcome")
     const window = { start: t("10:00:01"), end: t("10:00:09") }
-    expect((await w.seam.verify(onlyWelcome, { precondition: fixture, window })).failures).toEqual(
-      [],
-    )
+    expect((await w.seam.verify(onlyWelcome, { before: fixture, window })).failures).toEqual([])
     w.send("a@example.test", "Password reset")
-    const kinds = (await w.seam.verify(onlyWelcome, { precondition: fixture, window })).failures
+    const kinds = (await w.seam.verify(onlyWelcome, { before: fixture, window })).failures
       .map((f) => f.kind)
       .sort()
     expect(kinds).toEqual(["unexpected", "unexpected"])
@@ -282,7 +278,7 @@ describe("events are evidence only when the application produced them during the
     const w = world()
     const fixture = await w.seam.setup(signedUp)
     const window = { start: t("10:00:01.8"), end: t("10:00:01.1") }
-    await expect(w.seam.verify(welcomed, { precondition: fixture, window })).rejects.toThrow(
+    await expect(w.seam.verify(welcomed, { before: fixture, window })).rejects.toThrow(
       /starts after it ends/,
     )
   })

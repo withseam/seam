@@ -41,8 +41,12 @@ export interface RunEnvironment {
 }
 
 export interface VerifyOptions {
-  /** A snapshot of a passed run of this manifest or one of its ancestors. */
-  readonly precondition?: Snapshot
+  /**
+   * The snapshot of an earlier passed run of this manifest or one of its
+   * ancestors: the evidence that the precondition held before the
+   * application ran. It supplies pins and carried observations.
+   */
+  readonly before?: Snapshot
   /** When the application ran. Required when a rule judges time or events are verified. */
   readonly window?: TimeWindow
   /**
@@ -553,7 +557,7 @@ export async function verify(
 ): Promise<VerifyResult> {
   const purpose: Purpose = {
     kind: "application",
-    precondition: options.precondition,
+    precondition: options.before,
     window: options.window,
   }
   const plan = makePlan(env, manifest, purpose)

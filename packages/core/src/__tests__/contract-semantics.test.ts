@@ -37,13 +37,13 @@ describe("references are live relations (ADR 0010 §1)", () => {
     const fixture = await seam.setup(root)
     // The application changes the source but not the referencing rows.
     db.update("rows", { id: 1 }, { code: "new" })
-    const result = await seam.verify(renamed, { precondition: fixture })
+    const result = await seam.verify(renamed, { before: fixture })
     expect(result.passed).toBe(false)
     expect(result.failures.map((f) => f.path).sort()).toEqual(["c.code", "n.meta.code"])
     // When the application updates them too, the same contract passes.
     db.update("rows", { id: 2 }, { code: "new" })
     db.update("rows", { id: 3 }, { meta: { code: "new" } })
-    expect((await seam.verify(renamed, { precondition: fixture })).failures).toEqual([])
+    expect((await seam.verify(renamed, { before: fixture })).failures).toEqual([])
   })
 
   test("setting up the descendant resolves the same relation", async () => {
@@ -62,11 +62,11 @@ describe("a located persistent entry keeps its identity (ADR 0010 §2)", () => {
     const seam = createSeam({ stores: { db }, clock, random: seededRandom(1) })
     const fixture = await seam.setup(root)
     db.insert("rows", { status: "new" }) // the application inserted instead of updating
-    const result = await seam.verify(updated, { precondition: fixture })
+    const result = await seam.verify(updated, { before: fixture })
     expect(result.passed).toBe(false)
     db.update("rows", { id: 1 }, { status: "new" })
     db.delete("rows", { id: 2 })
-    expect((await seam.verify(updated, { precondition: fixture })).failures).toEqual([])
+    expect((await seam.verify(updated, { before: fixture })).failures).toEqual([])
   })
 })
 

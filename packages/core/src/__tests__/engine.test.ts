@@ -122,7 +122,7 @@ describe("identity (ADR 0004)", () => {
         body: "hi",
       }),
     )
-    const step2 = await seam.verify(commented, { precondition: step1.snapshot })
+    const step2 = await seam.verify(commented, { before: step1.snapshot })
     expect(step2.passed).toBe(false)
     expect(kinds(step2)).toContain("ambiguous_identity")
   })
@@ -258,22 +258,20 @@ describe("observations and preconditions (ADR 0005)", () => {
     await seam.setup(root)
     db.update("posts", {}, { status: "broken" })
     const failed = await seam.verify(root)
-    await expect(seam.verify(mid, { precondition: failed.snapshot })).rejects.toThrow(
-      /did not pass/,
-    )
+    await expect(seam.verify(mid, { before: failed.snapshot })).rejects.toThrow(/did not pass/)
   })
 
   test("a sibling's snapshot is rejected", async () => {
     const { seam } = world()
     const { mid, sibling } = chain()
     const fixture = await seam.setup(sibling)
-    await expect(seam.verify(mid, { precondition: fixture })).rejects.toThrow(
+    await expect(seam.verify(mid, { before: fixture })).rejects.toThrow(
       /not "mid" or one of its ancestors/,
     )
     await expect(
       seam.verify(
         defineManifest("other", () => {}),
-        { precondition: fixture },
+        { before: fixture },
       ),
     ).rejects.toThrow(/not "other" or one of its ancestors/)
   })
@@ -285,7 +283,7 @@ describe("observations and preconditions (ADR 0005)", () => {
     // The app adds the comment but never moves the post to review.
     const post = db.all("posts")[0]!
     db.insert("comments", { post_id: post.id!, body: "ok" })
-    const result = await seam.verify(leaf, { precondition: fixture })
+    const result = await seam.verify(leaf, { before: fixture })
     expect(result.passed).toBe(false)
     expect(result.failures.map((f) => [f.path, f.kind])).toEqual([
       ["post.status", "cell_mismatch"],
@@ -299,10 +297,10 @@ describe("observations and preconditions (ADR 0005)", () => {
     const { root, mid } = chain()
     const fixture = await seam.setup(root)
     db.update("posts", {}, { status: "review" })
-    expect((await seam.verify(mid, { precondition: fixture })).passed).toBe(true)
+    expect((await seam.verify(mid, { before: fixture })).passed).toBe(true)
     // A different token still satisfies rule.token(), but not the observed fact.
     db.update("authors", {}, { token: "Z".repeat(32) })
-    const result = await seam.verify(mid, { precondition: fixture })
+    const result = await seam.verify(mid, { before: fixture })
     // The post's reference to the failed author is live, so it fails too
     // (ADR 0010 §1); it is never satisfied by a carried value.
     expect(result.failures.map((f) => f.path)).toEqual(["author.token", "post.author_id"])
@@ -317,7 +315,7 @@ describe("observations and preconditions (ADR 0005)", () => {
       s.entry("b", "db", "authors", { id: expr.generated(), name: "alice" }),
     )
     const fixture = await seam.setup(root)
-    const result = await seam.verify(next, { precondition: fixture })
+    const result = await seam.verify(next, { before: fixture })
     expect(result.passed).toBe(false)
     // a is pinned to its resource, so b has none of its own: they conflict,
     // and an invalid component binds nothing (ADR 0010 §7).
@@ -340,7 +338,7 @@ describe("observations and preconditions (ADR 0005)", () => {
     db.insert("posts", { title: "t" })
     db.delete("authors", { id: 2 })
     // Two unbound entries, one resource left: the descendant cannot pass.
-    const step2 = await seam.verify(next, { precondition: step1.snapshot })
+    const step2 = await seam.verify(next, { before: step1.snapshot })
     expect(step2.passed).toBe(false)
   })
 
@@ -351,9 +349,9 @@ describe("observations and preconditions (ADR 0005)", () => {
     )
     const gone = root.extend("gone", (s) => s.remove("a"))
     const fixture = await seam.setup(root)
-    expect(kinds(await seam.verify(gone, { precondition: fixture }))).toEqual(["unexpected"])
+    expect(kinds(await seam.verify(gone, { before: fixture }))).toEqual(["unexpected"])
     db.delete("authors", {})
-    const result = await seam.verify(gone, { precondition: fixture })
+    const result = await seam.verify(gone, { before: fixture })
     expect(result.passed).toBe(true)
     expect(result.snapshot.entries).not.toHaveProperty("a")
   })

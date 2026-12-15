@@ -134,7 +134,7 @@ for (const database of databases) {
       // The application under test:
       await sql("UPDATE blog_posts SET status = ? WHERE id = ?", ["published", postId])
       await sql("INSERT INTO blog_post_tags (post_id, tag) VALUES (?, ?)", [postId, "c"])
-      const result = await seam.verify(published, { precondition: fixture })
+      const result = await seam.verify(published, { before: fixture })
       expect(result.failures).toEqual([])
       // Every persistent entry is verified again (ADR 0012).
       expect(result.carried).toEqual([])

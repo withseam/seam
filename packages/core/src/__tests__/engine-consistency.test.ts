@@ -124,7 +124,7 @@ describe("preconditions are matched by identity", () => {
     const { seam } = world()
     const fixture = await seam.setup(rightX)
     expect(fixture.manifest).toBe("x")
-    await expect(seam.verify(leftLeaf, { precondition: fixture })).rejects.toThrow(
+    await expect(seam.verify(leftLeaf, { before: fixture })).rejects.toThrow(
       /not "leaf" or one of its ancestors/,
     )
   })
@@ -136,7 +136,7 @@ describe("preconditions are matched by identity", () => {
     const next = manifest.extend("next", () => {})
     const db = memoryStore(resources)
     const fixture = await world(db).seam.setup(manifest)
-    await expect(world(db).seam.verify(next, { precondition: fixture })).rejects.toThrow(
+    await expect(world(db).seam.verify(next, { before: fixture })).rejects.toThrow(
       /another sandbox/,
     )
 
@@ -146,7 +146,7 @@ describe("preconditions are matched by identity", () => {
     const one = world(shared, sandbox)
     const two = world(shared, sandbox)
     const sharedFixture = await one.seam.setup(manifest)
-    expect((await two.seam.verify(next, { precondition: sharedFixture })).passed).toBe(true)
+    expect((await two.seam.verify(next, { before: sharedFixture })).passed).toBe(true)
   })
 })
 
@@ -159,7 +159,7 @@ describe("removals are never verified silently", () => {
 
   test("without a precondition, a removal is refused", async () => {
     const { seam } = world()
-    await expect(seam.verify(gone)).rejects.toThrow(/no precondition located it/)
+    await expect(seam.verify(gone)).rejects.toThrow(/no before snapshot located it/)
   })
 
   test("when the precondition did not locate the entry, a removal is refused", async () => {
@@ -168,8 +168,8 @@ describe("removals are never verified silently", () => {
     db.insert("authors", { name: "alice" })
     const step1 = await seam.verify(root)
     expect(step1.snapshot.entries.a!.outcome).toBe("unbound")
-    await expect(seam.verify(gone, { precondition: step1.snapshot })).rejects.toThrow(
-      /no precondition located it/,
+    await expect(seam.verify(gone, { before: step1.snapshot })).rejects.toThrow(
+      /no before snapshot located it/,
     )
   })
 
@@ -184,9 +184,9 @@ describe("removals are never verified silently", () => {
     )
     const fixture = await seam.setup(root2)
     db.delete("authors", {})
-    const step = await seam.verify(gone2, { precondition: fixture })
+    const step = await seam.verify(gone2, { before: fixture })
     expect(step.passed).toBe(true)
     db.insert("posts", { title: "t" })
-    expect((await seam.verify(later, { precondition: step.snapshot })).passed).toBe(true)
+    expect((await seam.verify(later, { before: step.snapshot })).passed).toBe(true)
   })
 })

@@ -325,17 +325,17 @@ export function makePlan(env: PlanEnvironment, manifest: Manifest, purpose: Purp
   let preconditionLayer = -1
   if (precondition) {
     if (!precondition.passed)
-      throw new Error(`[seam] the precondition comes from a run that did not pass`)
+      throw new Error(`[seam] the before snapshot comes from a run that did not pass`)
     if (precondition.sandboxId !== env.sandboxId) {
       throw new Error(
-        `[seam] the precondition comes from another sandbox ("${precondition.sandbox}"); this run uses "${env.sandbox}"; sandboxes are matched by object, not by name`,
+        `[seam] the before snapshot comes from another sandbox ("${precondition.sandbox}"); this run uses "${env.sandbox}"; sandboxes are matched by object, not by name`,
       )
     }
     // Manifest ids are unique, so an ancestor match also proves a shared root.
     preconditionLayer = manifest.ancestry.indexOf(precondition.manifestId)
     if (preconditionLayer < 0) {
       throw new Error(
-        `[seam] the precondition's manifest "${precondition.manifest}" is not "${manifest.name}" or one of its ancestors (manifests are matched by identity, not by name)`,
+        `[seam] the before snapshot's manifest "${precondition.manifest}" is not "${manifest.name}" or one of its ancestors (manifests are matched by identity, not by name)`,
       )
     }
   }
@@ -360,7 +360,7 @@ export function makePlan(env: PlanEnvironment, manifest: Manifest, purpose: Purp
   for (const entry of all) {
     if (isEventType(entry) && !isNew(entry) && !located(entry.key)) {
       throw new Error(
-        `[seam] event "${entry.key}" is inherited, but no precondition observed it; verify the manifest that adds it first`,
+        `[seam] event "${entry.key}" is inherited, but no before snapshot observed it; verify the manifest that adds it first`,
       )
     }
   }
@@ -406,7 +406,7 @@ export function makePlan(env: PlanEnvironment, manifest: Manifest, purpose: Purp
   for (const [key] of removals) {
     if (!located(key)) {
       throw new Error(
-        `[seam] "${key}" is removed in "${manifest.name}", but no precondition located it; pass a precondition whose run observed "${key}"`,
+        `[seam] "${key}" is removed in "${manifest.name}", but no before snapshot located it; pass a before snapshot whose run observed "${key}"`,
       )
     }
   }

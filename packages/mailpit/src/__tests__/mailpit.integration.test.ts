@@ -66,7 +66,7 @@ describe.skipIf(!url)("MailPit adapter", () => {
     await send("new@example.test", "Welcome", "Hello and welcome")
     await pause()
     const result = await seam.verify(welcomed, {
-      precondition: fixture,
+      before: fixture,
       window: { start, end: now() },
     })
     expect(result.failures).toEqual([])
@@ -86,7 +86,7 @@ describe.skipIf(!url)("MailPit adapter", () => {
     )
     await pause()
     const result = await seam.verify(again, {
-      precondition: fixture,
+      before: fixture,
       window: { start, end: now() },
     })
     expect(result.passed).toBe(false)
@@ -100,7 +100,7 @@ describe.skipIf(!url)("MailPit adapter", () => {
     const start = now()
     await pause()
     const result = await seam.verify(welcomed, {
-      precondition: fixture,
+      before: fixture,
       window: { start, end: now() },
     })
     expect(result.failures.map((f) => [f.path, f.kind])).toEqual([["welcome", "missing"]])
@@ -113,7 +113,7 @@ describe.skipIf(!url)("MailPit adapter", () => {
     await send("new@example.test", "Unexpected newsletter")
     await pause()
     const result = await seam.verify(welcomed, {
-      precondition: fixture,
+      before: fixture,
       window: { start, end: now() },
     })
     expect(result.failures.map((f) => f.kind)).toEqual(["unexpected"])
@@ -136,7 +136,7 @@ describe.skipIf(!url)("MailPit adapter", () => {
     await pause()
     expect(await paged.discover("messages", [{}])).toHaveLength(6)
     const result = await pagedSeam.verify(welcomed, {
-      precondition: fixture,
+      before: fixture,
       window: { start, end: now() },
     })
     expect(result.failures.map((f) => f.kind)).toEqual(["unexpected"])
