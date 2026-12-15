@@ -37,7 +37,6 @@ export type Purpose =
       readonly kind: "application"
       readonly precondition?: Snapshot
       readonly window?: TimeWindow
-      readonly depth: "full" | "delta"
     }
   | {
       readonly kind: "fixture"
@@ -55,19 +54,13 @@ export interface Plan {
   /** Entries verified in this run, in reference strata. */
   readonly strata: readonly (readonly EntryDef[])[]
   readonly toVerify: readonly EntryDef[]
-  /** Entries carried from the precondition unverified. */
-  readonly skipped: readonly string[]
+  /** Inherited events carried from the precondition: events are history (ADR 0012). */
+  readonly carried: readonly string[]
   readonly expected: ReadonlyMap<string, ReadonlyMap<string, Expr>>
   /** Entries that may only bind to one location. */
   readonly pins: ReadonlyMap<string, Located>
-  /** Locations held by skipped entries. */
+  /** Locations held by carried events. */
   readonly reserved: ReadonlySet<string>
-  /**
-   * Skipped persistent entries that a verified entry or a constraint
-   * references: read again at their location, so references see the current
-   * state (ADR 0010 §1).
-   */
-  readonly refresh: readonly string[]
   readonly removals: readonly (readonly [string, RemovalDef])[]
   /** Event locations that are never evidence. */
   readonly excludedEvents: ReadonlySet<string>
@@ -312,13 +305,12 @@ export function makePlan(env: PlanEnvironment, manifest: Manifest, purpose: Purp
       preconditionLayer: -1,
       strata: strata(all),
       toVerify: all,
-      skipped: [],
+      carried: [],
       expected: new Map(
         all.map((e) => [e.key, new Map([...e.fields].map(([f, d]) => [f, d.expr]))]),
       ),
       pins,
       reserved: new Set<string>(),
-      refresh: [],
       // A fresh fixture: a removed entry is simply not constructed.
       removals: [],
       // Setup's own events are the subject of its check.
@@ -329,7 +321,7 @@ export function makePlan(env: PlanEnvironment, manifest: Manifest, purpose: Purp
   }
 
   // Application evidence.
-  const { precondition, window, depth } = purpose
+  const { precondition, window } = purpose
   let preconditionLayer = -1
   if (precondition) {
     if (!precondition.passed)
@@ -347,8 +339,6 @@ export function makePlan(env: PlanEnvironment, manifest: Manifest, purpose: Purp
         `[seam] the precondition's manifest "${precondition.manifest}" is not "${manifest.name}" or one of its ancestors (manifests are matched by identity, not by name)`,
       )
     }
-  } else if (depth === "delta") {
-    throw new Error(`[seam] depth "delta" needs a precondition`)
   }
   if (window && window.start.compare(window.end) > 0)
     throw new Error(`[seam] the window starts after it ends`)
@@ -364,40 +354,20 @@ export function makePlan(env: PlanEnvironment, manifest: Manifest, purpose: Purp
     )
   }
 
-  // Dirty entries: touched by a newer layer, or holding a reference that,
-  // transitively, points at a dirty entry (ADR 0010 §1).
-  const dirty = new Set(
-    all.filter((e) => e.touched.some((layer) => layer > preconditionLayer)).map((e) => e.key),
-  )
-  for (let changed = true; changed;) {
-    changed = false
-    for (const entry of all) {
-      // Events are history: verified once, with the relations of their run.
-      if (dirty.has(entry.key) || isEventType(entry)) continue
-      const refs = [...entry.fields.values()].flatMap((f) => refsOf(f.expr))
-      if (refs.some((ref) => dirty.has(ref.entry))) {
-        dirty.add(entry.key)
-        changed = true
-      }
-    }
-  }
-
-  // An event happened in the run that observed it: an inherited one is
-  // carried, never verified again, whatever the depth.
+  // Every persistent entry is verified on every run (ADR 0012). An event is
+  // verified only by the run whose manifest layers add or change it; an
+  // inherited event happened in an earlier run and is carried.
+  const isNew = (entry: EntryDef) => entry.touched.some((layer) => layer > preconditionLayer)
   for (const entry of all) {
-    if (isEventType(entry) && !dirty.has(entry.key) && !located(entry.key)) {
+    if (isEventType(entry) && !isNew(entry) && !located(entry.key)) {
       throw new Error(
         `[seam] event "${entry.key}" is inherited, but no precondition observed it; verify the manifest that adds it first`,
       )
     }
   }
-  const toVerify = all.filter((entry) =>
-    isEventType(entry)
-      ? dirty.has(entry.key)
-      : depth === "full" || dirty.has(entry.key) || !located(entry.key),
-  )
+  const toVerify = all.filter((entry) => !isEventType(entry) || isNew(entry))
   const verified = new Set(toVerify.map((e) => e.key))
-  const skipped = all.filter((e) => !verified.has(e.key)).map((e) => e.key)
+  const carriedEvents = all.filter((e) => !verified.has(e.key)).map((e) => e.key)
 
   // Expected expressions. A field written at or above the precondition's
   // manifest compares against its observation, unless it holds a reference:
@@ -425,24 +395,10 @@ export function makePlan(env: PlanEnvironment, manifest: Manifest, purpose: Purp
     }
   }
   const reserved = new Set(
-    skipped.map((key) => {
+    carriedEvents.map((key) => {
       const entry = carried(key)!
       return locate(entry.store, entry.resource, specOf(env, entry), entry.location!).id
     }),
-  )
-
-  // References from verified entries or constraints into skipped persistent
-  // entries read those entries' current values; events are history.
-  const referenced = new Set(
-    [
-      ...[...expected.values()].flatMap((fields) => [...fields.values()]),
-      ...manifest.constraints.flatMap((c) => [...c.where.values()]),
-    ]
-      .flatMap(refsOf)
-      .map((ref) => ref.entry),
-  )
-  const refresh = skipped.filter(
-    (key) => referenced.has(key) && !isEventType(manifest.entries.get(key)!),
   )
 
   // Removals newer than the precondition are transitions, checked where the
@@ -501,11 +457,10 @@ export function makePlan(env: PlanEnvironment, manifest: Manifest, purpose: Purp
     preconditionLayer,
     strata: strata(toVerify),
     toVerify,
-    skipped,
+    carried: carriedEvents,
     expected,
     pins,
     reserved,
-    refresh,
     removals,
     excludedEvents,
     isEvent: isEventType,

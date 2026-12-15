@@ -187,8 +187,6 @@ describe("removals are never verified silently", () => {
     const step = await seam.verify(gone2, { precondition: fixture })
     expect(step.passed).toBe(true)
     db.insert("posts", { title: "t" })
-    expect((await seam.verify(later, { precondition: step.snapshot, depth: "delta" })).passed).toBe(
-      true,
-    )
+    expect((await seam.verify(later, { precondition: step.snapshot })).passed).toBe(true)
   })
 })

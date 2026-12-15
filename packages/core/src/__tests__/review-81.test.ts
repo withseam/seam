@@ -1,6 +1,6 @@
 // Review of PR #81 at 64ee5a5. The first test protects event provenance; the
 // other two express the policies adopted in ADR 0010 §1 (a new child compares
-// with its persistent parent's current value under delta; changing a live
+// with its persistent parent's current value; changing a live
 // JSON reference preserves its sampled sibling).
 import { test, expect } from "vitest"
 import {
@@ -62,7 +62,7 @@ test("an event created by a concurrent setup cannot satisfy an already running v
 })
 
 const tables = () => memoryStore({ p: { key: ["id"] }, c: { key: ["id"] } })
-test("policy: a new child must match the current value of its persistent parent under delta", async () => {
+test("policy: a new child must match the current value of its persistent parent", async () => {
   const db = tables(),
     seam = createSeam({ stores: { db } })
   const before = defineManifest("before", (m) => m.entry("p", "db", "p", { id: 1, code: "old" }))
@@ -72,8 +72,8 @@ test("policy: a new child must match the current value of its persistent parent 
   const precondition = await seam.setup(before)
   db.update("p", { id: 1 }, { code: "new" })
   db.insert("c", { id: 2, code: "old" })
-  expect((await seam.verify(after, { precondition, depth: "full" })).passed).toBe(false)
-  expect((await seam.verify(after, { precondition, depth: "delta" })).passed).toBe(false)
+  // Delta verification is gone (ADR 0012): the one verification checks the parent too.
+  expect((await seam.verify(after, { precondition })).passed).toBe(false)
 })
 
 test("policy: changing a live JSON reference preserves its sampled sibling", async () => {
@@ -92,8 +92,6 @@ test("policy: changing a live JSON reference preserves its sampled sibling", asy
   db.update("p", { id: 1 }, { code: "new" })
   for (const nonce of ["a", "b"]) {
     db.update("c", { id: 2 }, { obj: { code: "new", nonce } })
-    const full = await seam.verify(after, { precondition, depth: "full" })
-    const delta = await seam.verify(after, { precondition, depth: "delta" })
-    expect([full.passed, delta.passed]).toEqual([nonce === "a", nonce === "a"])
+    expect((await seam.verify(after, { precondition })).passed).toBe(nonce === "a")
   }
 })

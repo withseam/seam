@@ -135,11 +135,10 @@ describe("events are evidence only when the application produced them during the
     // A later run's window does not contain the old mail; it is carried.
     const result = await w.seam.verify(later, {
       precondition: step.snapshot,
-      depth: "full",
       window: { start: t("10:10:00"), end: t("10:11:00") },
     })
     expect(result.failures).toEqual([])
-    expect(result.skipped).toContain("welcome")
+    expect(result.carried).toContain("welcome")
     expect(result.snapshot.entries.welcome).toEqual(step.snapshot.entries.welcome)
   })
 
