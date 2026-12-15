@@ -84,7 +84,13 @@ export async function openHarness(meter?: Meter): Promise<Harness> {
     meter ? meter.measure(phase, run) : run()
   for (const statement of SCHEMA) await dialect.query(statement, [])
   const tables = await dialect.introspect(TABLES)
-  let app: App = await startApp({ databaseUrl: databaseUrl!, mailpitUrl: mailpitUrl! })
+  // PARKING_MUTANT starts the default app with a mutant (README, "Independence").
+  const defaultMutant = process.env.PARKING_MUTANT as Mutant | undefined
+  let app: App = await startApp({
+    databaseUrl: databaseUrl!,
+    mailpitUrl: mailpitUrl!,
+    mutant: defaultMutant,
+  })
   let seam: Seam | undefined
 
   const send = (path: string, body: unknown) =>
@@ -133,7 +139,7 @@ export async function openHarness(meter?: Meter): Promise<Harness> {
         app = await startApp({
           databaseUrl: databaseUrl!,
           mailpitUrl: mailUrl ?? mailpitUrl!,
-          mutant,
+          mutant: mutant ?? defaultMutant,
           mailTimeoutMs,
         })
       })
