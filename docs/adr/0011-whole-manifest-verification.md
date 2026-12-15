@@ -127,7 +127,7 @@ interface Snapshot {
 
 type EntryObservation =
   | { identity: "bound"; location: Record_; run: string; store: string; resource: string; fields: … }
-  | { identity: "ambiguous"; run: string; store: string; resource: string }
+  | { identity: "ambiguous"; run: string; store: string; resource: string; location?: undefined; fields: {} } // always empty
 ```
 
 - **Setup's snapshot** is the fixture check's verdict, with every entry bound at the location setup wrote. Its fields have provenance `materialized`. That provenance, not an outcome, is how later runs recognise setup-created events.
