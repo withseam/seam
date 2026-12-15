@@ -194,7 +194,7 @@ A rule is defined once (ADR 0003):
 interface Rule<T extends SeamValue> {
   id: string
   valueType: ValueType // the SeamValue type it produces and accepts
-  sample?(ctx: RuleContext): T // absent for assertion-only rules
+  sample(ctx: RuleContext): T // every rule can be set up
   member(value: SeamValue, ctx: RuleContext): RuleVerdict
   dependencies?: RefExpr[] // values the rule needs (derived rules)
 }
@@ -209,7 +209,9 @@ interface Rule<T extends SeamValue> {
   value type. Whether a store can _hold_ that type is the adapter's business;
   whether the value _satisfies_ the rule is the core's. No store evaluates
   rules, so "store X silently ignores rule Y" (#28) cannot happen.
-- Assertion-only rules (no `sample`) are rejected in setup with a clear error.
+- Every rule has a sampler, so every manifest can be set up as well as
+  verified. `rule.matches(pattern, { sample })` takes the value setup writes,
+  and refuses a sample that does not match.
 
 ## 8. Identity, reference and scope
 
@@ -390,7 +392,6 @@ removal cannot be checked, and verification refuses it instead of passing.
 
 - it is a snapshot of a run that passed;
 - it was observed in the same sandbox;
-- it has the same lineage;
 - its manifest is the verified manifest itself or one of its ancestors, matched
   by the manifests' unique ids, never by name.
 
@@ -407,7 +408,6 @@ A snapshot is the only thing that crosses from one run to the next (ADR 0005):
 interface Snapshot {
   runId: string
   passed: boolean
-  lineage: LineageId // the manifest family (root manifest identity)
   manifest: string // the manifest's name, for people
   manifestId: string // the manifest's unique id, used to check preconditions
   sandbox: string // the sandbox the run observed

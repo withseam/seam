@@ -29,7 +29,6 @@ export interface EntryObservation {
 export interface Snapshot {
   readonly runId: string
   readonly passed: boolean
-  readonly lineage: string
   /** The name of the manifest the run was for, for people. */
   readonly manifest: string
   /** The manifest's unique id: what preconditions are checked against. */

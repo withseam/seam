@@ -1,21 +1,16 @@
 import { describe, expect, test } from "vitest"
 import {
-  Expr,
   Instant,
-  Literal,
-  RefExpr,
-  RuleExpr,
   expr,
-  refsOf,
   rule,
   seededRandom,
-  toExpr,
   toSeamValue,
   valueEquals,
   type Bytes,
   type Rule,
   type SeamValue,
 } from "../index.js"
+import { Expr, Literal, RefExpr, RuleExpr, refsOf, toExpr } from "../expr.js"
 
 const ctx = { now: Instant.parse("2026-01-01T00:00:00Z"), random: seededRandom(0) }
 
@@ -81,6 +76,7 @@ describe("expressions are not data (ADR 0001)", () => {
     const custom = {
       id: "even",
       valueType: "number" as const,
+      sample: () => 2,
       member: (v: SeamValue) =>
         (v as number) % 2 === 0 ? { ok: true as const } : { ok: false as const, reason: "odd" },
     }

@@ -9,7 +9,6 @@ import {
   fixedClock,
   memoryStore,
   rule,
-  rules,
   seededRandom,
   type Clock,
   type ManifestBuilder,
@@ -79,14 +78,8 @@ describe("setup is checked against what it wrote", () => {
     ).rejects.toThrow(/did not pass/)
   })
 
-  test("assertion-only rules, even nested, are refused before any write", async () => {
-    const { db, seam } = world()
-    const manifest = defineManifest("s", (s) => {
-      s.entry("a", "db", "people", { id: 1, name: "a" })
-      s.entry("b", "db", "things", { id: 2, data: expr.object({ code: rule.matches(/x/) }) })
-    })
-    await expect(seam.setup(manifest)).rejects.toThrow(/b.data.code: matches is assertion-only/)
-    expect(db.all("people")).toEqual([])
+  test("a pattern rule needs a sample that setup can write", () => {
+    expect(() => rule.matches(/x/, { sample: "y" })).toThrow(/does not match/)
   })
 
   test("a manifest with a removal can be set up: the removed entry is simply not created", async () => {
@@ -246,5 +239,3 @@ describe("memory store", () => {
     expect(db.all("people")).toHaveLength(199_999)
   })
 })
-
-void rules

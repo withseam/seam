@@ -275,7 +275,7 @@ describe("observations and preconditions (ADR 0005)", () => {
         defineManifest("other", () => {}),
         { precondition: fixture },
       ),
-    ).rejects.toThrow(/lineage/)
+    ).rejects.toThrow(/not "other" or one of its ancestors/)
   })
 
   test("from an ancestor, the changes of every layer since then are verified", async () => {
@@ -389,15 +389,8 @@ describe("configuration errors come before any I/O", () => {
     expect(discover).not.toHaveBeenCalled()
   })
 
-  test("setup rejects assertion-only rules, unknown generated fields and unresolvable refs", async () => {
+  test("setup rejects unknown generated fields and unresolvable refs", async () => {
     const { seam } = world()
-    await expect(
-      seam.setup(
-        defineManifest("s", (s) =>
-          s.entry("a", "db", "authors", { id: 1, name: rule.matches(/a/) }),
-        ),
-      ),
-    ).rejects.toThrow(/assertion-only/)
     await expect(
       seam.setup(
         defineManifest("s", (s) =>

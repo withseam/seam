@@ -1,12 +1,6 @@
 import { describe, expect, test } from "vitest"
-import {
-  Instant,
-  evaluateMembership,
-  rules,
-  seededRandom,
-  type Rule,
-  type RuleContext,
-} from "../index.js"
+import { Instant, seededRandom, type Rule, type RuleContext } from "../index.js"
+import { evaluateMembership, rules } from "../rules.js"
 
 const now = Instant.parse("2026-06-01T10:00:00.250Z")
 const window = { start: now, end: Instant.parse("2026-06-01T10:00:05Z") }
@@ -24,6 +18,7 @@ const sampled: Rule[] = [
   rules.integer({ min: -3, max: 3 }),
   rules.integer({ min: 1, max: 2147483647 }),
   rules.oneOf(["a", "b"]),
+  rules.matches(/^a+$/, { sample: "aa" }),
   rules.instantInWindow(),
 ]
 
@@ -108,7 +103,7 @@ describe("rules are defined once (ADR 0003)", () => {
 
   test("matches gives the same verdict every time, whatever the flags", () => {
     for (const pattern of [/a/y, /a/g, /a/gy]) {
-      const r = rules.matches(pattern)
+      const r = rules.matches(pattern, { sample: "a" })
       const verdicts = Array.from({ length: 4 }, () => evaluateMembership(r, "a", ctx(0)).ok)
       expect(verdicts, String(pattern)).toEqual([true, true, true, true])
       expect(pattern.lastIndex).toBe(0)
@@ -140,11 +135,13 @@ describe("rules are defined once (ADR 0003)", () => {
     )
   })
 
-  test("assertion-only rules have no sampler", () => {
-    const r = rules.matches(/^a+$/)
-    expect(r.sample).toBeUndefined()
+  test("matches samples the author's value, which must match the pattern", () => {
+    const r = rules.matches(/^a+$/, { sample: "aa" })
+    expect(r.sample(ctx(0))).toBe("aa")
+    expect(evaluateMembership(r, r.sample(ctx(0)), ctx(0)).ok).toBe(true)
     expect(evaluateMembership(r, "aaa", ctx(0)).ok).toBe(true)
     expect(evaluateMembership(r, "aab", ctx(0)).ok).toBe(false)
+    expect(() => rules.matches(/^a+$/, { sample: "b" })).toThrow(/does not match/)
   })
 
   test("sampling is reproducible from the seed", () => {
