@@ -18,6 +18,7 @@ const sampled: Rule[] = [
   rules.integer({ min: -3, max: 3 }),
   rules.integer({ min: 1, max: 2147483647 }),
   rules.oneOf(["a", "b"]),
+  rules.matches(/^a+$/, { sample: "aa" }),
   rules.instantInWindow(),
 ]
 
@@ -137,6 +138,7 @@ describe("rules are defined once (ADR 0003)", () => {
   test("matches samples the author's value, which must match the pattern", () => {
     const r = rules.matches(/^a+$/, { sample: "aa" })
     expect(r.sample(ctx(0))).toBe("aa")
+    expect(evaluateMembership(r, r.sample(ctx(0)), ctx(0)).ok).toBe(true)
     expect(evaluateMembership(r, "aaa", ctx(0)).ok).toBe(true)
     expect(evaluateMembership(r, "aab", ctx(0)).ok).toBe(false)
     expect(() => rules.matches(/^a+$/, { sample: "b" })).toThrow(/does not match/)
