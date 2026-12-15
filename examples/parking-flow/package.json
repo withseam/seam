@@ -1,0 +1,17 @@
+{
+  "name": "seam-example-parking-flow",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Seam example: a parking-space proposal flow tested with example-based, property-based, model-based, mutation and differential testing.",
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "pg": "^8.23.1",
+    "seam-core": "workspace:*",
+    "seam-mailpit": "workspace:*",
+    "seam-sql": "workspace:*"
+  },
+  "devDependencies": {
+    "fast-check": "^4.11.0"
+  }
+}
