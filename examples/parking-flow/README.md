@@ -88,3 +88,27 @@ vp exec vitest run examples/parking-flow
 | Chained versus independent runs                                                                                    | done (differential test)                                                   |
 | Application, approval and the price fixed at approval; its mutant                                                  | not implemented: the app has no approval yet                               |
 | Stryker on the app                                                                                                 | not done; the manual mutants above are the measurement here                |
+
+## One model, several methods: what is shared and what is not
+
+| Part                                                                                  | Used by       | Responsibility                                                                                                             |
+| ------------------------------------------------------------------------------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `World`, `Step`, `start()`, `after()`, `FlowState` ([manifests.ts](src/manifests.ts)) | every method  | The business state a contract describes and the manifest layer after some steps. Written once for the example-based tests. |
+| Harness ([harness.ts](src/__tests__/harness.ts))                                      | every method  | Wiring: database, mailbox, app, performing steps through HTTP with observed ids.                                           |
+| Fixed steps and assertions ([examples](src/__tests__/examples.integration.test.ts))   | example-based | Concrete scenarios, including checks that do not go through the model.                                                     |
+| `flows` arbitrary, `runFlow`                                                          | PBT only      | Generating worlds and interleaved steps, then one verification.                                                            |
+| `Command`, `commands`, `runModel`                                                     | MBT only      | One command per step, a business precondition each, a verified transition per step.                                        |
+| `HISTORIES`, `classify`, `Coverage`                                                   | PBT and MBT   | Making sure the important histories run and are counted.                                                                   |
+| `Mutant`, the detection reasons                                                       | mutation      | Switching bugs on in the app; asserting why a run failed.                                                                  |
+| `businessState`, chained versus independent                                           | differential  | Comparing outcomes by business keys.                                                                                       |
+
+Adding PBT and MBT to the example-based tests required no change to `manifests.ts`: they reuse `start()`, `after()` and the harness, and add only generators and runners. The model is plain TypeScript over the existing manifest API; nothing here needs a new Seam API.
+
+**Independence.** The model never calls the app or reads its results: it derives the contract from the steps the test chose. Still, a shared model can share a bug with the app. An experiment made the model register the space of the customer's first proposal, the same mistake as the `stale-cache` mutant:
+
+|                                | example-based | PBT      | MBT      |
+| ------------------------------ | ------------- | -------- | -------- |
+| model bug, correct app         | pass          | fail     | pass     |
+| model bug and the same app bug | **fail**      | **pass** | **fail** |
+
+With the same bug on both sides, PBT, whose expectation comes entirely from the model, passed. The example-based test still failed, because it also checks the registered space directly against the space the test chose, and MBT failed because it builds the contract from one step at a time, where the model's mistake does not apply. Independent fixed assertions and a second decomposition are what protect a shared model; neither is optional.
