@@ -28,6 +28,14 @@ function business(state: FlowState) {
     active: Object.fromEntries([...state.active].map(([c, a]) => [c, a.space])),
     registered: Object.fromEntries([...state.registered].map(([c, r]) => [c, r.space])),
     proposals: state.proposals,
+    // Proposals per customer, read from each proposal's customer reference.
+    perCustomer: proposals.reduce<Record<string, number>>((counts, k) => {
+      const ref = state.manifest.entries.get(k)!.fields.get("customer_id")!.expr as {
+        entry?: string
+      }
+      counts[ref.entry!] = (counts[ref.entry!] ?? 0) + 1
+      return counts
+    }, {}),
     statuses: Object.fromEntries(proposals.map((k) => [k, status(k)])),
   }
 }
