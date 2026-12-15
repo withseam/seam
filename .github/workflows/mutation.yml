@@ -43,11 +43,15 @@ jobs:
           REQUESTED_FILES: ${{ inputs.files }}
         run: |
           mkdir -p reports/mutation
-          files="$REQUESTED_FILES"
-          for f in $files; do
+          # One normalized list, used for the metadata, the runs and the report check.
+          set -f
+          read -ra list <<< "$REQUESTED_FILES"
+          set +f
+          for f in "${list[@]}"; do
             [[ "$f" =~ ^packages/core/src/[A-Za-z0-9_-]+\.ts$ && -f "$f" ]] || { echo "not a core source file: $f"; exit 1; }
           done
-          [ -z "$files" ] && files="$(ls packages/core/src/*.ts | tr '\n' ' ')"
+          [ ${#list[@]} -eq 0 ] && list=(packages/core/src/*.ts)
+          files="${list[*]}"
           echo "FILES=$files" >> "$GITHUB_ENV"
           jq -n --arg commit "$GITHUB_SHA" --arg files "$files" --arg started "$(date -u +%FT%TZ)" \
             --slurpfile config stryker.config.json \
@@ -75,8 +79,10 @@ jobs:
           path: reports/mutation/
           retention-days: 90
       - name: Fail when a run failed or a report is missing
+        shell: bash
         run: |
           [ "${{ steps.run.outcome }}" = "success" ] || { echo "a StrykerJS run failed"; exit 1; }
+          [ -n "$FILES" ] || { echo "no files were measured"; exit 1; }
           for f in $FILES; do
             [ -s "reports/mutation/$(basename "$f" .ts).json" ] || { echo "missing report for $f"; exit 1; }
           done
