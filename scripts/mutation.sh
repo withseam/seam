@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Mutation testing of seam-core with StrykerJS, one file at a time, so a long
-# run keeps the reports of the files it finished.
+# run keeps the reports of the files it finished. SEAM_EXEC runs a package
+# binary: `vp exec` by default, `pnpm exec` in CI.
 #
 #   scripts/mutation.sh packages/core/src/match.ts packages/core/src/decide.ts
 #   scripts/mutation.sh            # every core source file
@@ -26,7 +27,7 @@ for f in "${files[@]}"; do
   start=$(date +%s)
   # A stale report must never stand in for a failed run.
   rm -f "reports/mutation/$name.json"
-  if vp exec stryker run "reports/mutation/stryker.$name.json" > "reports/mutation/$name.log" 2>&1; then
+  if ${SEAM_EXEC:-vp exec} stryker run "reports/mutation/stryker.$name.json" > "reports/mutation/$name.log" 2>&1; then
     echo "$f: $(grep -E '^All files' "reports/mutation/$name.log" | tail -1) ($(( $(date +%s) - start ))s)"
   else
     echo "$f: FAILED, see reports/mutation/$name.log"
