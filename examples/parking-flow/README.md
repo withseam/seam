@@ -111,7 +111,29 @@ Adding PBT and MBT to the example-based tests required no change to `manifests.t
 | model bug, correct app         | pass          | fail     | pass     |
 | model bug and the same app bug | **fail**      | **pass** | **fail** |
 
-With the same bug on both sides, PBT, whose expectation comes entirely from the model, passed. The example-based test still failed, because it also checks the registered space directly against the space the test chose, and MBT failed because it builds the contract from one step at a time, where the model's mistake does not apply. Independent fixed assertions and a second decomposition are what protect a shared model; neither is optional.
+With the same bug on both sides, PBT, whose expectation comes entirely from the model, passed. The example-based test still failed, because it also checks the registered space directly against the space the test chose. MBT failed here only because it builds the contract one step at a time and this bug needs a proposal and a registration in the same layer; MBT in general does not catch a shared model's mistakes.
+
+What protects a shared model:
+
+- **Independent fixed assertions**, such as the example's direct check of the registered space.
+- **A property of the model itself** ([model-consistency.test.ts](src/__tests__/model-consistency.test.ts)): all steps passed to `after()` at once and the same steps passed one at a time must describe the same business state (active and registered spaces, proposal counts and statuses). It needs no database, and it finds this bug with a three-step counterexample. It compares business facts only, never layers, entry order or event windows, which differ on purpose.
+
+To reproduce the experiment, make the model register the space of the customer's first proposal in `after()` (`src/manifests.ts`):
+
+```diff
+-      registered.set(step.register, { space: proposal.space, proposal: proposal.key })
++      registered.set(step.register, {
++        space: added.find((p) => p.customer === step.register)?.space ?? proposal.space,
++        proposal: proposal.key,
++      })
+```
+
+then run the example-based, property-based and model-based tests against the correct app, and against the app with the same bug (with `SEAM_TEST_POSTGRES_URL` and `SEAM_TEST_MAILPIT_URL` set as above):
+
+```sh
+vp exec vitest run examples/parking-flow/src/__tests__/{examples,properties,model,model-consistency}*.test.ts
+PARKING_MUTANT=stale-cache vp exec vitest run examples/parking-flow/src/__tests__/{examples,properties,model}*.test.ts
+```
 
 ## How long real-database PBT and MBT take
 

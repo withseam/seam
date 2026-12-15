@@ -45,6 +45,19 @@ export interface ConformanceOptions {
   readonly timeout?: number
 }
 
+/** The adapter's members as own properties, bound to it (getters and methods included). */
+function forwarded(store: StoreAdapter): StoreAdapter {
+  return {
+    resources: store.resources,
+    materialize: (resource, values) => store.materialize(resource, values),
+    discover: (resource, filters) => store.discover(resource, filters),
+    ...(store.checkSecret && {
+      checkSecret: (resource, location, field, value) =>
+        store.checkSecret!(resource, location, field, value),
+    }),
+  }
+}
+
 type Decl = (s: ManifestBuilder) => void
 
 interface Generated {
@@ -284,6 +297,75 @@ export function conformanceSuite(
           result.snapshot.entries.y!.identity === "bound" &&
           valueEquals(result.snapshot.entries.y!.location!.id!, second!.id!),
         "the reference did not decide both twins",
+      )
+    })
+
+    test("every page is read: a match after many resources still fails an absence", async () => {
+      await harness.reset()
+      for (let i = 0; i < 650; i++) await harness.insert("kit_a", { label: "page" })
+      await harness.insert("kit_a", { label: "page", code: "needle" })
+      // The rule is not pushed down, so the read returns every "page" resource:
+      // a store that stops after one page misses the needle.
+      const s = manifestOf([
+        (s) =>
+          s.absent("db", "kit_a", { label: "page", code: new RuleExpr(rules.oneOf(["needle"])) }),
+      ])
+      check(
+        !(await seamFor().verify(s)).passed,
+        "an absence passed on a resource beyond the first page",
+      )
+    })
+
+    test("a read that fails is an error, never a verdict", async () => {
+      await harness.reset()
+      await harness.insert("kit_a", { label: "x" })
+      const failing: StoreAdapter = {
+        ...forwarded(harness.store),
+        discover: async () => {
+          throw new Error("connection lost")
+        },
+      }
+      const seam = createSeam({
+        stores: { db: failing },
+        clock: fixedClock(Instant.parse("2026-06-01T10:00:00Z")),
+      })
+      const s = manifestOf([(s) => s.absent("db", "kit_a", { label: "x" })])
+      let error: unknown
+      try {
+        await seam.verify(s)
+      } catch (e) {
+        error = e
+      }
+      check(error !== undefined, "a failed read produced a verdict")
+      const chain = (e: unknown): boolean =>
+        e instanceof Error && (e.message.includes("connection lost") || chain(e.cause))
+      check(chain(error), `a failed read surfaced as an unrelated error: ${String(error)}`)
+    })
+
+    test("a resource returned twice changes nothing", async () => {
+      await harness.reset()
+      await harness.insert("kit_a", { label: "twin" })
+      const doubled: StoreAdapter = {
+        ...forwarded(harness.store),
+        discover: async (resource, filters) => {
+          const rows = await harness.store.discover(resource, filters)
+          return [...rows, ...rows]
+        },
+      }
+      const s = manifestOf([
+        (s) => s.entry("x", "db", "kit_a", { id: expr.generated(), label: "twin" }),
+      ])
+      const clock = fixedClock(Instant.parse("2026-06-01T10:00:00Z"))
+      const once = await createSeam({ stores: { db: harness.store }, clock }).verify(s)
+      const twice = await createSeam({ stores: { db: doubled }, clock }).verify(s)
+      check(
+        once.passed &&
+          twice.passed &&
+          valueEquals(
+            once.snapshot.entries.x!.location!.id!,
+            twice.snapshot.entries.x!.location!.id!,
+          ),
+        "duplicate results changed the verdict or the identity",
       )
     })
 
