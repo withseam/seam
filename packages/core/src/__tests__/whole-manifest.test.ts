@@ -57,6 +57,25 @@ describe("the manifest is verified as a whole (ADR 0011 §1)", () => {
   })
 })
 
+describe("references inside structures", () => {
+  test("an own __proto__ key around a reference stays a constraint", async () => {
+    const db = memoryStore({ users: { key: ["id"], generated: ["id"] }, docs: { key: ["id"] } })
+    const seam = createSeam({ stores: { db }, clock, random: seededRandom(1) })
+    db.insert("users", { name: "n" })
+    db.insert("docs", { id: 9, meta: {} })
+    const m = defineManifest("m", (m) => {
+      m.entry("u", "db", "users", { id: expr.generated(), name: "n" })
+      m.entry("d", "db", "docs", {
+        id: 9,
+        meta: expr.object(Object.fromEntries([["__proto__", expr.ref("u", "name")]])),
+      })
+    })
+    expect((await seam.verify(m)).passed).toBe(false)
+    db.update("docs", { id: 9 }, { meta: JSON.parse('{"__proto__":"n"}') })
+    expect((await seam.verify(m)).failures).toEqual([])
+  })
+})
+
 describe("inconclusive is not violated (ADR 0011 §3)", () => {
   test("running out of budget neither passes nor fails as a violation", async () => {
     const N = 60
