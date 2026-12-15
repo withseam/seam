@@ -73,7 +73,7 @@ describe("setup is checked against what it wrote", () => {
     await expect(
       seam.verify(
         manifest.extend("next", () => {}),
-        { precondition: error.materialized },
+        { before: error.materialized },
       ),
     ).rejects.toThrow(/did not pass/)
   })

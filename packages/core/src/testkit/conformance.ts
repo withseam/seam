@@ -297,13 +297,13 @@ export function conformanceSuite(
       const fixture = await seamFor("one").setup(s)
       let refused = false
       try {
-        await seamFor("two").verify(next, { precondition: fixture })
+        await seamFor("two").verify(next, { before: fixture })
       } catch {
         refused = true
       }
       check(refused, "a snapshot from another sandbox was accepted")
       check(
-        (await seamFor("one").verify(next, { precondition: fixture })).passed,
+        (await seamFor("one").verify(next, { before: fixture })).passed,
         "the same sandbox failed",
       )
     })

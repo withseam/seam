@@ -73,7 +73,7 @@ test("policy: a new child must match the current value of its persistent parent"
   db.update("p", { id: 1 }, { code: "new" })
   db.insert("c", { id: 2, code: "old" })
   // Delta verification is gone (ADR 0012): the one verification checks the parent too.
-  expect((await seam.verify(after, { precondition })).passed).toBe(false)
+  expect((await seam.verify(after, { before: precondition })).passed).toBe(false)
 })
 
 test("policy: changing a live JSON reference preserves its sampled sibling", async () => {
@@ -92,6 +92,6 @@ test("policy: changing a live JSON reference preserves its sampled sibling", asy
   db.update("p", { id: 1 }, { code: "new" })
   for (const nonce of ["a", "b"]) {
     db.update("c", { id: 2 }, { obj: { code: "new", nonce } })
-    expect((await seam.verify(after, { precondition })).passed).toBe(nonce === "a")
+    expect((await seam.verify(after, { before: precondition })).passed).toBe(nonce === "a")
   }
 })

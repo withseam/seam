@@ -48,6 +48,7 @@ The two are not symmetric, and Seam treats them accordingly. Seam uses the concr
 | **Entry**          | One declared resource (a row, an object, a document, a message) in a store.                                                                                                                                        |
 | **Expression**     | A declared cell: a literal, a value rule, a reference, a generated value.                                                                                                                                          |
 | **Value**          | Concrete data (`SeamValue`): what stores hold and what observations contain.                                                                                                                                       |
+| **Precondition**   | The state contract a scenario starts from: the manifest of the earlier scenario. The `before` snapshot is the evidence that it held.                                                                               |
 | **Fixture**        | The concrete state produced by setting up a manifest.                                                                                                                                                              |
 | **Observation**    | A value obtained at run time (written by setup or read by verification), with its provenance.                                                                                                                      |
 | **Run**            | One `setup` or `verify` call. Observations belong to a run and form its snapshot.                                                                                                                                  |
@@ -73,7 +74,7 @@ The two are not symmetric, and Seam treats them accordingly. Seam uses the concr
 6. **Order independence.** Within the dependency order that references impose,
    the verdict does not depend on declaration order.
 7. **Observations are facts.** A snapshot contains only values that were
-   written or read in its run (or carried over from its precondition with their
+   written or read in its run (or carried over from its `before` snapshot with their
    original provenance). It never contains a declared expectation presented as
    an observation, never contains a value for an unbound identity, and never
    marks a failed entry as verified.
@@ -92,6 +93,91 @@ Seam does **not** guarantee:
 - **Re-verification of past events.** An inherited event was verified by the
   run that observed it. Later runs carry it and report it as carried, not as
   verified again (ADR 0012).
+
+### Relation to established concepts
+
+Seam borrows the meaning of several established terms. It keeps its own names
+in the public API (`manifest`, `before`, `complete`, `absent`), and the design
+documents use the established terms below where the meaning matches. Where
+Seam guarantees less than the formal concept, the difference is stated.
+
+- **Precondition and postcondition (Hoare logic, Design by Contract).** A
+  scenario is a Hoare triple `{P} C {Q}`:
+  - P is the parent manifest, C is the application step, and Q is the child
+    manifest. Each manifest is the postcondition of the scenario that ends at
+    it and the precondition of the scenario that starts from it.
+  - Setup establishes P: it builds a state that satisfies it.
+  - The `before` snapshot is not the precondition itself. It is the evidence
+    that P held in this sandbox, together with the identities and values
+    observed then.
+  - **Difference:** Seam checks one execution of C, not every execution. A
+    pass is a test result, not a proof that C establishes Q from every state
+    satisfying P.
+- **Frame condition.** In JML or Dafny, a `modifies` clause lists what an
+  operation may change, and everything else is guaranteed unchanged. In Seam,
+  a newer layer's `update` (or a new declaration) plays the role of the
+  modifies clause, and the observed values of inherited fields stay unchanged
+  otherwise (§9, ADR 0013).
+  - **Difference:** the frame covers only the **observed fields of entries
+    the manifest declares**, and only with a `before` snapshot. Undeclared
+    fields, undeclared resources and unobserved values are outside the frame.
+    References are never framed: they are live relations. Inherited events
+    are carried as history, not re-verified.
+- **Exhaustive verification.** Exhaustive testing (as in TCA's `TestStore`)
+  requires every state change to be asserted. Seam is exhaustive only over
+  its frame and inside declared complete scopes. Elsewhere it is
+  non-exhaustive by design.
+- **Open world and local closed world.** Seam makes the open-world
+  assumption: a resource or field the manifest does not mention may exist and
+  may change. `complete(resource, where)` closes the world over one predicate:
+  the resources that satisfy it are exactly the declared entries.
+  `absent(resource, where)` closes it with no entries.
+- **References: lookup in setup, constraint in verification.**
+  `expr.ref(entry, field)` means two things, one per direction:
+  - **Setup** looks the value up: it writes the referenced entry first and
+    copies the value it materialized.
+  - **Verification** treats it as an **equality constraint** between two
+    entries' fields, not a value to look up.
+
+  The current engine checks references in dependency order, and a reference
+  to an unbound entry fails (#82). ADR 0011 (proposed) makes the constraint
+  hold over the whole manifest.
+
+- **Snapshot versus snapshot testing.** In snapshot testing (golden-master
+  testing), a stored output becomes the expected value of later runs, and
+  updating the snapshot accepts whatever the code now does. A Seam snapshot is
+  never an oracle of its own. The manifest is always the oracle.
+  - A snapshot records what a run that already passed the manifest observed.
+  - Through `before`, it supplies only identities (pins) and observed values
+    for fields the manifest declares.
+  - A carried value already satisfied its expression, and carrying it only
+    narrows the expectation to "unchanged". It never widens what passes, and
+    it never adds expectations the manifest does not declare.
+  - A failed run's snapshot is never accepted as `before`.
+- **Constraint satisfaction and matching.** Identity is decided by
+  assignments that satisfy every constraint, completeness included (§8). The
+  constraint-satisfaction terms (assignment, solution, domain) are defined in
+  ADR 0011. Forced edges and the solver are internal.
+
+### What verification covers
+
+What a passing `verify` detects, and what it does not:
+
+| Application behaviour                                                        | Detected | Condition                                                              |
+| ---------------------------------------------------------------------------- | -------- | ---------------------------------------------------------------------- |
+| A declared field holds a value outside its expression                        | yes      |                                                                        |
+| An inherited observed field changes without a declared change                | yes      | with `before` (frame condition)                                        |
+| The same, without `before`                                                   | partly   | only if the new value violates the expression                          |
+| A located resource is replaced by a look-alike (insert instead of update)    | yes      | with `before` (pin)                                                    |
+| A declared entry has no matching resource, or two entries share one resource | yes      |                                                                        |
+| A declared removal did not happen                                            | yes      | the entry must be located by `before`; otherwise refused               |
+| A resource appears inside a complete scope, or matches an absence constraint | yes      |                                                                        |
+| A declared event was not emitted within the window                           | yes      | events need a window                                                   |
+| A resource appears or changes outside every declared scope                   | no       | open world                                                             |
+| A field the manifest does not declare changes                                | no       | outside the frame                                                      |
+| An inherited event is emitted again or changes                               | no       | carried, not re-verified (ADR 0012), unless a complete scope covers it |
+| Another run interferes outside declared scopes                               | no       | isolation is a convention (see above)                                  |
+| A fixture state the application itself could not reach                       | no       | setup samples one member per rule                                      |
 
 ## 4. Architecture overview
 
@@ -222,9 +308,10 @@ Three independent concepts (ADR 0004):
     store assigns it at setup, and verification obtains it by matching.
   - `match` — a selector: field constraints that a candidate must satisfy.
     Every declared field is a constraint by default.
-- **Reference**: _which value_ corresponds across resources. `ref(entry,
-  field)` evaluates to the observed value of another entry's field. References
-  form the dependency graph.
+- **Reference**: _which value_ corresponds across resources. Setup copies the
+  referenced entry's materialized value; verification checks the equality of
+  the two fields (§3, "Relation to established concepts"). References form
+  the dependency graph.
 - **Scope**: _over which set_ completeness is required. `complete(resource,
   where)` declares that the resources satisfying `where` are exactly the
   entries of that resource type that fall inside it. Scopes are explicit; they
@@ -257,7 +344,7 @@ matching entries alone.
    strata below _k_.
 2. **Per stratum, per resource type:**
    1. Resolve references through observations bound in earlier strata, or
-      carried over from the precondition. A reference to an unbound or failed
+      carried over from the `before` snapshot. A reference to an unbound or failed
       entry fails the referencing entry (`unresolved` / `ambiguous_identity`)
       instead of resolving through a declaration.
    2. **Participants.** The entries are:
@@ -355,12 +442,12 @@ is an error. It is never silently omitted.
 
 **Verification**:
 
-- The **new layers** are every layer after the precondition's manifest, up to
-  and including the verified manifest. Without a precondition, every layer is
+- The **new layers** are every layer after the `before` snapshot's manifest,
+  up to and including the verified manifest. Without `before`, every layer is
   new.
 - A field written by a new layer is checked against its expression.
 - **Observed values carry** (ADR 0010 §1, ADR 0013). An inherited field that
-  the precondition observed keeps that value unless a new layer explicitly
+  the `before` snapshot observed keeps that value unless a new layer explicitly
   declares a change. This holds for literals, rules (time-dependent ones
   included), custom rules and `generated()` alike. Without an observation, a
   field is checked against its expression; an unobserved value is never
@@ -374,9 +461,9 @@ is an error. It is never silently omitted.
   reference is always checked against the referenced value in this run, never
   against a carried literal.
   - In an inherited structure, only the reference leaves are re-evaluated;
-    their siblings keep the values the precondition observed.
+    their siblings keep the values the `before` snapshot observed.
 - A located persistent entry keeps its identity (ADR 0010 §2). When it is
-  verified again, only the location the precondition observed can satisfy it.
+  verified again, only the location the `before` snapshot observed can satisfy it.
   A look-alike the application inserted never passes as an update.
 - **Every persistent entry is verified on every run** (ADR 0012). There is no
   delta depth. An event is verified only by the run whose new layers add or
@@ -384,11 +471,12 @@ is an error. It is never silently omitted.
   outcome and run, and its location is reserved so that no new entry can
   claim it.
 
-**Removals.** A removal newer than the precondition is checked at the location
-the precondition observed. When no precondition located the entry, the
+**Removals.** A removal newer than the `before` snapshot is checked at the
+location that snapshot observed. When no `before` snapshot located the entry, the
 removal cannot be checked, and verification refuses it instead of passing.
 
-**Preconditions.** A precondition is valid only if all of the following hold:
+**The `before` snapshot.** `verify(manifest, { before })` accepts a snapshot
+only if all of the following hold:
 
 - it is a snapshot of a run that passed;
 - it was observed in the same sandbox;
@@ -396,7 +484,7 @@ removal cannot be checked, and verification refuses it instead of passing.
   by the manifests' unique ids, never by name.
 
 A sibling's snapshot is rejected: it may hold observations of a contract the
-verified manifest does not inherit. When the precondition's manifest is an ancestor
+verified manifest does not inherit. When the snapshot's manifest is an ancestor
 further up than the parent, the intermediate layers are new layers; their
 events are verified in this run.
 
@@ -409,7 +497,7 @@ interface Snapshot {
   runId: string
   passed: boolean
   manifest: string // the manifest's name, for people
-  manifestId: string // the manifest's unique id, used to check preconditions
+  manifestId: string // the manifest's unique id, used to check `before`
   sandbox: string // the sandbox the run observed
   entries: Record<EntryKey, EntryObservation>
 }
@@ -426,9 +514,8 @@ interface EntryObservation {
   the absence of an observation, distinct from a literal `null`.
 - A carried event keeps its earlier outcome and `run`. The run's report lists
   it as carried. Carrying is never an outcome of its own.
-- `verify(manifest, { precondition })` validates the precondition (§9). A failed
-  run's snapshot is returned for diagnosis, but it is never accepted as a
-  precondition. Refs to unbound entries fail explicitly in any later run.
+- `verify(manifest, { before })` validates the snapshot (§9). A failed run's
+  snapshot is returned for diagnosis, but it is never accepted as `before`. Refs to unbound entries fail explicitly in any later run.
 - Snapshots are immutable values. Run-local mutable state lives in the run
   context and never in the definition.
 
@@ -457,15 +544,15 @@ interface StoreAdapter<Types extends ResourceTypes> {
   both of the following hold:
   - it occurred inside the run's window, at the store's precision;
   - setup did not create it. Setup-created events are excluded through the
-    precondition's materialized entries, and through the instance's own
+    `before` snapshot's materialized entries, and through the sandbox's
     record of what its setups created.
 
   So an artificial history can serve as a fixture, but never as evidence
   that the application produced the event.
 
   An inherited event happened in an earlier run, so it is carried and
-  never verified again. An inherited event that no
-  precondition located is refused. Verifying events always needs a window.
+  never verified again. An inherited event that no `before` snapshot
+  located is refused. Verifying events always needs a window.
   Events cannot be removed. Queues and pub/sub fit the same model: a
   message with a publish time, verified inside the window.
 
@@ -502,7 +589,7 @@ const sandbox = createSandbox({
 const seam = createSeam({ sandbox, clock, random }) // clock and random are optional
 // or, for a private sandbox: createSeam({ stores: { … } })
 const fixture = await seam.setup(manifests.draft)
-const result = await seam.verify(manifests.submitted, { precondition: fixture, window })
+const result = await seam.verify(manifests.submitted, { before: fixture, window })
 ```
 
 Each run gets its own observations, failures and reference time. What an

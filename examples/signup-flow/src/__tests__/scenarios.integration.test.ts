@@ -67,7 +67,7 @@ describe.skipIf(!databaseUrl || !mailpitUrl)("sign-up flow, stitched by state co
     const start = now()
     await call("/upgrade", { userId: String(userId) })
     await settle()
-    return seam.verify(upgraded, { precondition, window: { start, end: now() } })
+    return seam.verify(upgraded, { before: precondition, window: { start, end: now() } })
   }
 
   test("1. sign-up: the application produces the signedUp contract", async () => {
@@ -95,7 +95,7 @@ describe.skipIf(!databaseUrl || !mailpitUrl)("sign-up flow, stitched by state co
     // The application "forgets" the receipt: only the plan changes.
     await dialect.query("UPDATE signup_users SET plan = 'pro'", [])
     const result = await seam.verify(upgraded, {
-      precondition: fixture,
+      before: fixture,
       window: { start: now(), end: now() },
     })
     expect(result.failures.map((f) => [f.path, f.kind])).toEqual([["receipt", "missing"]])

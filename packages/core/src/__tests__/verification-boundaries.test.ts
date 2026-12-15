@@ -92,7 +92,7 @@ describe("references read the current state (ADR 0010 §1)", () => {
     // The application changes the parent (undeclared) and adds a child with the old value.
     db.update("rows", { id: 1 }, { code: "new" })
     db.insert("rows", { id: 2, code: "old" })
-    const result = await seam.verify(withChild, { precondition: before.snapshot })
+    const result = await seam.verify(withChild, { before: before.snapshot })
     expect(result.passed).toBe(false)
   })
 })
@@ -113,9 +113,9 @@ describe("only the reference leaves of a structure follow their source (ADR 0010
     const nonce = (db.all("rows").find((r) => r.id === 2)!.obj as { nonce: string }).nonce
     db.update("rows", { id: 1 }, { code: "new" })
     db.update("rows", { id: 2 }, { obj: { code: "new", nonce: nonce === "a" ? "b" : "a" } })
-    const result = await seam.verify(renamed, { precondition: fixture })
+    const result = await seam.verify(renamed, { before: fixture })
     expect(result.failures.map((f) => f.path)).toEqual(["child.obj.nonce"])
     db.update("rows", { id: 2 }, { obj: { code: "new", nonce } })
-    expect((await seam.verify(renamed, { precondition: fixture })).failures).toEqual([])
+    expect((await seam.verify(renamed, { before: fixture })).failures).toEqual([])
   })
 })
