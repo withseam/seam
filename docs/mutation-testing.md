@@ -85,6 +85,42 @@ The rest, by kind:
 Event reservations survived too: now killed by a test where a new event in
 the same window must not claim a carried event's resource.
 
+### Full-core baseline (main at d21d54d, 8 cores, 6 workers)
+
+Every core source file, the scope of the weekly workflow. Scores are
+`detected / (detected + survived + no coverage)`.
+
+| File            | Score | Survived | No coverage | Time    |
+| --------------- | ----- | -------- | ----------- | ------- |
+| assignment.ts   | 93.3  | 15       | 0           | 5.5 min |
+| context.ts      | 73.3  | 4        | 0           | 1 min   |
+| decide.ts       | 67.3  | 206      | 44          | 32 min  |
+| engine.ts       | 74.2  | 65       | 8           | 2.7 min |
+| expr.ts         | 83.3  | 8        | 0           | 2.4 min |
+| failure.ts      | 100   | 0        | 0           | 0.7 min |
+| index.ts        | 100   | 0        | 0           | 0.7 min |
+| location.ts     | 46.2  | 26       | 2           | 2.9 min |
+| manifest.ts     | 83.1  | 12       | 9           | 4.3 min |
+| match.ts        | 80.3  | 27       | 0           | 5.5 min |
+| memory-store.ts | 69.2  | 18       | 6           | 1.9 min |
+| plan.ts         | 73.0  | 111      | 38          | 9.8 min |
+| rules.ts        | 85.7  | 24       | 3           | 3.9 min |
+| sandbox.ts      | 87.5  | 1        | 1           | 0.8 min |
+| seam.ts         | 100   | 0        | 0           | 0.7 min |
+| snapshot.ts     | 72.7  | 3        | 0           | 0.5 min |
+| values.ts       | 80.5  | 59       | 31          | 22 min  |
+
+**Cost:**
+
+- **Locally:** 97 minutes of wall time and 546 CPU-minutes.
+  - The nine files of the first run took 86 of those minutes. They ran slower than before because the machine was busy.
+  - The nine files added to the scope took 11 minutes, so the full scope costs about 13% more than the original nine.
+- **On a GitHub-hosted runner:** the first weekly-workflow run took 1 h 37 min.
+
+**Type-only files.** `store.ts` holds only types, so Vitest found no test related to it and Stryker stopped ("No tests were executed"). That failure also failed the first workflow run. `vitest.related` is now off, so a file without mutants passes.
+
+**Next to triage:** `location.ts` (46%) and `memory-store.ts` (69%).
+
 The two weak spots left after the first run are covered now, with small
 tests rather than large data: the budget is an internal parameter of
 `decide`, so a test shows that a decision without branching is never charged
