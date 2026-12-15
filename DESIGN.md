@@ -479,10 +479,12 @@ interface StoreAdapter<Types extends ResourceTypes> {
 There are no global registries (ADR 0006):
 
 ```ts
-const seam = createSeam({
-  stores: { db: sql({ dialect: mysql(pool), schema: drizzleSchema(schema) }), mail: mailpit({ … }) },
-  clock, random,          // optional; defaults are explicit objects, not globals
+const sandbox = createSandbox({
+  name: "staging",
+  stores: { db: sqlStore({ dialect, tables }), mail: mailpitStore({ … }) },
 })
+const seam = createSeam({ sandbox, clock, random }) // clock and random are optional
+// or, for a private sandbox: createSeam({ stores: { … } })
 const fixture = await seam.setup(manifests.draft)
 const result = await seam.verify(manifests.submitted, { precondition: fixture, window })
 ```
@@ -492,13 +494,15 @@ instance is given is not copied: two instances given the same adapter object
 share its state, and two given the same random source share its sequence.
 Pass separate adapters and random sources when instances must be independent.
 
-An instance belongs to a **sandbox**, created with `createSandbox(name)`.
+An instance belongs to a **sandbox**, created with `createSandbox({ name, stores })`.
 
-- Its name is recorded in every snapshot.
+- **It owns the stores.** Every instance on it sees the same names and adapters,
+  and one adapter under two names is refused.
+- Its name and unique id are recorded in every snapshot. Preconditions are
+  matched by the id, so two sandboxes with one name are different.
 - It holds the ledger of events that setups created, including writes whose
   outcome is unknown (ADR 0010 §4).
-- Instances that share stores share the sandbox object; a name alone is not a
-  ledger.
+- Instances that work against the same stores share the sandbox object.
 - Runs on one sandbox are serialized across those instances. Use separate
   sandboxes to run in parallel.
 - By default every instance has its own sandbox. A connection guard

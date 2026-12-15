@@ -26,6 +26,7 @@ import { valueKind, type Instant, type SeamObject, type SeamValue } from "./valu
 
 export interface PlanEnvironment {
   readonly sandbox: string
+  readonly sandboxId: string
   readonly stores: Readonly<Record<string, StoreAdapter>>
   readonly ledger: SandboxLedger
 }
@@ -115,6 +116,11 @@ export function bind(env: PlanEnvironment, manifest: Manifest): void {
   }
   for (const used of [...entries, ...manifest.constraints]) {
     const spec = specOf(env, used)
+    if (spec.key.length === 0) {
+      throw new Error(
+        `[seam] ${used.store}.${used.resource} declares no key fields; Seam needs them to locate resources`,
+      )
+    }
     if (spec.kind === "event" && !spec.occurredAt) {
       throw new Error(
         `[seam] ${used.store}.${used.resource} is an event type without an occurredAt field`,
@@ -328,9 +334,9 @@ export function makePlan(env: PlanEnvironment, manifest: Manifest, purpose: Purp
   if (precondition) {
     if (!precondition.passed)
       throw new Error(`[seam] the precondition comes from a run that did not pass`)
-    if (precondition.sandbox !== env.sandbox) {
+    if (precondition.sandboxId !== env.sandboxId) {
       throw new Error(
-        `[seam] the precondition comes from sandbox "${precondition.sandbox}", not "${env.sandbox}"`,
+        `[seam] the precondition comes from another sandbox ("${precondition.sandbox}"); this run uses "${env.sandbox}"; sandboxes are matched by object, not by name`,
       )
     }
     if (precondition.lineage !== manifest.lineage)
@@ -473,8 +479,7 @@ export function makePlan(env: PlanEnvironment, manifest: Manifest, purpose: Purp
   }
   for (const used of usedTypes) {
     if (!isEventType(used)) continue
-    const type = typeKey(used)
-    if (env.ledger.tainted.has(type)) {
+    if (env.ledger.tainted.has(typeKey(used))) {
       throw new Error(
         `[seam] a setup in this sandbox may have created ${used.store}.${used.resource} events it could not record; their verification is refused`,
       )

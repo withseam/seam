@@ -139,9 +139,9 @@ describe("event provenance belongs to the sandbox (ADR 0010 §4)", () => {
 
   test("another instance on the same sandbox never takes a setup's mail as evidence", async () => {
     const { store } = stores()
-    const sandbox = createSandbox("shared")
-    const a = createSeam({ sandbox, stores: { db: store }, clock, random: seededRandom(1) })
-    const b = createSeam({ sandbox, stores: { db: store }, clock, random: seededRandom(2) })
+    const sandbox = createSandbox({ name: "shared", stores: { db: store } })
+    const a = createSeam({ sandbox, clock, random: seededRandom(1) })
+    const b = createSeam({ sandbox, clock, random: seededRandom(2) })
     await a.setup(welcomed)
     const result = await b.verify(welcomed, {
       window: { start: t("09:00:00"), end: t("11:00:00") },

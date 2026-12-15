@@ -30,8 +30,9 @@ import type { Filter, Record_, ResourceSpec, StoreAdapter } from "./store.js"
 import { Instant, formatValue, toSeamValue, valueEquals, type SeamValue } from "./values.js"
 
 export interface RunEnvironment {
-  /** The sandbox's name, recorded in snapshots. */
+  /** The sandbox's name and unique id, recorded in snapshots. */
   readonly sandbox: string
+  readonly sandboxId: string
   /** The sandbox's event ledger, shared by every instance on the sandbox. */
   readonly ledger: SandboxLedger
   readonly stores: Readonly<Record<string, StoreAdapter>>
@@ -478,6 +479,7 @@ async function fetch(
   for (const [id, { record }] of [...found]) {
     const at = record[spec.occurredAt!]
     const inWindow = at instanceof Instant && at.compare(start) >= 0 && at.compare(end) <= 0
+    // Store names are sandbox-wide, so location ids identify events for every instance.
     if (!inWindow || plan.excludedEvents.has(id)) found.delete(id)
   }
   return found
@@ -569,8 +571,8 @@ async function run(env: RunEnvironment, plan: Plan, now: Instant, explainFailure
     : new Map<string, Failure[]>()
   const failures: Failure[] = []
   for (const [key, decided] of decision.failedEntries)
-    failures.push(...(explanations.get(key) ?? decided))
-  failures.push(...decision.failures)
+    for (const f of explanations.get(key) ?? decided) failures.push(f)
+  for (const f of decision.failures) failures.push(f)
   return { decision, failures }
 }
 
@@ -626,6 +628,7 @@ export async function verify(
       manifest: manifest.name,
       manifestId: manifest.id,
       sandbox: env.sandbox,
+      sandboxId: env.sandboxId,
       entries: Object.fromEntries(entries),
     }),
   })
@@ -679,6 +682,7 @@ export async function setup(env: RunEnvironment, manifest: Manifest): Promise<Sn
       manifest: manifest.name,
       manifestId: manifest.id,
       sandbox: env.sandbox,
+      sandboxId: env.sandboxId,
       entries: Object.fromEntries(entries),
     })
   const fail = (failures: readonly Failure[]) =>

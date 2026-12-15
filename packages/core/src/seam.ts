@@ -1,30 +1,37 @@
 /**
- * A Seam instance (ADR 0006): stores, a clock and a random source, with no
- * global state. Each setup or verify call is its own run.
+ * A Seam instance (ADR 0006): a sandbox, a clock and a random source, with
+ * no global state. Each setup or verify call is its own run. Manifests are
+ * independent of instances: one manifest works with any instance.
  */
 
 import { cryptoRandom, systemClock, type Clock, type Random } from "./context.js"
 import { setup, verify, type VerifyOptions, type VerifyResult } from "./engine.js"
-import type { Snapshot } from "./snapshot.js"
 import type { Manifest } from "./manifest.js"
 import { createSandbox, ledgerOf, type Sandbox } from "./sandbox.js"
+import type { Snapshot } from "./snapshot.js"
 import type { StoreAdapter } from "./store.js"
 
-export interface SeamOptions {
-  /**
-   * The sandbox the stores belong to (`createSandbox(name)`). Its name is
-   * recorded in snapshots, and a snapshot from another sandbox is never a
-   * precondition. It also holds the ledger of events setups created, so
-   * instances that share stores must share the sandbox object. By default
-   * every instance has its own.
-   */
-  readonly sandbox?: Sandbox
-  readonly stores: Readonly<Record<string, StoreAdapter>>
+export type SeamOptions = (
+  | {
+      /**
+       * The sandbox to work in. It owns the stores and the event ledger;
+       * instances that work against the same stores share it.
+       */
+      readonly sandbox: Sandbox
+      readonly stores?: never
+    }
+  | {
+      /** Shorthand for a private sandbox with these stores. */
+      readonly stores: Readonly<Record<string, StoreAdapter>>
+      readonly sandbox?: never
+    }
+) & {
   readonly clock?: Clock
   readonly random?: Random
 }
 
 export interface Seam {
+  readonly sandbox: Sandbox
   /** Materializes the state the manifest declares, as a fixture. */
   setup(manifest: Manifest): Promise<Snapshot>
   /** Checks that the stores hold the state the manifest declares. */
@@ -32,23 +39,25 @@ export interface Seam {
 }
 
 export function createSeam(options: SeamOptions): Seam {
-  const sandbox = options.sandbox ?? createSandbox(`sandbox-${crypto.randomUUID()}`)
+  const sandbox = options.sandbox ?? createSandbox({ stores: options.stores! })
+  const ledger = ledgerOf(sandbox)
   const env = Object.freeze({
     sandbox: sandbox.name,
-    ledger: ledgerOf(sandbox),
-    stores: Object.freeze({ ...options.stores }),
+    sandboxId: sandbox.id,
+    ledger,
+    stores: sandbox.stores,
     clock: options.clock ?? systemClock,
     random: options.random ?? cryptoRandom,
   })
   // Runs on one sandbox never overlap, across every instance that shares it
   // (ADR 0010 §4). Use separate sandboxes to run in parallel.
-  const ledger = env.ledger
   const serial = <T>(run: () => Promise<T>): Promise<T> => {
     const next = ledger.queue.then(run, run)
     ledger.queue = next.catch(() => undefined)
     return next
   }
   return Object.freeze({
+    sandbox,
     setup: (manifest: Manifest) => serial(() => setup(env, manifest)),
     verify: (manifest: Manifest, verifyOptions?: VerifyOptions) =>
       serial(() => verify(env, manifest, verifyOptions)),

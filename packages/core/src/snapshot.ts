@@ -36,6 +36,8 @@ export interface Snapshot {
   readonly manifestId: string
   /** The sandbox the run observed. A snapshot never crosses sandboxes. */
   readonly sandbox: string
+  /** The sandbox object's unique id: what preconditions are checked against. */
+  readonly sandboxId: string
   readonly entries: Readonly<Record<string, EntryObservation>>
 }
 

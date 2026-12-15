@@ -15,7 +15,6 @@ import {
 } from "../index.js"
 
 test("an event created by a concurrent setup cannot satisfy an already running verification", async () => {
-  const sandbox = createSandbox("shared")
   const db = memoryStore({
     mail: { key: ["id"], generated: ["id"], kind: "event", occurredAt: "at" },
   })
@@ -24,10 +23,9 @@ test("an event created by a concurrent setup cannot satisfy an already running v
   const m = defineManifest("sent", (m) =>
     m.entry("mail", "db", "mail", { id: expr.generated(), at, subject: "welcome" }),
   )
-  const writer = createSeam({ sandbox, stores: { db } })
-  // Pause a read after planning, before it has observed any rows. Allow
-  // the in-memory writer to run. A sandbox queue may defer it until after
-  // the read. Release on the next turn in either case, without a sleep.
+  // Pause the first read after planning, before it has observed any rows.
+  // Allow the in-memory writer to run. A sandbox queue may defer it until
+  // after the read. Release on the next turn in either case, without a sleep.
   let release!: () => void
   const readGate = new Promise<void>((resolve) => {
     release = resolve
@@ -36,15 +34,22 @@ test("an event created by a concurrent setup cannot satisfy an already running v
   const entered = new Promise<void>((resolve) => {
     signal = resolve
   })
-  const readerStore: StoreAdapter = {
+  let gated = true
+  const store: StoreAdapter = {
     ...db,
     async discover(type, filters) {
-      signal()
-      await readGate
+      if (gated) {
+        gated = false
+        signal()
+        await readGate
+      }
       return db.discover(type, filters)
     },
   }
-  const reader = createSeam({ sandbox, stores: { db: readerStore } })
+  // The sandbox owns the store; both instances share it.
+  const sandbox = createSandbox({ name: "shared", stores: { db: store } })
+  const writer = createSeam({ sandbox })
+  const reader = createSeam({ sandbox })
   const pending = reader.verify(m, { window, explain: false })
   await entered
   const setup = writer.setup(m)

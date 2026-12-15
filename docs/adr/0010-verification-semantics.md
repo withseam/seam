@@ -38,10 +38,14 @@ A store or trigger that changes a written value afterwards fails setup, even whe
 
 ### 4. Event provenance belongs to the sandbox, not the instance
 
-A **sandbox** is an explicit object, created with `createSandbox(name)`.
+A **sandbox** is an explicit object, created with `createSandbox({ name, stores })`.
 
+- **It owns the store registration.** Every instance on the sandbox uses the same store names and the same adapters, because instances get the stores from the sandbox, not from their own options (`createSeam({ sandbox })`).
+  - Event provenance and taints are keyed by those sandbox-wide names, so they cannot disagree between instances.
+  - One adapter registered under two names is refused.
 - It holds the ledger of events that setups created in it, plus the event types with unaccounted writes.
-- Instances that share stores share the sandbox **object**. A name alone is not a ledger.
+- **Identity.** Sandboxes are identified by object; snapshots record the sandbox's unique id. Two sandboxes with one name are different, and a precondition from the other one is refused.
+- **What remains undetectable:** two different adapter objects over one physical store, in two sandboxes. Point one store at one sandbox.
 - **Runs on one sandbox are serialized** across every instance that shares it, so a setup can never create events while a verification is reading them. Use separate sandboxes to run in parallel.
 - An event write is pending from before `materialize` until its location is recorded. Any failure in between taints the event type in the sandbox, and verification of that type is refused from then on.
 - Snapshots from other processes carry their own materialized events. Beyond that, events are excluded only by the window. DESIGN.md §3 lists cross-process provenance as a non-guarantee.
@@ -71,4 +75,4 @@ Pins restrict which resource may satisfy an entry. They never hide extra resourc
 
 - Some runs that passed before now fail: inherited references, look-alike updates, changed fixtures and shared sandboxes. These are the intended corrections.
 - Snapshot outcomes in failing components can change, because no bindings come from invalid components.
-- `createSeam({ sandbox })` takes a sandbox object instead of a name.
+- `createSeam({ sandbox })` takes a sandbox that owns the stores. `createSeam({ stores })` is shorthand for a private sandbox.

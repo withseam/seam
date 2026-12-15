@@ -1,11 +1,27 @@
 /**
- * A sandbox: the set of stores a group of instances works against, and the
- * ledger of events setups created in it (ADR 0010 §4). Instances that share
- * stores share the sandbox object; a name alone is not a ledger.
+ * A sandbox: the stores a group of instances works against, registered once
+ * under sandbox-wide names, and the ledger of events setups created in it
+ * (ADR 0010 §4). Instances share the sandbox, never their own store maps, so
+ * a store has one name and one adapter for everyone.
  */
 
+import type { StoreAdapter } from "./store.js"
+
+declare const sandboxBrand: unique symbol
+
+/** Created only by `createSandbox`. */
 export interface Sandbox {
   readonly name: string
+  /** Unique per sandbox object: two sandboxes with one name are different. */
+  readonly id: string
+  readonly stores: Readonly<Record<string, StoreAdapter>>
+  readonly [sandboxBrand]: true
+}
+
+export interface SandboxOptions {
+  /** For messages and snapshots (default: a generated name). */
+  readonly name?: string
+  readonly stores: Readonly<Record<string, StoreAdapter>>
 }
 
 /** @internal The ledger behind a sandbox. */
@@ -23,8 +39,21 @@ export interface SandboxLedger {
 
 const ledgers = new WeakMap<Sandbox, SandboxLedger>()
 
-export function createSandbox(name: string): Sandbox {
-  const sandbox: Sandbox = Object.freeze({ name })
+export function createSandbox(options: SandboxOptions): Sandbox {
+  const stores = Object.freeze({ ...options.stores })
+  // One adapter, one name: a second name would split its event provenance.
+  const seen = new Map<StoreAdapter, string>()
+  for (const [name, adapter] of Object.entries(stores)) {
+    const other = seen.get(adapter)
+    if (other !== undefined) {
+      throw new Error(
+        `[seam] one adapter is registered as both "${other}" and "${name}"; give a store one name`,
+      )
+    }
+    seen.set(adapter, name)
+  }
+  const id = `sandbox-${crypto.randomUUID()}`
+  const sandbox = Object.freeze({ name: options.name ?? id, id, stores }) as Sandbox
   ledgers.set(sandbox, { createdEvents: new Set(), tainted: new Set(), queue: Promise.resolve() })
   return sandbox
 }

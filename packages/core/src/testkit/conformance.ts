@@ -103,16 +103,17 @@ export function conformanceSuite(
   options: ConformanceOptions = {},
 ): void {
   const cases = options.cases ?? 100
-  // Sandboxes by name within this suite: instances on one sandbox share it.
+  // Sandboxes by name within this suite: instances on one sandbox share it,
+  // and it owns the store registration.
   const sandboxes = new Map<string, Sandbox>()
   const sandboxFor = (name: string) => {
-    if (!sandboxes.has(name)) sandboxes.set(name, createSandbox(name))
+    if (!sandboxes.has(name))
+      sandboxes.set(name, createSandbox({ name, stores: { db: harness.store } }))
     return sandboxes.get(name)!
   }
   const seamFor = (sandbox = "kit"): Seam =>
     createSeam({
       sandbox: sandboxFor(sandbox),
-      stores: { db: harness.store },
       clock: fixedClock(Instant.parse("2026-06-01T10:00:00Z")),
       random: cryptoRandom,
     })

@@ -24,12 +24,8 @@ const specs = {
 
 function world(store?: (db: ReturnType<typeof memoryStore>) => StoreAdapter) {
   const db = memoryStore(specs)
-  const seam = createSeam({
-    sandbox: createSandbox("review"),
-    stores: { db: store ? store(db) : db },
-    clock,
-    random: seededRandom(1),
-  })
+  const sandbox = createSandbox({ name: "review", stores: { db: store ? store(db) : db } })
+  const seam = createSeam({ sandbox, clock, random: seededRandom(1) })
   return { db, seam }
 }
 

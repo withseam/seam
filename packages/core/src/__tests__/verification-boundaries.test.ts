@@ -45,9 +45,9 @@ describe("a setup on another instance never interleaves with a verification (ADR
         )
       },
     }
-    const sandbox = createSandbox("shared")
-    const a = createSeam({ sandbox, stores: { db: store }, clock, random: seededRandom(1) })
-    const b = createSeam({ sandbox, stores: { db: store }, clock, random: seededRandom(2) })
+    const sandbox = createSandbox({ name: "shared", stores: { db: store } })
+    const a = createSeam({ sandbox, clock, random: seededRandom(1) })
+    const b = createSeam({ sandbox, clock, random: seededRandom(2) })
     db.insert("users", { email: "a@example.test" })
     const welcomed = defineManifest("welcomed", (m) => {
       m.entry("user", "db", "users", { id: expr.generated(), email: "a@example.test" })

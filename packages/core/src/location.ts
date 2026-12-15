@@ -54,7 +54,7 @@ export function locate(
 ): Located {
   if (spec.key.length === 0) throw new Error(`[seam] ${store}.${resource} declares no key fields`)
   const parts: [string, string, string][] = []
-  const location: Record<string, SeamValue> = {}
+  const entries: [string, SeamValue][] = []
   for (const field of spec.key) {
     const value = Object.hasOwn(record, field) ? record[field] : undefined
     const kind = value === undefined ? "missing" : valueKind(value)
@@ -63,9 +63,13 @@ export function locate(
         `[seam] ${store}.${resource}: key field "${field}" must be a scalar value, got ${kind}`,
       )
     }
-    location[field] = value!
+    entries.push([field, value!])
     parts.push([field, kind, canonical(value!)])
   }
   parts.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-  return { location: Object.freeze(location), id: JSON.stringify([store, resource, parts]) }
+  // Own properties only: a key field named __proto__ stays a field.
+  return {
+    location: Object.freeze(Object.fromEntries(entries)),
+    id: JSON.stringify([store, resource, parts]),
+  }
 }

@@ -20,7 +20,7 @@ import {
 
 const t = (s: string) => Instant.parse(`2026-06-01T${s}Z`)
 
-function world(sandbox = createSandbox("events")) {
+function world(name = "events") {
   let now = t("10:00:00")
   const clock: Clock = { now: () => now }
   const db = memoryStore({
@@ -35,7 +35,11 @@ function world(sandbox = createSandbox("events")) {
       return db.insert(resource, resource === "mails" ? { sentAt: now, ...values } : values)
     },
   }
-  const seam = createSeam({ sandbox, stores: { db: store }, clock, random: seededRandom(1) })
+  const seam = createSeam({
+    sandbox: createSandbox({ name, stores: { db: store } }),
+    clock,
+    random: seededRandom(1),
+  })
   return {
     db,
     seam,
