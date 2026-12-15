@@ -14,7 +14,7 @@ if (!url && process.env.SEAM_REQUIRE_INTEGRATION === "1") {
 }
 
 describe.skipIf(!url)("GCS adapter read fidelity", () => {
-  const bucket = "seam-audit"
+  const bucket = "seam-audit-test"
   const api = (path: string, init?: RequestInit) => fetch(`${url}${path}`, init)
 
   beforeEach(async () => {
@@ -62,7 +62,7 @@ describe.skipIf(!url)("GCS adapter read fidelity", () => {
 
     // A download is transcoded (fetch gunzips it), so the bytes read are not
     // the bytes stored: such an object is refused, never compared.
-    const gcs = gcsStore({ url: url! })
+    const gcs = gcsStore({ url: url!, buckets: [bucket] })
     await expect(gcs.discover("objects", [{ bucket, name: "a.txt" }])).rejects.toThrow(
       /Content-Encoding "gzip"/,
     )
@@ -74,7 +74,7 @@ describe.skipIf(!url)("GCS adapter read fidelity", () => {
   })
 
   test("guard: listing reads every page with a small page size and a name prefix", async () => {
-    const gcs = gcsStore({ url: url!, pageSize: 2 })
+    const gcs = gcsStore({ url: url!, buckets: [bucket], pageSize: 2 })
     for (let i = 0; i < 7; i++) {
       await api(`/upload/storage/v1/b/${bucket}/o?uploadType=media&name=p/${i}`, {
         method: "POST",

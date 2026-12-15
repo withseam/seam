@@ -163,6 +163,7 @@ describe("A. identity, references, assignment", () => {
       db.insert("c", { parent: p.id!, n: i })
     }
     const weird: StoreAdapter = {
+      target: async () => ({ kind: "memory" as const }),
       resources: db.resources,
       materialize: (r, v) => db.materialize(r, v),
       async discover(r, f) {
@@ -345,6 +346,7 @@ describe("D. setup and verification", () => {
   test("a store rounding instants on write fails setup instead of reporting success", async () => {
     const db = memoryStore({ r: { key: ["id"] } })
     const rounding: StoreAdapter = {
+      target: async () => ({ kind: "memory" as const }),
       resources: db.resources,
       discover: (r, f) => db.discover(r, f),
       async materialize(r, values) {
@@ -363,6 +365,7 @@ describe("D. setup and verification", () => {
   test("an adapter that returns what was written but stores something else fails setup", async () => {
     const db = memoryStore({ r: { key: ["id"] } })
     const liar: StoreAdapter = {
+      target: async () => ({ kind: "memory" as const }),
       resources: db.resources,
       discover: (r, f) => db.discover(r, f),
       async materialize(r, values) {
@@ -378,6 +381,7 @@ describe("D. setup and verification", () => {
   test("a later write in setup that changes an earlier row fails setup", async () => {
     const db = memoryStore({ r: { key: ["id"] }, s: { key: ["id"] } })
     const trigger: StoreAdapter = {
+      target: async () => ({ kind: "memory" as const }),
       resources: db.resources,
       discover: (r, f) => db.discover(r, f),
       async materialize(r, values) {
@@ -438,6 +442,7 @@ describe("F. diagnosis", () => {
     db.insert("r", { s: "a", n: 1 })
     let calls = 0
     const flaky: StoreAdapter = {
+      target: async () => ({ kind: "memory" as const }),
       resources: db.resources,
       materialize: (r, v) => db.materialize(r, v),
       async discover(r, f) {

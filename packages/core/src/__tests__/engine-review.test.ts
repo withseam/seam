@@ -32,6 +32,7 @@ function world(store?: (db: ReturnType<typeof memoryStore>) => StoreAdapter) {
 describe("setup is checked against what it wrote", () => {
   test("a store that keeps another member of the same rule fails setup", async () => {
     const { seam } = world((db) => ({
+      target: async () => ({ kind: "memory" as const }),
       resources: db.resources,
       discover: (r, f) => db.discover(r, f),
       // Writes the other member of oneOf(["a", "b"]).
@@ -47,6 +48,7 @@ describe("setup is checked against what it wrote", () => {
 
   test("an existing look-alike never stands in for the row setup wrote", async () => {
     const { db, seam } = world((db) => ({
+      target: async () => ({ kind: "memory" as const }),
       resources: db.resources,
       discover: (r, f) => db.discover(r, f),
       // Reports what it was given, but stores something else.
@@ -203,6 +205,7 @@ describe("definitions and records are immutable", () => {
   test("snapshots do not share values the adapter changes later", async () => {
     const tags = ["a"]
     const { seam } = world((db) => ({
+      target: async () => ({ kind: "memory" as const }),
       resources: db.resources,
       discover: async (r, f) => (await db.discover(r, f)).map((row) => ({ ...row, tags })),
       materialize: async (r, v) => ({ ...db.insert(r, v), tags }),

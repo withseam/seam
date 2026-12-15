@@ -6,7 +6,7 @@
 
 import pg from "pg"
 import { Instant, type SeamValue } from "seam-core"
-import { assertIdentifier, type Dialect, type Row } from "./dialect.js"
+import { assertIdentifier, endpointOf, type Dialect, type Row } from "./dialect.js"
 import { fractionalPrecision, type SqlColumn, type SqlTable } from "./schema.js"
 import { fromDriverValue, toDriverValue } from "./values.js"
 
@@ -80,6 +80,17 @@ export function postgresDialect(options: PostgresOptions): Dialect {
 
   return {
     name: "postgres",
+    async target() {
+      const [{ name }] = (await query("SELECT current_database() AS name", [])) as [
+        { name: string },
+      ]
+      return {
+        kind: "external",
+        system: "postgresql",
+        endpoint: endpointOf(options.connectionString),
+        names: [name],
+      }
+    },
     quote,
     placeholder: (index) => `$${index}`,
     query,

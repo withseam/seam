@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, test } from "vitest"
 import { Bytes, Instant, createSeam, defineManifest, expr, type Seam } from "seam-core"
+
+// Firebase "demo-" projects exist only in the emulator; allowed explicitly (ADR 0017).
+const emulatorProjects = [{ names: /^projects\/demo-[a-z0-9-]+(\/databases\/\(default\))?$/ }]
 import {
   firebaseAuthStore,
   firestoreStore,
@@ -26,7 +29,7 @@ describe.skipIf(!firestoreUrl || !authUrl)("Firestore and Firebase Auth adapters
     auth = firebaseAuthStore({ url: authUrl!, projectId })
     await docs.clear()
     await auth.clear()
-    seam = createSeam({ stores: { docs, auth } })
+    seam = createSeam({ stores: { docs, auth }, targets: emulatorProjects })
   })
 
   const registered = defineManifest("registered", (s) => {

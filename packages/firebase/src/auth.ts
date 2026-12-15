@@ -59,6 +59,15 @@ interface UserInfo {
   readonly createdAt: string
 }
 
+/** The host and port of a URL, as configured; "" when it has none. */
+function endpointOf(url: string): string {
+  try {
+    return new URL(url).host
+  } catch {
+    return ""
+  }
+}
+
 export function firebaseAuthStore(options: FirebaseAuthOptions): FirebaseAuthStore {
   const base = `${options.url.replace(/\/$/, "")}/identitytoolkit.googleapis.com/v1`
   const project = `${base}/projects/${options.projectId}`
@@ -117,6 +126,12 @@ export function firebaseAuthStore(options: FirebaseAuthOptions): FirebaseAuthSto
 
   return {
     resources: { users: USERS },
+    target: async () => ({
+      kind: "external",
+      system: "firebase-auth",
+      endpoint: endpointOf(options.url),
+      names: [`projects/${options.projectId}`],
+    }),
     async materialize(resource, values) {
       check(resource)
       const { localId } = await post<{ localId: string }>(`${project}/accounts`, {

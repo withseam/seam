@@ -153,7 +153,7 @@ const postgresUrl = process.env.SEAM_TEST_POSTGRES_URL
 describe.skipIf(!required("postgres (SEAM_TEST_POSTGRES_URL)", postgresUrl))(
   "seam-sql audit: PostgreSQL float output settings",
   () => {
-    const dbName = "seam_audit_floats"
+    const dbName = "seam_audit_floats_test"
     const admin = () => new pg.Client({ connectionString: postgresUrl })
     const urlFor = () => {
       const u = new URL(postgresUrl!)

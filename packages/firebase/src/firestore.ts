@@ -50,6 +50,15 @@ interface Document {
   readonly fields?: Record<string, Value>
 }
 
+/** The host and port of a URL, as configured; "" when it has none. */
+function endpointOf(url: string): string {
+  try {
+    return new URL(url).host
+  } catch {
+    return ""
+  }
+}
+
 export function toFirestore(value: SeamValue, path: string): Value {
   switch (valueKind(value)) {
     case "null":
@@ -159,6 +168,12 @@ export function firestoreStore(options: FirestoreOptions): FirestoreStore {
 
   return {
     resources: Object.fromEntries(options.collections.map((c) => [c, DOCUMENT])),
+    target: async () => ({
+      kind: "external",
+      system: "firestore",
+      endpoint: endpointOf(options.url),
+      names: [root],
+    }),
     async materialize(resource, values) {
       const { id, ...data } = values
       if (id !== undefined && typeof id !== "string")

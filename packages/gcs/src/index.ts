@@ -17,6 +17,11 @@ import {
 export interface GcsOptions {
   /** e.g. https://storage.googleapis.com or http://127.0.0.1:4443 (fake-gcs-server). */
   readonly url: string
+  /**
+   * The buckets this store may read and write. Any other bucket is refused,
+   * and these are the store's names for the connection guard (ADR 0017).
+   */
+  readonly buckets: readonly string[]
   /** A bearer token for real GCS; omit for an emulator. */
   readonly token?: string
   /** Objects per page when listing (default 1000). Every page is read. */
@@ -48,6 +53,15 @@ interface GcsObject {
   readonly size: string
   readonly generation: string
   readonly timeCreated: string
+}
+
+/** The host and port of a URL, as configured; "" when it has none. */
+function endpointOf(url: string): string {
+  try {
+    return new URL(url).host
+  } catch {
+    return ""
+  }
 }
 
 export function gcsStore(options: GcsOptions): StoreAdapter {
@@ -114,11 +128,26 @@ export function gcsStore(options: GcsOptions): StoreAdapter {
     return value
   }
 
+  if (options.buckets.length === 0)
+    throw new Error("[seam-gcs] buckets must name at least one bucket")
+  const buckets = new Set(options.buckets)
+  const allowedBucket = (bucket: string) => {
+    if (!buckets.has(bucket))
+      throw new Error(`[seam-gcs] bucket "${bucket}" is not one of this store's buckets`)
+    return bucket
+  }
+
   return {
     resources: { objects: OBJECTS },
+    target: async () => ({
+      kind: "external",
+      system: "gcs",
+      endpoint: endpointOf(base),
+      names: [...buckets],
+    }),
     async materialize(resource, values) {
       if (resource !== "objects") throw new Error(`[seam-gcs] unknown resource type "${resource}"`)
-      const bucket = string(values.bucket, "bucket")
+      const bucket = allowedBucket(string(values.bucket, "bucket"))
       const name = string(values.name, "name")
       if (!(values.content instanceof Bytes))
         throw new Error("[seam-gcs] objects.content must be bytes")
@@ -159,7 +188,7 @@ export function gcsStore(options: GcsOptions): StoreAdapter {
           throw new Error("[seam-gcs] an objects entry or scope must declare its bucket")
         }
         const prefix = typeof filter.name === "string" ? filter.name : undefined
-        for (const object of await list(filter.bucket, prefix))
+        for (const object of await list(allowedBucket(filter.bucket), prefix))
           found.set(`${object.bucket}/${object.name}`, object)
       }
       return Promise.all([...found.values()].map(read))

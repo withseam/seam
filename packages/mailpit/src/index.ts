@@ -63,6 +63,15 @@ interface Detail {
   readonly HTML: string
 }
 
+/** The host and port of a URL, as configured; "" when it has none. */
+function endpointOf(url: string): string {
+  try {
+    return new URL(url).host
+  } catch {
+    return ""
+  }
+}
+
 export function mailpitStore(options: MailpitOptions): MailpitStore {
   const base = options.url.replace(/\/$/, "")
   const call = async <T>(path: string, init?: RequestInit): Promise<T> => {
@@ -117,6 +126,13 @@ export function mailpitStore(options: MailpitOptions): MailpitStore {
 
   return {
     resources: { messages: MESSAGES },
+    // A mailbox has no name: the guard needs an explicit pattern for it.
+    target: async () => ({
+      kind: "external",
+      system: "mailpit",
+      endpoint: endpointOf(options.url),
+      names: [],
+    }),
     async materialize(resource, values) {
       checkResource(resource)
       // Setup sends a real message; the core records it as created by setup.

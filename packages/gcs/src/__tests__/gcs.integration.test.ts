@@ -26,7 +26,7 @@ describe.skipIf(!url)("GCS adapter", () => {
   const api = (path: string, init?: RequestInit) => fetch(`${url}${path}`, init)
 
   beforeEach(async () => {
-    gcs = gcsStore({ url: url! })
+    gcs = gcsStore({ url: url!, buckets: [bucket] })
     await api("/storage/v1/b?project=test", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -82,7 +82,7 @@ describe.skipIf(!url)("GCS adapter", () => {
   })
 
   test("every page is read: an object beyond the first page breaks the complete scope", async () => {
-    const paged = gcsStore({ url: url!, pageSize: 2 })
+    const paged = gcsStore({ url: url!, buckets: [bucket], pageSize: 2 })
     const pagedSeam = createSeam({
       stores: { gcs: paged, db: memoryStore({ users: { key: ["id"], generated: ["id"] } }) },
     })

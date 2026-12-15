@@ -5,7 +5,7 @@
  * a store has one name and one adapter for everyone.
  */
 
-import type { StoreAdapter } from "./store.js"
+import type { StoreAdapter, StoreTarget } from "./store.js"
 
 declare const sandboxBrand: unique symbol
 
@@ -22,7 +22,25 @@ export interface SandboxOptions {
   /** For messages and snapshots (default: a generated name). */
   readonly name?: string
   readonly stores: Readonly<Record<string, StoreAdapter>>
+  /**
+   * The external targets runs may use (ADR 0017). Default: `[testTargets]`,
+   * every namespace named as a test one. `[{}]` allows everything.
+   */
+  readonly targets?: readonly TargetPattern[]
 }
+
+/** Matches a target when every property it gives matches; strings match exactly. */
+export interface TargetPattern {
+  readonly system?: string | RegExp
+  readonly endpoint?: string | RegExp
+  /** Every one of the target's names must match; a target without names never does. */
+  readonly names?: string | RegExp
+}
+
+/** The default policy: every namespace contains "test" or "tests" as a word. */
+export const testTargets: TargetPattern = Object.freeze({
+  names: /(?:^|[^a-z0-9])tests?(?:[^a-z0-9]|$)/i,
+})
 
 /** @internal The ledger behind a sandbox. */
 export interface SandboxLedger {
@@ -35,6 +53,9 @@ export interface SandboxLedger {
    * setups created, so no setup on the sandbox may interleave with it.
    */
   queue: Promise<unknown>
+  /** The connection guard's verdict, checked once before the first run. */
+  guard?: Promise<void>
+  readonly targets: readonly TargetPattern[]
 }
 
 const ledgers = new WeakMap<Sandbox, SandboxLedger>()
@@ -54,8 +75,64 @@ export function createSandbox(options: SandboxOptions): Sandbox {
   }
   const id = `sandbox-${crypto.randomUUID()}`
   const sandbox = Object.freeze({ name: options.name ?? id, id, stores }) as Sandbox
-  ledgers.set(sandbox, { createdEvents: new Set(), tainted: new Set(), queue: Promise.resolve() })
+  const targets = Object.freeze([...(options.targets ?? [testTargets])])
+  ledgers.set(sandbox, {
+    createdEvents: new Set(),
+    tainted: new Set(),
+    queue: Promise.resolve(),
+    targets,
+  })
   return sandbox
+}
+
+const matches = (pattern: string | RegExp, value: string) =>
+  typeof pattern === "string"
+    ? pattern === value
+    : new RegExp(pattern.source, pattern.flags.replace("g", "")).test(value)
+
+function allowed(target: StoreTarget, patterns: readonly TargetPattern[]): boolean {
+  if (target.kind === "memory") return true
+  return patterns.some(
+    (p) =>
+      (p.system === undefined || matches(p.system, target.system)) &&
+      (p.endpoint === undefined || matches(p.endpoint, target.endpoint)) &&
+      (p.names === undefined ||
+        (target.names.length > 0 && target.names.every((n) => matches(p.names!, n)))),
+  )
+}
+
+/**
+ * @internal The connection guard (ADR 0017): every store's target must be
+ * allowed before a run's first read or write. Checked once per sandbox; a
+ * refusal stays a refusal.
+ */
+export function guard(sandbox: Sandbox): Promise<void> {
+  const ledger = ledgerOf(sandbox)
+  ledger.guard ??= (async () => {
+    for (const [name, store] of Object.entries(sandbox.stores)) {
+      let target: StoreTarget
+      try {
+        target = await store.target()
+      } catch (cause) {
+        throw new Error(
+          `[seam] store "${name}": its target cannot be identified, so no run may use it`,
+          { cause },
+        )
+      }
+      if (allowed(target, ledger.targets)) continue
+      const t = target as Extract<StoreTarget, { kind: "external" }>
+      const what = `${t.system} at ${t.endpoint || "an unknown endpoint"}, ${t.names.length ? `names ${t.names.map((n) => JSON.stringify(n)).join(", ")}` : "no identifiable names"}`
+      throw new Error(
+        `[seam] store "${name}" is connected to ${what}, which the sandbox's targets do not allow. ` +
+          (t.names.length
+            ? 'Test targets are allowed by default when every name contains the word "test"; '
+            : "A target without names needs an explicit pattern; ") +
+          `to allow this one, pass targets: [testTargets, { system: ${JSON.stringify(t.system)}, endpoint: ${JSON.stringify(t.endpoint)} }]. ` +
+          "The guard catches mistakes; it does not replace separate credentials (ADR 0017).",
+      )
+    }
+  })()
+  return ledger.guard
 }
 
 /** @internal */

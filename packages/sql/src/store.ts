@@ -47,6 +47,7 @@ export function sqlStore({ dialect, tables }: SqlStoreOptions): SqlStore {
 
   return {
     dialect,
+    target: () => dialect.target(),
     resources: Object.fromEntries(tables.map((table) => [table.name, resourceSpec(table)])),
     async materialize(resource, values) {
       const table = tableOf(resource)

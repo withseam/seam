@@ -3,21 +3,22 @@
 Each ADR records one decision: its context, the decision, and its consequences.
 ADRs are not edited after acceptance; a later ADR supersedes an earlier one.
 
-| ADR                                            | Decision                                                                                  |
-| ---------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| [0001](0001-expressions-are-not-data.md)       | Manifests are an IR of typed expressions; data is never reinterpreted                     |
-| [0002](0002-lossless-values.md)                | One lossless runtime value model, owned by the core                                       |
-| [0003](0003-rules-defined-once.md)             | A value rule is defined once: sampling, membership, type, context                         |
-| [0004](0004-identity-reference-scope.md)       | Identity, reference and scope are separate; identity is matched globally                  |
-| [0005](0005-observation-snapshots.md)          | Observations are provenance-tagged snapshots, separate from manifests                     |
-| [0006](0006-adapter-protocol-and-instances.md) | Adapters do I/O and normalization only; instances replace registries                      |
-| [0007](0007-type-checking-cost.md)             | Type-checking cost is a design constraint                                                 |
-| [0008](0008-repository-and-packages.md)        | Rename to Seam, no backward compatibility, packages split by dependency                   |
-| [0009](0009-manifest-naming.md)                | The declaration is a Manifest; state means real state                                     |
-| [0010](0010-verification-semantics.md)         | Live references, stable identity, exact fixtures, sandbox provenance, canonical locations |
-| [0011](0011-whole-manifest-verification.md)    | Verify the manifest as a whole                                                            |
-| [0012](0012-no-delta-verification.md)          | Every persistent entry is verified on every run (no delta)                                |
-| [0013](0013-carried-observations.md)           | Inherited observations carry until a change is declared                                   |
-| [0014](0014-terminology.md)                    | Standard concepts in the design docs; `before` replaces the `precondition` option         |
-| [0015](0015-verification-coverage.md)          | Verification coverage: what a run checked, from the decision, without values              |
-| [0016](0016-time-without-implicit-zones.md)    | Time without implicit zones (supersedes the timezone in ADR 0003)                         |
+| ADR                                            | Decision                                                                                       |
+| ---------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| [0001](0001-expressions-are-not-data.md)       | Manifests are an IR of typed expressions; data is never reinterpreted                          |
+| [0002](0002-lossless-values.md)                | One lossless runtime value model, owned by the core                                            |
+| [0003](0003-rules-defined-once.md)             | A value rule is defined once: sampling, membership, type, context                              |
+| [0004](0004-identity-reference-scope.md)       | Identity, reference and scope are separate; identity is matched globally                       |
+| [0005](0005-observation-snapshots.md)          | Observations are provenance-tagged snapshots, separate from manifests                          |
+| [0006](0006-adapter-protocol-and-instances.md) | Adapters do I/O and normalization only; instances replace registries                           |
+| [0007](0007-type-checking-cost.md)             | Type-checking cost is a design constraint                                                      |
+| [0008](0008-repository-and-packages.md)        | Rename to Seam, no backward compatibility, packages split by dependency                        |
+| [0009](0009-manifest-naming.md)                | The declaration is a Manifest; state means real state                                          |
+| [0010](0010-verification-semantics.md)         | Live references, stable identity, exact fixtures, sandbox provenance, canonical locations      |
+| [0011](0011-whole-manifest-verification.md)    | Verify the manifest as a whole                                                                 |
+| [0012](0012-no-delta-verification.md)          | Every persistent entry is verified on every run (no delta)                                     |
+| [0013](0013-carried-observations.md)           | Inherited observations carry until a change is declared                                        |
+| [0014](0014-terminology.md)                    | Standard concepts in the design docs; `before` replaces the `precondition` option              |
+| [0015](0015-verification-coverage.md)          | Verification coverage: what a run checked, from the decision, without values                   |
+| [0016](0016-time-without-implicit-zones.md)    | Time without implicit zones (supersedes the timezone in ADR 0003)                              |
+| [0017](0017-connection-guard.md)               | Connection guard: adapters report their targets, the sandbox allows test names only by default |

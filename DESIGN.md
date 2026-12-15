@@ -684,9 +684,15 @@ An instance belongs to a **sandbox**, created with `createSandbox({ name, stores
 - Instances that work against the same stores share the sandbox object.
 - Runs on one sandbox are serialized across those instances. Use separate
   sandboxes to run in parallel.
-- By default every instance has its own sandbox. A connection guard
-  (an allow-list of hosts or databases) protects against seeding a non-test
-  database.
+- By default every instance has its own sandbox.
+- **Connection guard** (ADR 0017). Before its first read or write, every
+  setup and verification checks each store's target, as the adapter reports
+  it, against the sandbox's `targets` patterns.
+  - The default allows only namespaces named as test ones (`seam_test`).
+  - A loopback host proves nothing, since proxies and tunnels make
+    production answer there.
+  - A target without names needs an explicit pattern.
+  - The guard does not replace separate credentials.
 
 ## 13. Type safety
 

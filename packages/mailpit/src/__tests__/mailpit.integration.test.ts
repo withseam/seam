@@ -1,5 +1,14 @@
 import { beforeEach, describe, expect, test } from "vitest"
-import { Instant, createSeam, defineManifest, expr, memoryStore, rule, type Seam } from "seam-core"
+import {
+  Instant,
+  createSeam,
+  defineManifest,
+  expr,
+  memoryStore,
+  rule,
+  testTargets,
+  type Seam,
+} from "seam-core"
 import { mailpitStore, type MailpitStore } from "../index.js"
 
 const url = process.env.SEAM_TEST_MAILPIT_URL
@@ -28,11 +37,14 @@ describe.skipIf(!url)("MailPit adapter", () => {
       }),
     })
 
+  // A mailbox has no name, so the connection guard needs this one named (ADR 0017).
+  const targets = [testTargets, { system: "mailpit", endpoint: new URL(url ?? "http://-").host }]
+
   beforeEach(async () => {
     mail = mailpitStore({ url: url! })
     await mail.clear()
     db = memoryStore({ users: { key: ["id"], generated: ["id"] } })
-    seam = createSeam({ stores: { db, mail } })
+    seam = createSeam({ stores: { db, mail }, targets })
   })
 
   const signedUp = defineManifest("signedUp", (s) =>
@@ -128,7 +140,7 @@ describe.skipIf(!url)("MailPit adapter", () => {
 
   test("every page is read: an extra mail beyond the first page breaks the complete scope", async () => {
     const paged = mailpitStore({ url: url!, pageSize: 2 })
-    const pagedSeam = createSeam({ stores: { db, mail: paged } })
+    const pagedSeam = createSeam({ stores: { db, mail: paged }, targets })
     const fixture = await pagedSeam.setup(signedUp)
     const start = now()
     await send("new@example.test", "Welcome")
