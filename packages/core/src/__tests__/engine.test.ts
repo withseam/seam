@@ -324,6 +324,26 @@ describe("observations and preconditions (ADR 0005)", () => {
     expect(kinds(result)).toEqual(["identity_conflict"])
   })
 
+  test("an inherited entry the precondition did not locate is verified again", async () => {
+    const { db, seam } = world()
+    db.insert("authors", { name: "alice" })
+    db.insert("authors", { name: "alice" })
+    const root = defineManifest("root", (s) => {
+      s.entry("a", "db", "authors", { id: expr.generated(), name: "alice" })
+      s.entry("b", "db", "authors", { id: expr.generated(), name: "alice" })
+    })
+    const next = root.extend("next", (s) =>
+      s.entry("c", "db", "posts", { id: expr.generated(), title: "t" }),
+    )
+    const step1 = await seam.verify(root)
+    expect(step1.snapshot.entries.a!.outcome).toBe("unbound")
+    db.insert("posts", { title: "t" })
+    db.delete("authors", { id: 2 })
+    // Two unbound entries, one resource left: the descendant cannot pass.
+    const step2 = await seam.verify(next, { precondition: step1.snapshot })
+    expect(step2.passed).toBe(false)
+  })
+
   test("a removed entry must be gone", async () => {
     const { db, seam } = world()
     const root = defineManifest("root", (s) =>
