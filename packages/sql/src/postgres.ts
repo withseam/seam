@@ -1,7 +1,7 @@
 /**
  * The PostgreSQL dialect (pg). The pool's own type parsers return BIGINT,
- * NUMERIC and time types as text (no global parser is changed), and every
- * session runs in UTC.
+ * NUMERIC, JSON and time types as text (no global parser is changed), and
+ * every session runs in UTC with exact float output.
  */
 
 import pg from "pg"
@@ -15,8 +15,8 @@ export interface PostgresOptions {
   readonly max?: number
 }
 
-// int8, numeric, timestamp, timestamptz, date: keep the text.
-const AS_TEXT = new Set([20, 1700, 1114, 1184, 1082])
+// int8, numeric, timestamp, timestamptz, date, json, jsonb: keep the text.
+const AS_TEXT = new Set([20, 1700, 1114, 1184, 1082, 114, 3802])
 
 const formats = {
   // timestamptz text in a UTC session: "YYYY-MM-DD HH:MM:SS[.ffffff]+00".
@@ -65,7 +65,8 @@ export function postgresDialect(options: PostgresOptions): Dialect {
   const pool = new pg.Pool({
     connectionString: options.connectionString,
     max: options.max ?? 4,
-    options: "-c TimeZone=UTC",
+    // extra_float_digits=3: a double's text always reads back as the same double.
+    options: "-c TimeZone=UTC -c extra_float_digits=3",
     types: {
       getTypeParser: ((oid: number, format?: "text" | "binary") =>
         AS_TEXT.has(oid)

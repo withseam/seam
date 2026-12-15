@@ -21,6 +21,12 @@ export interface FirebaseAuthOptions {
   readonly token?: string
   /** Any key works with the emulator. */
   readonly apiKey?: string
+  /**
+   * The most users one query is trusted to return (default 500). The
+   * production API caps a query at 500 and may report the capped count, so a
+   * listing that reaches the cap is refused instead of trusted.
+   */
+  readonly listingCap?: number
 }
 
 export interface FirebaseAuthStore extends StoreAdapter {
@@ -84,12 +90,24 @@ export function firebaseAuthStore(options: FirebaseAuthOptions): FirebaseAuthSto
       userInfo?: UserInfo[]
       recordsCount?: string
     }>(`${project}/accounts:query`, { returnUserInfo: true })
+    const cap = options.listingCap ?? 500
+    if (cap > 0 && userInfo.length >= cap) {
+      throw new Error(
+        `[seam-firebase] the user query returned ${userInfo.length} users, its cap (listingCap ${cap}): the listing may be truncated`,
+      )
+    }
     if (recordsCount !== undefined && Number(recordsCount) !== userInfo.length) {
       throw new Error(
         `[seam-firebase] the user query returned ${userInfo.length} of ${recordsCount} users; refusing an incomplete listing`,
       )
     }
     return userInfo
+  }
+  const lookup = async (localId: string): Promise<UserInfo | undefined> => {
+    const { users: found = [] } = await post<{ users?: UserInfo[] }>(`${project}/accounts:lookup`, {
+      localId: [localId],
+    })
+    return found.find((u) => u.localId === localId)
   }
   const check = (resource: string) => {
     if (resource !== "users") throw new Error(`[seam-firebase] unknown resource type "${resource}"`)
@@ -109,8 +127,10 @@ export function firebaseAuthStore(options: FirebaseAuthOptions): FirebaseAuthSto
         emailVerified: values.emailVerified === true,
         disabled: values.disabled === true,
       })
-      const user = (await users()).find((u) => u.localId === localId)
-      if (!user) throw new Error(`[seam-firebase] the created user ${localId} is not listed`)
+      // Read back this one user, not the whole listing, so a listing cap
+      // cannot hide the write from setup's receipt.
+      const user = await lookup(localId)
+      if (!user) throw new Error(`[seam-firebase] the created user ${localId} cannot be read back`)
       return read(user)
     },
     async discover(resource, _filters: readonly Filter[]) {
@@ -120,8 +140,12 @@ export function firebaseAuthStore(options: FirebaseAuthOptions): FirebaseAuthSto
     async checkSecret(resource, location, field, value) {
       check(resource)
       if (field !== "password" || typeof value !== "string") return false
-      const user = (await users()).find((u) => u.localId === location.uid)
+      const user = typeof location.uid === "string" ? await lookup(location.uid) : undefined
       if (!user?.email) return false
+      // Sign-in refuses a disabled user, so its password cannot be checked.
+      if (user.disabled) {
+        throw new Error(`[seam-firebase] the password of a disabled user cannot be checked`)
+      }
       const response = await fetch(
         `${base}/accounts:signInWithPassword?key=${encodeURIComponent(options.apiKey ?? "seam")}`,
         {
@@ -130,7 +154,20 @@ export function firebaseAuthStore(options: FirebaseAuthOptions): FirebaseAuthSto
           body: JSON.stringify({ email: user.email, password: value, returnSecureToken: true }),
         },
       )
-      if (!response.ok) return false
+      if (!response.ok) {
+        // Only a wrong password is "no match"; anything else cannot be decided.
+        const reason = (
+          (await response.json().catch(() => ({}))) as {
+            error?: { message?: string }
+          }
+        ).error?.message
+        // Only a wrong password is "no match". The user was just listed, so a
+        // missing email or a disabled account means the check cannot be decided.
+        if (/^(INVALID_PASSWORD|INVALID_LOGIN_CREDENTIALS)/.test(reason ?? "")) return false
+        throw new Error(
+          `[seam-firebase] the password check failed: ${response.status} ${reason ?? ""}`.trim(),
+        )
+      }
       return ((await response.json()) as { localId?: string }).localId === location.uid
     },
     async clear() {

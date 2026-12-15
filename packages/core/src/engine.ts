@@ -250,8 +250,9 @@ export class SetupError extends Error {
      * can never be passed as `before`.
      */
     readonly materialized: Readonly<Record<string, EntryObservation>>,
+    options?: { readonly cause?: unknown },
   ) {
-    super(message)
+    super(message, options)
     this.name = "SetupError"
   }
 }
@@ -351,7 +352,13 @@ export async function setup(env: RunEnvironment, manifest: Manifest): Promise<Sn
       if (eventType) env.ledger.createdEvents.add(located.id)
     } catch (error) {
       if (eventType) env.ledger.tainted.add(eventType)
-      throw error
+      // Keep the receipt of everything written so far, for cleanup.
+      throw new SetupError(
+        `[seam] setup of "${manifest.name}" failed while writing "${entry.key}": ${error instanceof Error ? error.message : String(error)}`,
+        [],
+        Object.freeze(Object.fromEntries(materialized)),
+        { cause: error },
+      )
     }
     materialized.set(entry.key, {
       identity: "bound",
@@ -401,7 +408,15 @@ export async function setup(env: RunEnvironment, manifest: Manifest): Promise<Sn
     ]),
   )
   const plan = makePlan(env, manifest, { kind: "fixture", written, now })
-  const { decision, failures } = await run(env, plan, now, true)
+  // A check that cannot decide (a store refusing) still keeps the receipt.
+  const { decision, failures } = await run(env, plan, now, true).catch((error: unknown) => {
+    throw new SetupError(
+      `[seam] setup of "${manifest.name}" could not check what it wrote: ${error instanceof Error ? error.message : String(error)}`,
+      [],
+      Object.freeze(Object.fromEntries(materialized)),
+      { cause: error },
+    )
+  })
   if (decision.verdict !== "satisfied" || failures.length > 0) throw fail(failures)
 
   // The fixture is what setup constructed, read back after every write

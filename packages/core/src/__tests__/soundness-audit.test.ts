@@ -7,6 +7,7 @@
 import { describe, expect, test } from "vitest"
 import {
   Instant,
+  SetupError,
   LocalDateTime,
   createSandbox,
   createSeam,
@@ -590,5 +591,50 @@ describe("review of #100", () => {
     }
     // The manifest still requires the entry: an empty store fails.
     expect((await seam.verify(m)).passed).toBe(false)
+  })
+})
+
+describe("a setup that fails midway", () => {
+  test("keeps the receipt of what it wrote, with the store's error as the cause", async () => {
+    const db = memoryStore({ o: gen })
+    let writes = 0
+    const failing: StoreAdapter = {
+      ...db,
+      async materialize(resource, values) {
+        if (++writes === 3) throw new Error("connection lost")
+        return db.materialize(resource, values)
+      },
+    }
+    const seam = createSeam({ stores: { db: failing }, clock, random: seededRandom(1) })
+    const m = defineManifest("m", (s) => {
+      for (const k of ["a", "b", "c"]) s.entry(k, "db", "o", { id: expr.generated(), k })
+    })
+    const error = await seam.setup(m).catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(SetupError)
+    const setupError = error as SetupError
+    expect((setupError.cause as Error).message).toBe("connection lost")
+    expect(Object.keys(setupError.materialized).sort()).toEqual(["a", "b"])
+    expect(setupError.materialized.a!.location).toEqual({ id: 1 })
+  })
+})
+
+describe("a setup whose own check cannot decide", () => {
+  test("keeps the receipt, with the store's refusal as the cause", async () => {
+    const db = memoryStore({ users: { key: ["id"], generated: ["id"], secrets: ["password"] } })
+    const refusing: StoreAdapter = {
+      ...db,
+      async checkSecret() {
+        throw new Error("the password of a disabled user cannot be checked")
+      },
+    }
+    const m = defineManifest("m", (s) =>
+      s.entry("u", "db", "users", { id: expr.generated(), name: "n", password: "pw" }),
+    )
+    const error = await createSeam({ stores: { db: refusing }, clock })
+      .setup(m)
+      .catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(SetupError)
+    expect(((error as SetupError).cause as Error).message).toMatch(/cannot be checked/)
+    expect(Object.keys((error as SetupError).materialized)).toEqual(["u"])
   })
 })

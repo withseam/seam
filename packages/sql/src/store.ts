@@ -34,7 +34,15 @@ export function sqlStore({ dialect, tables }: SqlStoreOptions): SqlStore {
   }
   const read = (table: SqlTable, row: Row): Record_ =>
     Object.freeze(
-      Object.fromEntries(table.columns.map((c) => [c.name, dialect.fromDriver(row[c.name], c)])),
+      Object.fromEntries(
+        table.columns.map((c) => {
+          // A declared column the result does not contain is a schema mismatch, never NULL.
+          if (!Object.hasOwn(row, c.name)) {
+            throw new Error(`[seam-sql] ${table.name}: the result has no column "${c.name}"`)
+          }
+          return [c.name, dialect.fromDriver(row[c.name], c)]
+        }),
+      ),
     )
 
   return {

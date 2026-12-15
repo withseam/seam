@@ -53,8 +53,10 @@ export function fromDriverValue(raw: unknown, column: SqlColumn, formats: TimeFo
       if (raw instanceof Uint8Array) return new Bytes(raw)
       throw fail()
     case "json":
-      // Both drivers decode JSON already: a string here is a JSON string.
-      return toSeamValue(raw, column.name)
+      // Both dialects hand JSON over as text, so numbers are checked before
+      // they become doubles.
+      if (typeof raw === "string") return parseJson(raw, column.name)
+      throw fail()
     case "instant":
       if (typeof raw === "string") return formats.instant(raw)
       throw fail()
@@ -65,6 +67,47 @@ export function fromDriverValue(raw: unknown, column: SqlColumn, formats: TimeFo
       if (typeof raw === "string") return new LocalDate(raw)
       throw fail()
   }
+}
+
+/**
+ * JSON text as a value. A number that a double cannot hold exactly (an
+ * integer beyond 2^53, a decimal with more digits than a double keeps) is
+ * refused: reading it would compare a different value than the store holds.
+ */
+export function parseJson(text: string, path: string): SeamValue {
+  const reviver = (_key: string, value: unknown, context?: { source?: string }) => {
+    if (typeof value === "number" && context?.source !== undefined) {
+      const source = context.source
+      // An integral value is compared with the exact integer the double
+      // holds, whatever the spelling: a rounded double can print the same
+      // digits (1000000000000000100 and 1000000000000000100.0 hold ...128).
+      const lossy = Number.isInteger(value)
+        ? decimalKey(source) !== decimalKey(BigInt(value).toString())
+        : decimalKey(source) !== decimalKey(String(value))
+      if (lossy) {
+        throw new Error(
+          `[seam-sql] ${path}: the JSON number ${context.source} cannot be read without loss`,
+        )
+      }
+    }
+    return value
+  }
+  return toSeamValue(JSON.parse(text, reviver as (key: string, value: unknown) => unknown), path)
+}
+
+/** A decimal numeral as (digits, exponent) with no redundant zeros. */
+function decimalKey(numeral: string): string {
+  const m = /^-?(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(numeral)
+  if (!m) return numeral
+  const fraction = m[2] ?? ""
+  let digits = (m[1]! + fraction).replace(/^0+/, "")
+  let exponent = Number(m[3] ?? 0) - fraction.length
+  if (digits === "") return "0"
+  while (digits.endsWith("0")) {
+    digits = digits.slice(0, -1)
+    exponent++
+  }
+  return `${numeral.startsWith("-") ? "-" : ""}${digits}e${exponent}`
 }
 
 /** Driver parameters for values whose representation is the same in every dialect. */

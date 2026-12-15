@@ -182,7 +182,13 @@ export function firestoreStore(options: FirestoreOptions): FirestoreStore {
           const response = await fetch(`${base}${collection(resource)}/${encodeURIComponent(id)}`, {
             headers,
           })
-          if (response.status === 404) continue
+          if (response.status === 404) {
+            // A missing database also answers 404: list the collection once,
+            // which fails for a database that does not exist, before trusting
+            // that the document is absent.
+            await call(`${collection(resource)}?pageSize=1`)
+            continue
+          }
           if (!response.ok)
             throw new Error(`[seam-firebase] GET ${resource}/${id}: HTTP ${response.status}`)
           found.push(read(resource, (await response.json()) as Document))

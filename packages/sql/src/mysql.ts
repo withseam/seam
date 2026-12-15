@@ -72,6 +72,8 @@ export function mysqlDialect(options: MysqlOptions): Dialect {
     supportBigNumbers: true,
     bigNumberStrings: true,
     decimalNumbers: false,
+    // JSON as text: seam-sql checks its numbers before they become doubles.
+    typeCast: (field, next) => (field.type === "JSON" ? field.string("utf8") : next()),
   })
   pool.pool.on("connection", (connection) => {
     connection.query("SET time_zone = '+00:00'")
