@@ -127,18 +127,20 @@ Environment: a sandbox VM with 8 cores and 8 GB RAM, Node 24, PostgreSQL and Mai
 
 | Case                                         | Total  | Median per run | p95 per run | Operations | Verifications | Seam queries | Records read |
 | -------------------------------------------- | ------ | -------------- | ----------- | ---------- | ------------- | ------------ | ------------ |
-| fixed scenario ×20                           | 0.37 s | 16 ms          | 62 ms       | 60         | 20            | 220          | 340          |
-| PBT 10                                       | 0.16 s | 16 ms          | 24 ms       | 43         | 10            | 109          | 167          |
-| PBT 100                                      | 1.3 s  | 13 ms          | 19 ms       | 335        | 100           | 1,081        | 1,456        |
-| PBT 300                                      | 3.8 s  | 13 ms          | 19 ms       | 1,035      | 300           | 3,251        | 4,443        |
-| MBT 10                                       | 0.15 s | 17 ms          | 28 ms       | 24         | 24            | 166          | 279          |
-| MBT 100                                      | 1.5 s  | 14 ms          | 31 ms       | 264        | 264           | 1,756        | 2,832        |
-| PBT finds `first-space` (14 runs, 7 shrinks) | 0.42 s | 11 ms          | 26 ms       | 98         | 32            | 342          | 437          |
-| PBT finds `stale-cache` (20 runs, 7 shrinks) | 0.60 s | 13 ms          | 20 ms       | 153        | 44            | 468          | 658          |
-| chained vs independent ×10 each              | 0.33 s | 16 ms          | 24 ms       | 40         | 30            | 270          | 480          |
+| fixed scenario ×20                           | 0.56 s | 23 ms          | 89 ms       | 60         | 20            | 340          | 340          |
+| PBT 10                                       | 0.24 s | 24 ms          | 41 ms       | 43         | 10            | 164          | 167          |
+| PBT 100                                      | 2.0 s  | 20 ms          | 30 ms       | 335        | 100           | 1,611        | 1,456        |
+| PBT 300                                      | 5.4 s  | 18 ms          | 26 ms       | 1,035      | 300           | 4,848        | 4,443        |
+| MBT 10                                       | 0.23 s | 25 ms          | 54 ms       | 24         | 24            | 226          | 279          |
+| MBT 100                                      | 2.1 s  | 19 ms          | 42 ms       | 264        | 264           | 2,356        | 2,832        |
+| PBT finds `first-space` (14 runs, 7 shrinks) | 0.54 s | 16 ms          | 30 ms       | 98         | 32            | 502          | 437          |
+| PBT finds `stale-cache` (20 runs, 7 shrinks) | 0.80 s | 18 ms          | 29 ms       | 153        | 44            | 696          | 658          |
+| chained vs independent ×10 each              | 0.46 s | 22 ms          | 35 ms       | 40         | 30            | 410          | 480          |
 
-Where PBT 100 spends its time: the app's HTTP handling 37 %, Seam (setup 15 %, verify 21 %) 36 %, resetting the database and mailbox 25 %. Building manifests costs 0.05 ms per flow; restarting the app 0.1 ms.
+Every measured run must pass (a failed run aborts the measurement), and a mutant counts as found only as a contract violation. Seam queries include setup's inserts. Totals vary between runs of the same measurement by up to about 40 % on this host (an earlier run gave PBT 100 in 1.3 s and MBT 100 in 1.5 s).
+
+Where PBT 100 spends its time: the app's HTTP handling 37 %, Seam (setup 16 %, verify 21 %) 37 %, resetting the database and mailbox 24 %. Building manifests costs 0.05 ms per flow; restarting the app 0.1 ms.
 
 **Before a simplification of the harness**, every run waited a fixed 30 ms for MailPit after the app's requests, which was 65–75 % of the time: PBT 100 took 5.0 s and MBT 100 10.9 s. The wait was unnecessary: the app awaits MailPit's send API, which answers after it stored the message, so the mail is there before the run's window closes.
 
-So with a real database and mailbox, 100 PBT runs take about 1.3 s and 100 MBT sequences about 1.5 s here; several hundred runs fit an ordinary CI job. Seam is about a third of the time, the application and the reset the rest. Shrinking costs a few extra runs (7 shrinks after 14–20 runs).
+So with a real database and mailbox, 100 PBT runs take about 1.3–2.0 s and 100 MBT sequences about 1.5–2.1 s here; several hundred runs fit an ordinary CI job. Seam is about a third of the time, the application and the reset the rest. Shrinking costs a few extra runs (7 shrinks after 14–20 runs).
