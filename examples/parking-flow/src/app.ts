@@ -79,7 +79,10 @@ export async function startApp(options: {
   const routes: Record<string, (body: Record<string, string>) => Promise<unknown>> = {
     async "/proposals"({ customerId, spaceId }) {
       // One transaction, committed only after the mail is accepted: a
-      // rejected proposal changes nothing.
+      // refused proposal changes nothing. Known gap of this example: if the
+      // mail is accepted but the answer is lost, or the commit fails after
+      // acceptance, the mail outlives the proposal. A real system would use an
+      // outbox; this example does not model it.
       const client = await pool.connect()
       const q = async (sql: string, params: unknown[]) => (await client.query(sql, params)).rows[0]
       try {
@@ -117,6 +120,8 @@ export async function startApp(options: {
         if (mutant !== "skip-mail") {
           const sent = await fetch(`${options.mailpitUrl}/api/v1/send`, {
             method: "POST",
+            // A stalled mail service must not hold the database client.
+            signal: AbortSignal.timeout(5000),
             headers: { "content-type": "application/json" },
             body: JSON.stringify({
               From: { Email: "parking@lots.example" },

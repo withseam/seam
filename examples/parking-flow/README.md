@@ -6,7 +6,7 @@ A small parking-space business flow, tested five ways with the same state contra
 2. They are proposed another space, which supersedes the first proposal.
 3. They register as a prospect for the space proposed last.
 
-The application ([src/app.ts](src/app.ts)) is a tiny HTTP API on PostgreSQL that mails proposals through MailPit. It knows nothing about Seam. Approval, applications and pricing are not part of it yet.
+The application ([src/app.ts](src/app.ts)) is a tiny HTTP API on PostgreSQL that mails proposals through MailPit. It knows nothing about Seam. It is an example, not a product: a proposal is committed only after MailPit accepts its mail, but an indeterminate send (accepted, then the answer is lost) can still leave a mail without its proposal, which a real system would handle with an outbox. Approval, applications and pricing are not part of it yet.
 
 ## The contracts
 
