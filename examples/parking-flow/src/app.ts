@@ -109,7 +109,7 @@ export async function startApp(options: {
       const customer = await one("SELECT email FROM parking_customers WHERE id = $1", [customerId])
       const space = await one("SELECT code FROM parking_spaces WHERE id = $1", [spaceId])
       if (mutant !== "skip-mail") {
-        await fetch(`${options.mailpitUrl}/api/v1/send`, {
+        const sent = await fetch(`${options.mailpitUrl}/api/v1/send`, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
@@ -119,6 +119,7 @@ export async function startApp(options: {
             Text: `Proposed space: ${space.code}`,
           }),
         })
+        if (!sent.ok) throw new Error(`the mail was not accepted: ${sent.status}`)
       }
       return { id: String(proposal.id) }
     },
