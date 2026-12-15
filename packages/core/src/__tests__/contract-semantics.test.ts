@@ -261,8 +261,10 @@ describe("diagnosis never changes a decision (ADR 0010 §7)", () => {
     const seam = createSeam({ stores: { db }, clock, random: seededRandom(1) })
     const explained = await seam.verify(manifest)
     const silent = await seam.verify(manifest, { explain: false })
+    expect(explained.snapshot.verdict).toBe("violated")
     const decision = (r: typeof explained) => ({
       passed: r.passed,
+      verdict: r.snapshot.verdict,
       outcomes: Object.fromEntries(
         Object.entries(r.snapshot.entries).map(([k, e]) => [k, [e.identity, e.location]]),
       ),

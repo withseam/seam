@@ -46,6 +46,9 @@ describe("setup and verification agree (round trip)", () => {
     const { seam } = world()
     const fixture = await seam.setup(blog)
     expect(fixture.entries.post!.identity).toBe("bound")
+    expect(
+      Object.values(fixture.entries.post!.fields).every((f) => f!.provenance === "materialized"),
+    ).toBe(true)
     expect(fixture.entries.post!.fields.author_id!.value).toBe(
       fixture.entries.author!.fields.id!.value,
     )

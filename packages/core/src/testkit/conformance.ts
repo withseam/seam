@@ -257,7 +257,7 @@ export function conformanceSuite(
       await harness.reset()
       await harness.insert("kit_a", { label: "twin" })
       await harness.insert("kit_a", { label: "twin" })
-      const [first] = await harness.store.discover("kit_a", [{ label: "twin" }])
+      const [first, second] = await harness.store.discover("kit_a", [{ label: "twin" }])
       const s = manifestOf([
         (s) => s.entry("x", "db", "kit_a", { id: expr.generated(), label: "twin" }),
         (s) => s.entry("y", "db", "kit_a", { id: expr.generated(), label: "twin" }),
@@ -278,7 +278,8 @@ export function conformanceSuite(
       check(
         result.snapshot.entries.x!.identity === "bound" &&
           valueEquals(result.snapshot.entries.x!.location!.id!, first!.id!) &&
-          result.snapshot.entries.y!.identity === "bound",
+          result.snapshot.entries.y!.identity === "bound" &&
+          valueEquals(result.snapshot.entries.y!.location!.id!, second!.id!),
         "the reference did not decide both twins",
       )
     })

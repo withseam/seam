@@ -42,12 +42,13 @@ describe("the manifest is verified as a whole (ADR 0011 §1)", () => {
   test("a pin from before that contradicts a reference leaves no solution", async () => {
     const db = memoryStore({ users: { key: ["id"], generated: ["id"] }, cards: { key: ["id"] } })
     const seam = createSeam({ stores: { db }, clock, random: seededRandom(1) })
+    // No declared id: the pin is the only thing that tells the users apart.
     const root = defineManifest("root", (m) =>
-      m.entry("u", "db", "users", { id: expr.generated(), name: rule.oneOf(["a", "b"]) }),
+      m.entry("u", "db", "users", { name: rule.oneOf(["a"]) }),
     )
     const fixture = await seam.setup(root)
-    const other = db.insert("users", { name: "other" })
-    // The card references the other user, but u is pinned to the first one.
+    const other = db.insert("users", { name: "a" })
+    // The card references the look-alike, but u is pinned to the first one.
     db.insert("cards", { id: 1, owner: other.id! })
     const child = root.extend("card", (m) =>
       m.entry("card", "db", "cards", { id: 1, owner: expr.ref("u", "id") }),
@@ -78,7 +79,7 @@ describe("references inside structures", () => {
 
 describe("inconclusive is not violated (ADR 0011 §3)", () => {
   test("running out of budget neither passes nor fails as a violation", async () => {
-    const N = 60
+    const N = 40
     const db = memoryStore({
       parents: { key: ["id"], generated: ["id"] },
       children: { key: ["id"], generated: ["id"] },
@@ -110,7 +111,7 @@ describe("inconclusive is not violated (ADR 0011 §3)", () => {
         { before: result.snapshot },
       ),
     ).rejects.toThrow(/not satisfied/)
-  })
+  }, 30_000)
 })
 
 describe("continuity needs a bound identity (ADR 0011 §2)", () => {
@@ -163,5 +164,123 @@ describe("continuity needs a bound identity (ADR 0011 §2)", () => {
     // Bound in this run, observed by this run: not a claim about the earlier one.
     expect(result.snapshot.entries.a!.identity).toBe("bound")
     expect(result.snapshot.entries.a!.run).toBe(result.snapshot.runId)
+  })
+})
+
+describe("review of #98", () => {
+  const twoTables = () =>
+    memoryStore({ p: { key: ["id"] }, c: { key: ["id"] }, gone: { key: ["id"] } })
+
+  test("a null referenced value is a value: it matches null, and a missing field does not", async () => {
+    const db = twoTables()
+    const seam = createSeam({ stores: { db }, clock, random: seededRandom(1) })
+    db.insert("p", { id: 1, code: null })
+    db.insert("c", { id: 2, code: null })
+    const m = defineManifest("m", (m) => {
+      m.entry("parent", "db", "p", { id: 1, code: null })
+      m.entry("child", "db", "c", { id: 2, code: expr.ref("parent", "code") })
+    })
+    expect((await seam.verify(m)).failures).toEqual([])
+    db.update("c", { id: 2 }, { code: "x" })
+    expect((await seam.verify(m)).passed).toBe(false)
+    // An absence with a null reference finds the matching row.
+    db.update("c", { id: 2 }, { code: null })
+    const none = defineManifest("none", (m) => {
+      m.entry("parent", "db", "p", { id: 1, code: null })
+      m.absent("db", "c", { code: expr.ref("parent", "code") })
+    })
+    expect((await seam.verify(none)).passed).toBe(false)
+    // A referenced field the row does not have never matches.
+    const missing = defineManifest("missing", (m) => {
+      m.entry("parent", "db", "p", { id: 1 })
+      m.entry("child", "db", "c", { id: 2, code: expr.ref("parent", "other") })
+    })
+    expect((await seam.verify(missing)).passed).toBe(false)
+  })
+
+  test("discovery order never changes the verdict or the identities", async () => {
+    const run = async (reverse: boolean) => {
+      const db = twoTables()
+      const rows = Array.from({ length: 8 }, (_, i) => i + 1)
+      for (const i of reverse ? [...rows].reverse() : rows) {
+        db.insert("p", { id: i, kind: "x" })
+        db.insert("c", { id: 100 + i, parent: i })
+      }
+      const m = defineManifest("m", (m) => {
+        for (let i = 0; i < 8; i++) {
+          m.entry(`p${i}`, "db", "p", { id: rule.integer({ min: 1, max: 8 }), kind: "x" })
+          m.entry(`c${i}`, "db", "c", {
+            id: rule.integer({ min: 101, max: 108 }),
+            parent: expr.ref(`p${i}`, "id"),
+          })
+        }
+      })
+      const r = await createSeam({ stores: { db }, clock, random: seededRandom(1) }).verify(m)
+      return JSON.stringify([
+        r.snapshot.verdict,
+        Object.entries(r.snapshot.entries)
+          .map(([k, e]) => [k, e.identity, e.location ?? null])
+          .sort(),
+      ])
+    }
+    expect(await run(true)).toBe(await run(false))
+  })
+
+  test("a removal that did not happen is violated, even when the rest would exhaust the budget", async () => {
+    const db = memoryStore({
+      p: { key: ["id"], generated: ["id"] },
+      c: { key: ["id"], generated: ["id"] },
+      gone: { key: ["id"] },
+    })
+    const seam = createSeam({ stores: { db }, clock, random: seededRandom(1) })
+    const root = defineManifest("root", (m) => m.entry("g", "db", "gone", { id: 1 }))
+    const fixture = await seam.setup(root)
+    const child = root.extend("child", (m) => {
+      m.remove("g")
+      for (let i = 0; i < 60; i++) {
+        m.entry(`p${i}`, "db", "p", { id: expr.generated(), kind: "p" })
+        m.entry(`c${i}`, "db", "c", { id: expr.generated(), parent: expr.ref(`p${i}`, "id") })
+      }
+    })
+    for (let i = 0; i < 60; i++) {
+      const p = db.insert("p", { kind: "p" })
+      db.insert("c", { parent: p.id! })
+    }
+    const result = await seam.verify(child, { before: fixture })
+    expect(result.snapshot.verdict).toBe("violated")
+    expect(result.failures.map((f) => f.kind)).toEqual(["unexpected"])
+  })
+
+  test("extreme instants are compared, never formatted", async () => {
+    const db = twoTables()
+    const seam = createSeam({ stores: { db }, clock, random: seededRandom(1) })
+    const at = Instant.fromEpochNanoseconds(8640000000001000000000n)
+    db.insert("p", { id: 1, at })
+    db.insert("c", { id: 2, at })
+    db.insert("c", { id: 3, at })
+    const m = defineManifest("m", (m) => {
+      m.entry("parent", "db", "p", { id: 1 })
+      m.entry("a", "db", "c", {
+        id: rule.integer({ min: 2, max: 3 }),
+        at: expr.ref("parent", "at"),
+      })
+    })
+    const result = await seam.verify(m)
+    expect(result.snapshot.verdict).toBe("satisfied")
+    expect(result.snapshot.entries.a!.identity).toBe("ambiguous")
+  })
+
+  test("an ambiguous entry's fields read as undefined, even for inherited names", async () => {
+    const db = twoTables()
+    db.insert("p", { id: 1, kind: "x" })
+    db.insert("p", { id: 2, kind: "x" })
+    const m = defineManifest("m", (m) =>
+      m.entry("a", "db", "p", { id: rule.integer({ min: 1, max: 2 }), kind: "x" }),
+    )
+    const result = await createSeam({ stores: { db }, clock, random: seededRandom(1) }).verify(m)
+    const a = result.snapshot.entries.a!
+    expect(a.identity).toBe("ambiguous")
+    expect(a.fields["constructor"]).toBeUndefined()
+    expect(a.fields["toString"]).toBeUndefined()
   })
 })

@@ -65,6 +65,9 @@ export interface VerifyResult {
   readonly snapshot: Snapshot
 }
 
+/** An ambiguous entry's fields: frozen, without a prototype, so every read is undefined. */
+const NO_FIELDS: Readonly<Record<string, undefined>> = Object.freeze(Object.create(null))
+
 function runId(): string {
   return crypto.randomUUID()
 }
@@ -203,7 +206,7 @@ export async function verify(
                 ]),
               ),
             }
-          : { ...base, identity: "ambiguous", fields: {} },
+          : { ...base, identity: "ambiguous", fields: NO_FIELDS },
       )
     }
   }

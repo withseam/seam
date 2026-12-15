@@ -196,6 +196,9 @@ async function compare(w: World, before?: Snapshot, manifest = manifestOf(w, w.o
   expect(verdict === "satisfied", "the verdict").toBe(truth.holds)
   expect(result.passed).toBe(truth.holds)
   if (!truth.holds) return { result, truth }
+  expect(Object.keys(result.snapshot.entries).sort(), "every entry is reported").toEqual(
+    [...truth.bound.keys(), ...truth.ambiguous].sort(),
+  )
   for (const [entry, observation] of Object.entries(result.snapshot.entries)) {
     if (truth.ambiguous.has(entry)) {
       expect(observation.identity, `${entry} is ambiguous`).toBe("ambiguous")
@@ -259,6 +262,9 @@ describe("the engine agrees with the reference oracle (ADR 0011)", () => {
         const result = await seam.verify(child, { before: first.snapshot, explain: false })
         expect(result.snapshot.verdict === "satisfied").toBe(truth.holds)
         if (!truth.holds) return
+        expect(Object.keys(result.snapshot.entries).sort()).toEqual(
+          [...truth.bound.keys(), ...truth.ambiguous].sort(),
+        )
         for (const [entry, o] of Object.entries(result.snapshot.entries)) {
           expect(o.identity).toBe(truth.ambiguous.has(entry) ? "ambiguous" : "bound")
           if (o.identity === "bound")

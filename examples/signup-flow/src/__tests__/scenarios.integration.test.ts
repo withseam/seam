@@ -82,7 +82,10 @@ describe.skipIf(!databaseUrl || !mailpitUrl)("sign-up flow, stitched by state co
     expect(result.failures).toEqual([])
     expect(result.snapshot.entries.receipt!.identity).toBe("bound")
     // The seeded welcome mail is carried as a fixture fact, never as evidence.
-    expect(result.snapshot.entries.welcome!.identity).toBe("bound")
+    const welcome = result.snapshot.entries.welcome!
+    expect(welcome.identity).toBe("bound")
+    expect(Object.values(welcome.fields).map((f) => f!.provenance)).not.toContain("observed")
+    expect(welcome.fields.to!.provenance).toBe("materialized")
   })
 
   test("2'. upgrade, chained: the same scenario after the real sign-up", async () => {

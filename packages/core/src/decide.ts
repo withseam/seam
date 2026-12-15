@@ -29,7 +29,18 @@ import { storedRange } from "./rules.js"
 import type { EntryObservation, Verdict } from "./snapshot.js"
 import type { Filter, Record_, ResourceSpec } from "./store.js"
 import type { Random } from "./context.js"
-import { Instant, formatValue, toSeamValue, valueEquals, type SeamValue } from "./values.js"
+import {
+  Bytes,
+  Decimal,
+  Instant,
+  LocalDate,
+  LocalDateTime,
+  formatValue,
+  toSeamValue,
+  valueEquals,
+  type SeamObject,
+  type SeamValue,
+} from "./values.js"
 
 /**
  * Work one decision may spend searching branches before it is inconclusive:
@@ -178,10 +189,8 @@ export async function decide(env: DecideEnvironment, plan: Plan, now: Instant): 
     if (!index) {
       index = new Map()
       for (const entry of records.get(type)!) {
-        const key = Object.hasOwn(entry[1].record, field)
-          ? scalarKey(entry[1].record[field]!)
-          : undefined
-        if (key === undefined) continue
+        if (!Object.hasOwn(entry[1].record, field)) continue
+        const key = valueKey(entry[1].record[field]!)
         if (!index.has(key)) index.set(key, [])
         index.get(key)!.push(entry)
       }
@@ -196,7 +205,7 @@ export async function decide(env: DecideEnvironment, plan: Plan, now: Instant): 
       const item = records.get(type)!.get(pin.id)
       return item ? [[pin.id, item]] : []
     }
-    // The most selective index wins: a scalar literal, or `g = ref(t, f)`
+    // The most selective index wins: a literal, or `g = ref(t, f)`
     // with t's domain known (only records whose g is one of t's values can
     // be in a solution, which removes no solution).
     let best: [string, Bound][] | undefined
@@ -205,18 +214,16 @@ export async function decide(env: DecideEnvironment, plan: Plan, now: Instant): 
     }
     for (const [field, e] of v.free) {
       if (!(e instanceof Literal) || v.spec.secrets?.includes(field)) continue
-      const key = scalarKey(e.value)
-      if (key !== undefined) consider(indexOf(type, field).get(key) ?? [])
+      consider(indexOf(type, field).get(valueKey(e.value)) ?? [])
     }
     for (const [field, e] of v.linked) {
       // An empty target fails on its own; the referrer keeps its own candidates for diagnosis.
       if (!(e instanceof RefExpr) || !domains.get(e.entry)?.length) continue
       const keys = domains
         .get(e.entry)!
-        .map((r) => (Object.hasOwn(r.record, e.field) ? scalarKey(r.record[e.field]!) : ""))
-      if (keys.some((k) => k === undefined)) continue
+        .flatMap((r) => (Object.hasOwn(r.record, e.field) ? [valueKey(r.record[e.field]!)] : []))
       const index = indexOf(type, field)
-      consider([...new Set(keys)].flatMap((k) => index.get(k!) ?? []))
+      consider([...new Set(keys)].flatMap((k) => index.get(k) ?? []))
     }
     if (best) return best
     return records.get(type)!
@@ -230,9 +237,8 @@ export async function decide(env: DecideEnvironment, plan: Plan, now: Instant): 
   ): [string, Bound][] => {
     let candidates: Iterable<[string, Bound]> = records.get(type)!
     for (const [field, e] of [...where].sort(([a], [b]) => (a < b ? -1 : 1))) {
-      const key = e instanceof Literal ? scalarKey(e.value) : undefined
-      if (key === undefined || spec.secrets?.includes(field)) continue
-      candidates = indexOf(type, field).get(key) ?? []
+      if (!(e instanceof Literal) || spec.secrets?.includes(field)) continue
+      candidates = indexOf(type, field).get(valueKey(e.value)) ?? []
       break
     }
     return [...candidates].filter(
@@ -293,6 +299,10 @@ export async function decide(env: DecideEnvironment, plan: Plan, now: Instant): 
       missing: dead.missing,
     })
 
+  // A removal that did not happen disproves the contract, whatever the search would find.
+  if (removalFailures.length > 0)
+    return violated({ failedEntries: new Map(), failures: [], missing: new Map() })
+
   if (unresolvedEntries.size > 0 || scopes.some((s) => !s.where)) {
     return violated({
       failedEntries: new Map(
@@ -333,9 +343,10 @@ export async function decide(env: DecideEnvironment, plan: Plan, now: Instant): 
     )
   const keep = (key: string, field: string, allowed: readonly SeamValue[]) => {
     const before = domains.get(key)!
+    // By canonical key: equal values share a key, so nothing a solution uses is removed.
+    const keys = new Set(allowed.map(valueKey))
     const after = before.filter(
-      (r) =>
-        Object.hasOwn(r.record, field) && allowed.some((v) => valueEquals(v, r.record[field]!)),
+      (r) => Object.hasOwn(r.record, field) && keys.has(valueKey(r.record[field]!)),
     )
     domains.set(key, after)
     return after.length !== before.length
@@ -390,8 +401,7 @@ export async function decide(env: DecideEnvironment, plan: Plan, now: Instant): 
       refsOf(e).every(
         (ref) => !variables.has(ref.entry) || values.has(pairKey(ref.entry, ref.field)),
       )
-    const resolve = (e: Expr) =>
-      substitute(e, (ref) => values.get(pairKey(ref.entry, ref.field)) ?? KEEP)!
+    const resolve = (e: Expr) => substitute(e, (ref) => fixedOr(values, ref))!
     const dead: DeadEnd = { failedEntries: new Map(), failures: [], missing: new Map() }
     const decided: { key: string; id: string | null; resource?: Bounded }[] = []
     for (const type of typeKeys) {
@@ -487,10 +497,7 @@ export async function decide(env: DecideEnvironment, plan: Plan, now: Instant): 
     }
     const shownFields = (key: string) =>
       new Map(
-        [...vars.get(key)!.all].map(([f, e]) => [
-          f,
-          substitute(e, (ref) => values.get(pairKey(ref.entry, ref.field)) ?? KEEP)!,
-        ]),
+        [...vars.get(key)!.all].map(([f, e]) => [f, substitute(e, (ref) => fixedOr(values, ref))!]),
       )
     const { ok, dead } = evaluate(values, initial, shownFields)
     if (!ok) {
@@ -632,8 +639,6 @@ export async function decide(env: DecideEnvironment, plan: Plan, now: Instant): 
     })
   }
   if (solutions === 0) return violated(diagnose())
-  if (removalFailures.length > 0)
-    return violated({ failedEntries: new Map(), failures: [], missing: new Map() })
 
   const bound = new Map<string, Bound>()
   const ambiguous = new Set<string>()
@@ -675,6 +680,12 @@ async function checkRemovals(env: DecideEnvironment, plan: Plan): Promise<Failur
 
 const KEEP = Symbol("keep")
 
+/** The fixed value of a reference, `null` included, or KEEP when unfixed. */
+function fixedOr(values: ReadonlyMap<string, SeamValue>, ref: RefExpr): SeamValue | typeof KEEP {
+  const k = pairKey(ref.entry, ref.field)
+  return values.has(k) ? values.get(k)! : KEEP
+}
+
 /** Replaces references; `undefined` when a referenced value is missing. */
 function substitute(
   expr: Expr,
@@ -711,50 +722,48 @@ function union(filters: readonly Filter[]): Filter[] {
   if (filters.some((f) => Object.keys(f).length === 0)) return [{}]
   const seen = new Map<string, Filter>()
   for (const f of filters) {
-    const keys = Object.keys(f).sort()
-    const scalar = keys.map((k) => scalarKey(f[k]!))
-    // Only filters made of scalars have a canonical key; keep the rest as they are.
-    const id = scalar.every((k) => k !== undefined)
-      ? JSON.stringify([keys, scalar])
-      : `#${seen.size}`
+    const id = valueKey(f as SeamObject)
     if (!seen.has(id)) seen.set(id, f)
   }
   return [...seen.values()]
 }
 
 /**
- * A canonical key for scalar values, where equal values always render the
- * same; undefined for every other kind, which is never indexed.
+ * A canonical key: equal values (Seam equality) always have the same key, for
+ * every kind. Object keys are sorted. Only NaN shares a key with a value it
+ * is not equal to (itself); every use of the key re-checks or is a pruning.
  */
-function scalarKey(v: SeamValue): string | undefined {
-  if (v === null) return "null"
+export function valueKey(v: SeamValue): string {
+  if (v === null) return "z"
   switch (typeof v) {
     case "string":
-      return `s${v}`
+      return `s${JSON.stringify(v)}`
     case "number":
-      return Number.isNaN(v) ? undefined : `n${v}`
+      return `n${v}`
     case "boolean":
       return `b${v}`
     case "bigint":
       return `i${v}`
-    default:
-      return undefined
   }
+  if (v instanceof Bytes) return `y${v.toBase64()}`
+  if (v instanceof Decimal) return `d${v.canonical}`
+  if (v instanceof Instant) return `t${v.epochNanoseconds}`
+  if (v instanceof LocalDateTime) return `T${v.iso}`
+  if (v instanceof LocalDate) return `D${v.iso}`
+  if (Array.isArray(v)) return `[${JSON.stringify(v.map(valueKey))}`
+  const o = v as SeamObject
+  return `{${JSON.stringify(
+    Object.keys(o)
+      .sort()
+      .map((k) => [k, valueKey(o[k]!)]),
+  )}`
 }
 
-/** Distinct values: rendering buckets them, equality decides. */
+/** Distinct values in canonical order, so discovery order never matters. */
 function distinct(values: readonly SeamValue[]): SeamValue[] {
-  const buckets = new Map<string, SeamValue[]>()
-  const out: SeamValue[] = []
-  for (const v of values) {
-    const key = formatValue(v)
-    const bucket = buckets.get(key) ?? []
-    if (bucket.some((w) => valueEquals(v, w))) continue
-    bucket.push(v)
-    buckets.set(key, bucket)
-    out.push(v)
-  }
-  return out
+  const byKey = new Map<string, SeamValue>()
+  for (const v of values) if (!byKey.has(valueKey(v))) byKey.set(valueKey(v), v)
+  return [...byKey].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, v]) => v)
 }
 
 /**
