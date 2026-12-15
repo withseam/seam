@@ -120,11 +120,13 @@ export function bind(env: PlanEnvironment, manifest: Manifest): void {
       )
     }
     // The window gate compares instants; any other time type would make it vacuous.
-    const occurred = spec.kind === "event" ? spec.fields?.[spec.occurredAt!] : undefined
-    if (occurred && occurred.type !== "instant") {
-      throw new Error(
-        `[seam] ${used.store}.${used.resource}: occurredAt "${spec.occurredAt}" must be an instant, not ${occurred.type}`,
-      )
+    if (spec.kind === "event" && spec.fields) {
+      const occurred = spec.fields[spec.occurredAt!]
+      if (occurred?.type !== "instant") {
+        throw new Error(
+          `[seam] ${used.store}.${used.resource}: occurredAt "${spec.occurredAt}" must be an instant field, not ${occurred ? occurred.type : "undeclared"}`,
+        )
+      }
     }
     if (spec.secrets?.length && !env.stores[used.store]!.checkSecret) {
       throw new Error(

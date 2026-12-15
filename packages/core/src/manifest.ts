@@ -214,21 +214,39 @@ export class Manifest {
   }
 }
 
-/** A map that cannot change after construction: a published manifest never changes. */
-class FrozenMap<K, V> extends Map<K, V> {
+/**
+ * A read-only view: a published manifest never changes. The storage is
+ * private and the view is not a Map, so no Map method can reach it.
+ */
+class FrozenMap<K, V> implements ReadonlyMap<K, V> {
+  readonly #map: Map<K, V>
   constructor(entries: Iterable<readonly [K, V]>) {
-    super()
-    for (const [k, v] of entries) Map.prototype.set.call(this, k, v)
+    this.#map = new Map(entries)
     Object.freeze(this)
   }
-  override set(): never {
-    throw new TypeError("[seam] a published manifest never changes; use extend()")
+  get size() {
+    return this.#map.size
   }
-  override delete(): never {
-    throw new TypeError("[seam] a published manifest never changes; use extend()")
+  get(key: K) {
+    return this.#map.get(key)
   }
-  override clear(): never {
-    throw new TypeError("[seam] a published manifest never changes; use extend()")
+  has(key: K) {
+    return this.#map.has(key)
+  }
+  forEach(fn: (value: V, key: K, map: ReadonlyMap<K, V>) => void, thisArg?: unknown) {
+    this.#map.forEach((value, key) => fn.call(thisArg, value, key, this))
+  }
+  entries() {
+    return this.#map.entries()
+  }
+  keys() {
+    return this.#map.keys()
+  }
+  values() {
+    return this.#map.values()
+  }
+  [Symbol.iterator]() {
+    return this.#map[Symbol.iterator]()
   }
 }
 

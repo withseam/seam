@@ -794,19 +794,24 @@ export async function fetch(
     }
     found.set(located.id, { record, located })
   }
+  // Every event record must carry an instant, in setup's check too: without
+  // one, the window gate cannot place it, so it is refused, never dropped.
+  if (spec.kind === "event") {
+    for (const { record } of found.values()) {
+      if (!(record[spec.occurredAt!] instanceof Instant)) {
+        throw new Error(
+          `[seam] ${store}.${resource} returned an event without an instant in "${spec.occurredAt}"`,
+        )
+      }
+    }
+  }
   if (!plan.isEvent({ store, resource })) return found
   const window = plan.window!
   const precision = spec.precision?.[spec.occurredAt!]
   const start = storedRange(window.start, precision)[0]
   const end = storedRange(window.end, precision)[1]
   for (const [id, { record }] of [...found]) {
-    const at = record[spec.occurredAt!]
-    // Without an instant, the gate cannot place the event: refuse, never drop it.
-    if (!(at instanceof Instant)) {
-      throw new Error(
-        `[seam] ${store}.${resource} returned an event without an instant in "${spec.occurredAt}"`,
-      )
-    }
+    const at = record[spec.occurredAt!] as Instant
     const inWindow = at.compare(start) >= 0 && at.compare(end) <= 0
     // Store names are sandbox-wide, so location ids identify events for every instance.
     if (!inWindow || plan.excludedEvents.has(id)) found.delete(id)

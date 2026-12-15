@@ -168,8 +168,9 @@ function oneOf<const T extends string>(input: readonly T[]): Rule<T> {
 
 /**
  * A string matching a pattern, with `RegExp.test` semantics: the pattern may
- * match anywhere in the value, so anchor it (`/^…$/`) to constrain the whole
- * value. A regex defines no sampler, so the author gives the value setup
+ * match anywhere in the value. To constrain the whole value, anchor it
+ * (`/^…$/`) without the `m` flag (with `m`, `^` and `$` match at line
+ * breaks). The `g` and `y` flags are ignored, so `y` does not anchor. A regex defines no sampler, so the author gives the value setup
  * writes; it must match the pattern.
  */
 function matches(pattern: RegExp, options: { sample: string }): Rule<string> {

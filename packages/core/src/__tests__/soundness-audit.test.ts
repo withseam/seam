@@ -519,3 +519,76 @@ describe("events are history", () => {
     ).rejects.toThrow(/"mail" is an event: an event that happened cannot be changed/)
   })
 })
+
+describe("review of #100", () => {
+  const t = (x: string) => Instant.parse(`2026-06-01T${x}Z`)
+
+  test("setup refuses an event without an occurredAt instant, as verification does", async () => {
+    const missing = memoryStore({
+      mails: { key: ["id"], generated: ["id"], kind: "event", occurredAt: "at" },
+    })
+    await expect(
+      createSeam({ stores: { db: missing }, clock }).setup(
+        defineManifest("m", (m) =>
+          m.entry("mail", "db", "mails", { id: expr.generated(), to: "a" }),
+        ),
+      ),
+    ).rejects.toThrow(/returned an event without an instant in "at"/)
+    const local = memoryStore({
+      mails: { key: ["id"], generated: ["id"], kind: "event", occurredAt: "at" },
+    })
+    await expect(
+      createSeam({ stores: { db: local }, clock }).setup(
+        defineManifest("m", (m) =>
+          m.entry("mail", "db", "mails", {
+            id: expr.generated(),
+            to: "a",
+            at: new LocalDateTime("2026-06-01T10:00:00"),
+          }),
+        ),
+      ),
+    ).rejects.toThrow(/returned an event without an instant in "at"/)
+  })
+
+  test("an occurredAt the declared fields do not include is refused, even with no rows", async () => {
+    const db = memoryStore({
+      mails: {
+        key: ["id"],
+        generated: ["id"],
+        kind: "event",
+        occurredAt: "sentAt",
+        fields: {
+          id: { type: "number", nullable: false },
+          to: { type: "string", nullable: false },
+        },
+      },
+    })
+    const m = defineManifest("m", (s) => s.absent("db", "mails", { to: "a" }))
+    await expect(
+      createSeam({ stores: { db }, clock }).verify(m, {
+        window: { start: t("10:00:00"), end: t("10:00:01") },
+      }),
+    ).rejects.toThrow(/occurredAt "sentAt" must be an instant field, not undeclared/)
+  })
+
+  test("Map.prototype mutators cannot reach a published manifest's maps", async () => {
+    const db = memoryStore({ o: gen })
+    const seam = createSeam({ stores: { db }, clock, random: seededRandom(1) })
+    const m = defineManifest("m", (s) => {
+      s.entry("a", "db", "o", { id: expr.generated(), s: "paid" })
+      s.complete("db", "o", { s: "paid" })
+    })
+    for (const target of [
+      m.entries,
+      m.entries.get("a")!.fields,
+      m.removals,
+      m.constraints[0]!.where,
+    ]) {
+      expect(() => Map.prototype.delete.call(target as never, "a")).toThrow(TypeError)
+      expect(() => Map.prototype.clear.call(target as never)).toThrow(TypeError)
+      expect(() => Map.prototype.set.call(target as never, "x", 1)).toThrow(TypeError)
+    }
+    // The manifest still requires the entry: an empty store fails.
+    expect((await seam.verify(m)).passed).toBe(false)
+  })
+})
