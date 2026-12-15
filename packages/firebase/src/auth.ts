@@ -21,6 +21,12 @@ export interface FirebaseAuthOptions {
   readonly token?: string
   /** Any key works with the emulator. */
   readonly apiKey?: string
+  /**
+   * The most users one query is trusted to return (default 500). The
+   * production API caps a query at 500 and may report the capped count, so a
+   * listing that reaches the cap is refused instead of trusted.
+   */
+  readonly listingCap?: number
 }
 
 export interface FirebaseAuthStore extends StoreAdapter {
@@ -84,6 +90,12 @@ export function firebaseAuthStore(options: FirebaseAuthOptions): FirebaseAuthSto
       userInfo?: UserInfo[]
       recordsCount?: string
     }>(`${project}/accounts:query`, { returnUserInfo: true })
+    const cap = options.listingCap ?? 500
+    if (cap > 0 && userInfo.length >= cap) {
+      throw new Error(
+        `[seam-firebase] the user query returned ${userInfo.length} users, its cap (listingCap ${cap}): the listing may be truncated`,
+      )
+    }
     if (recordsCount !== undefined && Number(recordsCount) !== userInfo.length) {
       throw new Error(
         `[seam-firebase] the user query returned ${userInfo.length} of ${recordsCount} users; refusing an incomplete listing`,

@@ -2,6 +2,7 @@
  * Listing and secret-check fidelity probes for seam-firebase.
  */
 
+import { createServer } from "node:http"
 import { beforeEach, describe, expect, test } from "vitest"
 import { createSeam, defineManifest, expr } from "seam-core"
 import {
@@ -47,17 +48,40 @@ describe.skipIf(!firestoreUrl || !authUrl)("Firebase adapters audit", () => {
     expect(await docs.discover("many", [{}])).toHaveLength(650)
   }, 60_000)
 
-  test("guard: the user listing returns more than 500 users (emulator)", async () => {
+  test("a user listing that reaches its cap is refused; below it, it is read", async () => {
     const url = `${authUrl}/identitytoolkit.googleapis.com/v1/projects/${projectId}/accounts`
-    for (let i = 0; i < 520; i++) {
+    for (let i = 0; i < 6; i++) {
       await fetch(url, {
         method: "POST",
         headers: { "content-type": "application/json", authorization: "Bearer owner" },
         body: JSON.stringify({ email: `u${i}@example.test` }),
       })
     }
-    expect(await auth.discover("users", [{}])).toHaveLength(520)
-  }, 120_000)
+    const capped = firebaseAuthStore({ url: authUrl!, projectId, listingCap: 6 })
+    await expect(capped.discover("users", [{}])).rejects.toThrow(/may be truncated/)
+    const roomy = firebaseAuthStore({ url: authUrl!, projectId, listingCap: 7 })
+    expect(await roomy.discover("users", [{}])).toHaveLength(6)
+  })
+
+  test("a sign-in failure that is not a wrong password throws, never reads as a mismatch", async () => {
+    // A service that lists one user and answers every sign-in with a 503.
+    const fake = createServer((request, response) => {
+      if (request.url?.includes("accounts:query")) {
+        response.writeHead(200, { "content-type": "application/json" })
+        response.end(JSON.stringify({ userInfo: [{ localId: "u1", email: "a@example.test" }] }))
+      } else response.writeHead(503).end("unavailable")
+    })
+    await new Promise<void>((resolve) => fake.listen(0, "127.0.0.1", resolve))
+    const { port } = fake.address() as { port: number }
+    try {
+      const store = firebaseAuthStore({ url: `http://127.0.0.1:${port}`, projectId })
+      await expect(store.checkSecret!("users", { uid: "u1" }, "password", "pw")).rejects.toThrow(
+        /the password check failed: 503/,
+      )
+    } finally {
+      await new Promise((resolve) => fake.close(resolve))
+    }
+  })
 
   test("a disabled user's password cannot be checked: refused, never a mismatch", async () => {
     const seam = createSeam({ stores: { auth } })

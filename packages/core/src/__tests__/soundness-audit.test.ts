@@ -617,3 +617,24 @@ describe("a setup that fails midway", () => {
     expect(setupError.materialized.a!.location).toEqual({ id: 1 })
   })
 })
+
+describe("a setup whose own check cannot decide", () => {
+  test("keeps the receipt, with the store's refusal as the cause", async () => {
+    const db = memoryStore({ users: { key: ["id"], generated: ["id"], secrets: ["password"] } })
+    const refusing: StoreAdapter = {
+      ...db,
+      async checkSecret() {
+        throw new Error("the password of a disabled user cannot be checked")
+      },
+    }
+    const m = defineManifest("m", (s) =>
+      s.entry("u", "db", "users", { id: expr.generated(), name: "n", password: "pw" }),
+    )
+    const error = await createSeam({ stores: { db: refusing }, clock })
+      .setup(m)
+      .catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(SetupError)
+    expect(((error as SetupError).cause as Error).message).toMatch(/cannot be checked/)
+    expect(Object.keys((error as SetupError).materialized)).toEqual(["u"])
+  })
+})

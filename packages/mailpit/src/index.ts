@@ -12,7 +12,8 @@ export interface MailpitOptions {
   /** Messages per page when listing (default 500). Every page is read. */
   readonly pageSize?: number
   /**
-   * The mailbox capacity MailPit was started with (`--max`, default 500).
+   * The mailbox capacity MailPit was started with (`--max`, default 500; 0
+   * means unlimited).
    * Once the mailbox holds that many messages, older ones may have been
    * pruned, so a read is refused instead of trusted.
    */
@@ -96,7 +97,8 @@ export function mailpitStore(options: MailpitOptions): MailpitStore {
         messages_count: number
       }>(`/api/v1/messages?limit=${pageSize}&start=${start}`)
       // A full mailbox may have pruned the message a verification looks for.
-      if (total >= maxMessages) {
+      // 0 means unlimited, as MailPit's own --max 0.
+      if (maxMessages > 0 && total >= maxMessages) {
         throw new Error(
           `[seam-mailpit] the mailbox holds ${total} messages, its capacity (maxMessages ${maxMessages}): older messages may have been pruned; clear it between runs`,
         )

@@ -77,7 +77,13 @@ export function fromDriverValue(raw: unknown, column: SqlColumn, formats: TimeFo
 export function parseJson(text: string, path: string): SeamValue {
   const reviver = (_key: string, value: unknown, context?: { source?: string }) => {
     if (typeof value === "number" && context?.source !== undefined) {
-      if (decimalKey(context.source) !== decimalKey(String(value))) {
+      const source = context.source
+      // An integer numeral is compared exactly: a rounded double can print
+      // the same digits (1000000000000000100 holds ...128).
+      const lossy = /^-?\d+$/.test(source)
+        ? !Number.isFinite(value) || BigInt(source) !== BigInt(value)
+        : decimalKey(source) !== decimalKey(String(value))
+      if (lossy) {
         throw new Error(
           `[seam-sql] ${path}: the JSON number ${context.source} cannot be read without loss`,
         )

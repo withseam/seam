@@ -35,4 +35,11 @@ describe.skipIf(!url)("MailPit capacity", () => {
     await send("three")
     await expect(mail.discover("messages", [{}])).rejects.toThrow(/may have been pruned/)
   })
+
+  test("maxMessages 0 means unlimited, as MailPit's --max 0", async () => {
+    await send("one")
+    expect(
+      await mailpitStore({ url: url!, maxMessages: 0 }).discover("messages", [{}]),
+    ).toHaveLength(1)
+  })
 })

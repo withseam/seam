@@ -67,6 +67,19 @@ for (const database of databases) {
         await expect(seam.verify(m)).rejects.toThrow(/cannot be read without loss/)
       })
 
+      test("a JSON integer whose double prints the same digits is still refused", async () => {
+        const store = sqlStore({ dialect, tables: await dialect.introspect(["audit_json"]) })
+        await sql("DELETE FROM audit_json")
+        // 1000000000000000100 parses to a double holding ...128 that prints as ...100.
+        await sql("INSERT INTO audit_json (doc) VALUES (?)", ['{"n": 1000000000000000100}'])
+        await expect(store.discover("audit_json", [{}])).rejects.toThrow(
+          /cannot be read without loss/,
+        )
+        await sql("DELETE FROM audit_json")
+        await sql("INSERT INTO audit_json (doc) VALUES (?)", ['{"n": 9007199254740992, "m": 1.5}'])
+        expect(await store.discover("audit_json", [{}])).toHaveLength(1)
+      })
+
       const caseTable = () => ({
         name: "audit_case",
         primaryKey: ["id"],
