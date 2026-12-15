@@ -45,6 +45,19 @@ export interface ConformanceOptions {
   readonly timeout?: number
 }
 
+/** The adapter's members as own properties, bound to it (getters and methods included). */
+function forwarded(store: StoreAdapter): StoreAdapter {
+  return {
+    resources: store.resources,
+    materialize: (resource, values) => store.materialize(resource, values),
+    discover: (resource, filters) => store.discover(resource, filters),
+    ...(store.checkSecret && {
+      checkSecret: (resource, location, field, value) =>
+        store.checkSecret!(resource, location, field, value),
+    }),
+  }
+}
+
 type Decl = (s: ManifestBuilder) => void
 
 interface Generated {
@@ -307,7 +320,7 @@ export function conformanceSuite(
       await harness.reset()
       await harness.insert("kit_a", { label: "x" })
       const failing: StoreAdapter = {
-        ...harness.store,
+        ...forwarded(harness.store),
         discover: async () => {
           throw new Error("connection lost")
         },
@@ -317,20 +330,23 @@ export function conformanceSuite(
         clock: fixedClock(Instant.parse("2026-06-01T10:00:00Z")),
       })
       const s = manifestOf([(s) => s.absent("db", "kit_a", { label: "x" })])
-      let threw = false
+      let error: unknown
       try {
         await seam.verify(s)
-      } catch {
-        threw = true
+      } catch (e) {
+        error = e
       }
-      check(threw, "a failed read produced a verdict")
+      check(error !== undefined, "a failed read produced a verdict")
+      const chain = (e: unknown): boolean =>
+        e instanceof Error && (e.message.includes("connection lost") || chain(e.cause))
+      check(chain(error), `a failed read surfaced as an unrelated error: ${String(error)}`)
     })
 
     test("a resource returned twice changes nothing", async () => {
       await harness.reset()
       await harness.insert("kit_a", { label: "twin" })
       const doubled: StoreAdapter = {
-        ...harness.store,
+        ...forwarded(harness.store),
         discover: async (resource, filters) => {
           const rows = await harness.store.discover(resource, filters)
           return [...rows, ...rows]
