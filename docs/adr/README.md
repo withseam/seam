@@ -15,3 +15,4 @@ ADRs are not edited after acceptance; a later ADR supersedes an earlier one.
 | [0008](0008-repository-and-packages.md)        | Rename to Seam, no backward compatibility, packages split by dependency                   |
 | [0009](0009-manifest-naming.md)                | The declaration is a Manifest; state means real state                                     |
 | [0010](0010-verification-semantics.md)         | Live references, stable identity, exact fixtures, sandbox provenance, canonical locations |
+| [0012](0012-no-delta-verification.md)          | Every persistent entry is verified on every run (no delta)                                |

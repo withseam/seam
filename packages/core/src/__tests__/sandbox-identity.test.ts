@@ -29,9 +29,7 @@ describe("a sandbox owns its stores; sandboxes are identified by object", () => 
       sandbox: createSandbox({ name: "test", stores: { db } }),
     }).setup(root)
     const other = createSeam({ sandbox: createSandbox({ name: "test", stores: { db } }) })
-    await expect(other.verify(next, { precondition: fixture, depth: "delta" })).rejects.toThrow(
-      /another sandbox/,
-    )
+    await expect(other.verify(next, { precondition: fixture })).rejects.toThrow(/another sandbox/)
   })
 
   test("one adapter registered under two names is refused", () => {

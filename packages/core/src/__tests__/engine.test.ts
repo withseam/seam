@@ -122,7 +122,7 @@ describe("identity (ADR 0004)", () => {
         body: "hi",
       }),
     )
-    const step2 = await seam.verify(commented, { precondition: step1.snapshot, depth: "delta" })
+    const step2 = await seam.verify(commented, { precondition: step1.snapshot })
     expect(step2.passed).toBe(false)
     expect(kinds(step2)).toContain("ambiguous_identity")
   })
@@ -278,21 +278,20 @@ describe("observations and preconditions (ADR 0005)", () => {
     ).rejects.toThrow(/lineage/)
   })
 
-  test("delta from an ancestor verifies changes made by every layer since then", async () => {
+  test("from an ancestor, the changes of every layer since then are verified", async () => {
     const { db, seam } = world()
     const { root, leaf } = chain()
     const fixture = await seam.setup(root)
     // The app adds the comment but never moves the post to review.
     const post = db.all("posts")[0]!
     db.insert("comments", { post_id: post.id!, body: "ok" })
-    const result = await seam.verify(leaf, { precondition: fixture, depth: "delta" })
+    const result = await seam.verify(leaf, { precondition: fixture })
     expect(result.passed).toBe(false)
     expect(result.failures.map((f) => [f.path, f.kind])).toEqual([
       ["post.status", "cell_mismatch"],
       // The comment references the failed post: a failed entry is no observation.
       ["comment.post_id", "unresolved"],
     ])
-    expect(result.skipped).toEqual(["author"])
   })
 
   test("an inherited field compares against its observation; a newer layer wins", async () => {
@@ -309,7 +308,7 @@ describe("observations and preconditions (ADR 0005)", () => {
     expect(result.failures.map((f) => f.path)).toEqual(["author.token", "post.author_id"])
   })
 
-  test("a skipped entry's resource is reserved: a new entry cannot claim it", async () => {
+  test("a located entry keeps its resource: a new entry cannot claim it", async () => {
     const { seam } = world()
     const root = defineManifest("root", (s) =>
       s.entry("a", "db", "authors", { id: expr.generated(), name: "alice" }),
@@ -318,13 +317,14 @@ describe("observations and preconditions (ADR 0005)", () => {
       s.entry("b", "db", "authors", { id: expr.generated(), name: "alice" }),
     )
     const fixture = await seam.setup(root)
-    const result = await seam.verify(next, { precondition: fixture, depth: "delta" })
+    const result = await seam.verify(next, { precondition: fixture })
     expect(result.passed).toBe(false)
-    expect(result.skipped).toEqual(["a"])
-    expect(result.snapshot.entries.a).toEqual(fixture.entries.a) // carried unchanged
+    // a is pinned to its resource, so b has none of its own: they conflict,
+    // and an invalid component binds nothing (ADR 0010 §7).
+    expect(kinds(result)).toEqual(["identity_conflict"])
   })
 
-  test("an inherited entry the precondition did not locate is verified again under delta", async () => {
+  test("an inherited entry the precondition did not locate is verified again", async () => {
     const { db, seam } = world()
     db.insert("authors", { name: "alice" })
     db.insert("authors", { name: "alice" })
@@ -339,8 +339,8 @@ describe("observations and preconditions (ADR 0005)", () => {
     expect(step1.snapshot.entries.a!.outcome).toBe("unbound")
     db.insert("posts", { title: "t" })
     db.delete("authors", { id: 2 })
-    const step2 = await seam.verify(next, { precondition: step1.snapshot, depth: "delta" })
-    expect(step2.skipped).toEqual([])
+    // Two unbound entries, one resource left: the descendant cannot pass.
+    const step2 = await seam.verify(next, { precondition: step1.snapshot })
     expect(step2.passed).toBe(false)
   })
 

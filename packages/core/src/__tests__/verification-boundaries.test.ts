@@ -76,7 +76,7 @@ describe("a setup on another instance never interleaves with a verification (ADR
   })
 })
 
-describe("references under delta read the current state (ADR 0010 §1)", () => {
+describe("references read the current state (ADR 0010 §1)", () => {
   test("a new child referencing a skipped parent compares with the parent's current value", async () => {
     const db = memoryStore({ rows: { key: ["id"] } })
     const seam = createSeam({ stores: { db }, clock, random: seededRandom(1) })
@@ -92,10 +92,8 @@ describe("references under delta read the current state (ADR 0010 §1)", () => {
     // The application changes the parent (undeclared) and adds a child with the old value.
     db.update("rows", { id: 1 }, { code: "new" })
     db.insert("rows", { id: 2, code: "old" })
-    for (const depth of ["full", "delta"] as const) {
-      const result = await seam.verify(withChild, { precondition: before.snapshot, depth })
-      expect(result.passed, depth).toBe(false)
-    }
+    const result = await seam.verify(withChild, { precondition: before.snapshot })
+    expect(result.passed).toBe(false)
   })
 })
 
@@ -115,16 +113,9 @@ describe("only the reference leaves of a structure follow their source (ADR 0010
     const nonce = (db.all("rows").find((r) => r.id === 2)!.obj as { nonce: string }).nonce
     db.update("rows", { id: 1 }, { code: "new" })
     db.update("rows", { id: 2 }, { obj: { code: "new", nonce: nonce === "a" ? "b" : "a" } })
-    for (const depth of ["full", "delta"] as const) {
-      const result = await seam.verify(renamed, { precondition: fixture, depth })
-      expect(
-        result.failures.map((f) => f.path),
-        depth,
-      ).toEqual(["child.obj.nonce"])
-    }
+    const result = await seam.verify(renamed, { precondition: fixture })
+    expect(result.failures.map((f) => f.path)).toEqual(["child.obj.nonce"])
     db.update("rows", { id: 2 }, { obj: { code: "new", nonce } })
-    expect(
-      (await seam.verify(renamed, { precondition: fixture, depth: "delta" })).failures,
-    ).toEqual([])
+    expect((await seam.verify(renamed, { precondition: fixture })).failures).toEqual([])
   })
 })

@@ -46,12 +46,6 @@ export interface VerifyOptions {
   /** When the application ran. Required when a rule judges time or events are verified. */
   readonly window?: TimeWindow
   /**
-   * `full` verifies every entry. `delta` verifies the entries that a layer
-   * after the precondition added or changed, entries whose references reach
-   * them, and inherited entries the precondition did not locate.
-   */
-  readonly depth?: "full" | "delta"
-  /**
    * Explain failures field by field (default true). Explanation runs after
    * the decision and may query the stores again; it never changes the verdict.
    */
@@ -61,8 +55,8 @@ export interface VerifyOptions {
 export interface VerifyResult {
   readonly passed: boolean
   readonly failures: readonly Failure[]
-  /** Entries carried from the precondition without being verified. */
-  readonly skipped: readonly string[]
+  /** Inherited events carried from the precondition: events are history. */
+  readonly carried: readonly string[]
   readonly snapshot: Snapshot
 }
 
@@ -114,7 +108,7 @@ async function decide(env: RunEnvironment, plan: Plan, now: Instant): Promise<De
   const { manifest } = plan
   const carried = (key: string): EntryObservation | undefined =>
     own(plan.precondition?.entries, key)
-  const skipped = new Set(plan.skipped)
+  const carriedEvents = new Set(plan.carried)
   const ruleContext = (spec: ResourceSpec, field: string): RuleContext => ({
     now,
     random: env.random,
@@ -135,41 +129,17 @@ async function decide(env: RunEnvironment, plan: Plan, now: Instant): Promise<De
     bound.delete(key)
   }
 
-  // Skipped persistent entries that something references are read again at
-  // their location: references see the current state (ADR 0010 §1).
-  const refreshed = new Map<string, Record_ | undefined>()
-  for (const key of plan.refresh) {
-    const prior = carried(key)!
-    const entry = manifest.entries.get(key)!
-    const at = locate(entry.store, entry.resource, specOf(env, entry), prior.location!)
-    refreshed.set(
-      key,
-      (await fetch(env, plan, entry.store, entry.resource, [at.location])).get(at.id)?.record,
-    )
-  }
-
   /** References resolve through observations only, from a fixed view. */
   const resolve = (expr: Expr, path: string, from: View): Resolved => {
     if (expr instanceof RefExpr) {
       const inRun = from.bound.get(expr.entry)
+      // A carried event resolves through what its own run observed.
       const value = inRun
         ? own(inRun.record, expr.field)
-        : refreshed.has(expr.entry)
-          ? own(refreshed.get(expr.entry), expr.field)
-          : skipped.has(expr.entry)
-            ? own(carried(expr.entry)?.fields, expr.field)?.value
-            : undefined
+        : carriedEvents.has(expr.entry)
+          ? own(carried(expr.entry)?.fields, expr.field)?.value
+          : undefined
       if (value !== undefined) return { ok: true, expr: new Literal(value) }
-      if (refreshed.has(expr.entry) && refreshed.get(expr.entry) === undefined) {
-        return {
-          ok: false,
-          failure: failure(
-            path,
-            "unresolved",
-            `ref("${expr.entry}", "${expr.field}"): "${expr.entry}" no longer exists at its location`,
-          ),
-        }
-      }
       if (from.unbound.has(expr.entry)) {
         return {
           ok: false,
@@ -585,7 +555,6 @@ export async function verify(
     kind: "application",
     precondition: options.precondition,
     window: options.window,
-    depth: options.depth ?? "full",
   }
   const plan = makePlan(env, manifest, purpose)
   const id = runId()
@@ -595,7 +564,7 @@ export async function verify(
   // The snapshot: facts only.
   const entries = new Map<string, EntryObservation>()
   for (const entry of manifest.entries.values()) {
-    if (plan.skipped.includes(entry.key)) {
+    if (plan.carried.includes(entry.key)) {
       entries.set(entry.key, own(plan.precondition?.entries, entry.key)!)
       continue
     }
@@ -620,7 +589,7 @@ export async function verify(
   return Object.freeze({
     passed,
     failures: Object.freeze(failures),
-    skipped: Object.freeze([...plan.skipped].sort()),
+    carried: Object.freeze([...plan.carried].sort()),
     snapshot: freezeSnapshot({
       runId: id,
       passed,

@@ -74,8 +74,9 @@ Seam does **not** guarantee:
   set and leaves undeclared fields to the store's defaults, so a particular
   concrete fixture is not necessarily reachable by the application. Tighter
   contracts narrow the gap; they never close it for values the app generates.
-- **Re-verification of skipped entries.** Entries a policy skips (delta depth,
-  events verified in an earlier step) are reported as skipped, not as verified.
+- **Re-verification of past events.** An inherited event was verified by the
+  run that observed it. Later runs carry it and report it as carried, not as
+  verified again (ADR 0012).
 
 ## 4. Architecture overview
 
@@ -143,8 +144,8 @@ shape. Seam separates them by type (ADR 0001).
 A manifest is `parent + delta`. A delta can add entries, override fields of
 inherited entries, **remove** inherited entries, and add constraints (absence,
 complete scopes). The normalized IR keeps, for every field, the layer that
-wrote it. That origin drives the inheritance rule in §9 and delta-depth
-policies.
+wrote it. That origin drives the inheritance rule in §9 and decides which
+events are new in a run.
 
 `remove(entry)` turns an inherited entry into an absence constraint on its
 identity. Setup does not create the entry; verification requires that the
@@ -348,22 +349,16 @@ is an error. It is never silently omitted.
 - **References are live relations** (ADR 0010 §1). A field holding a
   reference is always checked against the referenced value in this run, never
   against a carried literal.
-  - A skipped persistent entry that something references is read again at its
-    location.
   - In an inherited structure, only the reference leaves are re-evaluated;
     their siblings keep the values the precondition observed.
 - A located persistent entry keeps its identity (ADR 0010 §2). When it is
   verified again, only the location the precondition observed can satisfy it.
   A look-alike the application inserted never passes as an update.
-- Delta depth (an explicit policy) verifies every **dirty** entry. An entry is
-  dirty when a new layer adds or changes it, or when it references a dirty
-  entry, transitively. Propagation is per entry, and it never reaches events,
-  which are history. An entry that is not dirty is skipped only when the
-  precondition located it. Its
-  location is then reserved, so no new entry can claim that resource, and
-  its snapshot entry is carried unchanged, with its original outcome and run.
-  An inherited entry the precondition did not locate (unbound) is verified
-  again even under delta depth.
+- **Every persistent entry is verified on every run** (ADR 0012). There is no
+  delta depth. An event is verified only by the run whose new layers add or
+  change it. An inherited event is carried unchanged, with its original
+  outcome and run, and its location is reserved so that no new entry can
+  claim it.
 
 **Removals.** A removal newer than the precondition is checked at the location
 the precondition observed. When no precondition located the entry, the
@@ -379,8 +374,8 @@ removal cannot be checked, and verification refuses it instead of passing.
 
 A sibling's snapshot is rejected: it may hold observations of a contract the
 verified manifest does not inherit. When the precondition's manifest is an ancestor
-further up than the parent, the intermediate layers are new layers, so their
-changes are verified under every depth.
+further up than the parent, the intermediate layers are new layers; their
+events are verified in this run.
 
 ## 10. Observations and snapshots
 
@@ -407,9 +402,8 @@ interface EntryObservation {
 - Failed entries carry their outcome and no field values.
 - Unbound entries carry no values for unidentified fields. An unbound value is
   the absence of an observation, distinct from a literal `null`.
-- An entry skipped by a policy keeps its earlier outcome and `run`. The run's
-  report lists it as skipped. Skipping is never an outcome of its own, so a
-  later run can always tell a skipped verified entry from an unbound one.
+- A carried event keeps its earlier outcome and `run`. The run's report lists
+  it as carried. Carrying is never an outcome of its own.
 - `verify(manifest, { precondition })` validates the precondition (§9). A failed
   run's snapshot is returned for diagnosis, but it is never accepted as a
   precondition. Refs to unbound entries fail explicitly in any later run.
@@ -448,7 +442,7 @@ interface StoreAdapter<Types extends ResourceTypes> {
   that the application produced the event.
 
   An inherited event happened in an earlier run, so it is carried and
-  never verified again, whatever the depth. An inherited event that no
+  never verified again. An inherited event that no
   precondition located is refused. Verifying events always needs a window.
   Events cannot be removed. Queues and pub/sub fit the same model: a
   message with a publish time, verified inside the window.
