@@ -24,7 +24,7 @@ export type AssignmentResult =
       /** Entries every valid assignment maps to the same resource. */
       readonly bound: ReadonlyMap<string, string>
       /** Entries with more than one possible resource. */
-      readonly unbound: readonly string[]
+      readonly ambiguous: readonly string[]
     }
   | {
       readonly valid: false
@@ -126,12 +126,12 @@ export function solveAssignment(problem: AssignmentProblem): AssignmentResult {
   }
   const movable = movableEntries(problem, witness.matching)
   const bound = new Map<string, string>()
-  const unbound: string[] = []
+  const ambiguous: string[] = []
   for (const [entry, resource] of [...witness.matching].sort(([a], [b]) => (a < b ? -1 : 1))) {
-    if (movable.has(entry)) unbound.push(entry)
+    if (movable.has(entry)) ambiguous.push(entry)
     else bound.set(entry, resource)
   }
-  return { valid: true, bound, unbound }
+  return { valid: true, bound, ambiguous }
 }
 
 /**

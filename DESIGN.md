@@ -464,7 +464,7 @@ find it.
 
 Both evaluate the same IR. Their consistency is a tested property.
 
-**Setup** (per stratum, in order):
+**Setup** (in dependency order: an entry after everything it references):
 
 1. Evaluate expressions. Rules are sampled with the run context, references
    resolve through observations that setup materialized, literals stay as they
@@ -699,13 +699,23 @@ An instance belongs to a **sandbox**, created with `createSandbox({ name, stores
 
 ## 14. Failures
 
-A failure is structured: `{ path, kind, message, expected?, actual?, hint? }`.
-Kinds include `cell_mismatch`, `missing`, `unexpected` (a resource in a complete
-scope or an absence constraint), `unpairable`, `identity_conflict`,
-`unresolved`, `inconclusive` (the search budget ran out), `unsupported` (a capability or rule) and
-`store` (I/O). A configuration error (a missing test window, an unsupported
-rule for a field, a missing capability) is thrown when the manifest is bound or
-the run starts, before any I/O, so it never depends on live state.
+A failure is structured: `{ path, kind, message }`. The kinds are:
+
+- `cell_mismatch`: a field holds a value outside its expression;
+- `missing`: no resource satisfies an entry;
+- `unexpected`: a resource in a complete scope that no entry accounts for, a
+  resource matching an absence constraint, or a removed resource that still
+  exists;
+- `identity_conflict`: entries that cannot each have their own resource;
+- `unresolved`: a reference to a failed entry, or to a value no observation
+  holds;
+- `inconclusive`: the search budget ran out.
+
+Failures are diagnosis: the verdict is decided first, and an explanation
+never changes it. A configuration error (a missing test window, an
+unsupported rule for a field, a missing capability, an adapter returning an
+event without an instant) is thrown instead, never reported as a passing or
+failing verification.
 
 ## 15. Packages
 

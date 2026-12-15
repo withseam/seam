@@ -1,7 +1,7 @@
 /**
  * Manifests and their composition (DESIGN.md §5). A manifest is its parent plus a
- * delta. Every field and constraint remembers the layer that wrote it, which
- * drives precondition inheritance and delta verification (§9).
+ * new layer. Every field and constraint remembers the layer that wrote it,
+ * which decides what a `before` snapshot carries and pins (§9).
  */
 
 import { Expr, GeneratedExpr, refsOf, toExpr } from "./expr.js"

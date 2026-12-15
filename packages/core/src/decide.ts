@@ -248,7 +248,7 @@ export async function decide(env: DecideEnvironment, plan: Plan, now: Instant): 
   const domains = new Map<string, Bounded[]>()
   const secretMismatch = new Map<string, Set<string>>()
   // In dependency order, so a referenced entry's domain is known first.
-  const ordered = plan.strata.flat().filter((e) => vars.has(e.key))
+  const ordered = plan.order.filter((e) => vars.has(e.key))
   for (const [key, v] of ordered.map((e) => [e.key, vars.get(e.key)!] as const)) {
     const pin = plan.pins.get(key)
     const domain: Bounded[] = []
@@ -469,7 +469,7 @@ export async function decide(env: DecideEnvironment, plan: Plan, now: Instant): 
         )
       }
       for (const [key, id] of d.bound) decided.push({ key, id, resource: byId.get(id)! })
-      for (const key of d.unbound) decided.push({ key, id: null })
+      for (const key of d.ambiguous) decided.push({ key, id: null })
     }
     for (const s of scopes) {
       if (s.c.kind !== "absent" || ![...s.where!.values()].every(fixed)) continue

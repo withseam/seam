@@ -130,7 +130,7 @@ describe("identity (ADR 0004)", () => {
     expect(step2.snapshot.verdict).toBe("violated")
   })
 
-  test("injectivity holds across strata: three entries never pass against two resources", async () => {
+  test("injectivity holds across references: three entries never pass against two resources", async () => {
     const { db, seam } = world()
     const author = db.insert("authors", { name: "alice" })
     db.insert("posts", { author_id: author.id!, title: "t" })

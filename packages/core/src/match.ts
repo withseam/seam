@@ -92,7 +92,7 @@ export interface TypeProblem {
 
 export interface TypeDecision {
   readonly bound: ReadonlyMap<string, string>
-  readonly unbound: readonly string[]
+  readonly ambiguous: readonly string[]
   /** Entries no candidate satisfies. */
   readonly missing: readonly string[]
   /** Entries in components that have no valid assignment because of entries. */
@@ -150,7 +150,7 @@ export function decideType(problem: TypeProblem): TypeDecision {
   for (const r of problem.required) component(find(`r:${r}`)).required.add(r)
 
   const bound = new Map<string, string>()
-  const unbound: string[] = []
+  const ambiguous: string[] = []
   const conflicting: string[][] = []
   const incomplete: { entries: string[]; required: string[] }[] = []
   for (const c of [...components.values()]) {
@@ -162,7 +162,7 @@ export function decideType(problem: TypeProblem): TypeDecision {
       continue
     }
     for (const [entry, r] of result.bound) bound.set(entry, r)
-    unbound.push(...result.unbound)
+    ambiguous.push(...result.ambiguous)
   }
-  return { bound, unbound: unbound.sort(), missing, conflicting, incomplete }
+  return { bound, ambiguous: ambiguous.sort(), missing, conflicting, incomplete }
 }
