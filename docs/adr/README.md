@@ -19,3 +19,4 @@ ADRs are not edited after acceptance; a later ADR supersedes an earlier one.
 | [0012](0012-no-delta-verification.md)          | Every persistent entry is verified on every run (no delta)                                |
 | [0013](0013-carried-observations.md)           | Inherited observations carry until a change is declared                                   |
 | [0014](0014-terminology.md)                    | Standard concepts in the design docs; `before` replaces the `precondition` option         |
+| [0015](0015-verification-coverage.md)          | Verification coverage: what a run checked, from the decision, without values              |

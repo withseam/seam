@@ -583,7 +583,12 @@ type EntryObservation =
   lists it as carried.
 - An entry bound in a later run is not bound retroactively: only an identity
   bound in the `before` snapshot is a pin.
-- Snapshots are immutable values. Run-local mutable state lives in the run
+- Snapshots are immutable values. Secret fields never become observations,
+  whatever a store returns.
+- `VerifyResult.coverage` (ADR 0015) states what a run checked: identities
+  common to every solution, pins, how each field was checked, scopes,
+  removals and the resource types read. It is derived from the decision, holds
+  no values, and never changes the verdict. Run-local mutable state lives in the run
   context and never in the definition.
 
 ## 11. Adapter protocol

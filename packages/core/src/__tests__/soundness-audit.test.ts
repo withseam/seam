@@ -638,3 +638,21 @@ describe("a setup whose own check cannot decide", () => {
     expect(Object.keys((error as SetupError).materialized)).toEqual(["u"])
   })
 })
+
+describe("secrets never become observations", () => {
+  test("even when the store returns a secret field, no snapshot holds it", async () => {
+    // The memory store returns everything it stores, the secret included.
+    const db = memoryStore({ users: { key: ["id"], generated: ["id"], secrets: ["password"] } })
+    const store: StoreAdapter = { ...db, checkSecret: async () => true }
+    const seam = createSeam({ stores: { db: store }, clock })
+    const m = defineManifest("m", (s) =>
+      s.entry("u", "db", "users", { id: expr.generated(), name: "n", password: "hunter2" }),
+    )
+    const fixture = await seam.setup(m)
+    const verified = await seam.verify(m)
+    for (const snapshot of [fixture, verified.snapshot]) {
+      expect(snapshot.entries.u!.fields).not.toHaveProperty("password")
+      expect(JSON.stringify(snapshot.entries)).not.toContain("hunter2")
+    }
+  })
+})

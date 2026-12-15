@@ -72,6 +72,8 @@ export interface MissingContext {
 
 export interface Decision {
   readonly verdict: Verdict
+  /** Where the budget ran out, when inconclusive. */
+  readonly inconclusivePhase?: "witness" | "identity"
   /** The backbone, when the verdict is satisfied. */
   readonly bound: ReadonlyMap<string, Bound>
   readonly ambiguous: ReadonlySet<string>
@@ -94,7 +96,13 @@ interface DeadEnd {
 
 const pairKey = (entry: string, field: string) => JSON.stringify([entry, field])
 
-export async function decide(env: DecideEnvironment, plan: Plan, now: Instant): Promise<Decision> {
+export async function decide(
+  env: DecideEnvironment,
+  plan: Plan,
+  now: Instant,
+  /** Internal: tests pass a small budget; callers use the default. */
+  budget: number = SEARCH_BUDGET,
+): Promise<Decision> {
   const { manifest } = plan
   const entries = plan.toVerify
   const variables = new Set(entries.map((e) => e.key))
@@ -579,7 +587,7 @@ export async function decide(env: DecideEnvironment, plan: Plan, now: Instant): 
   const search = (forbid?: { key: string; id: string }): Leaf | undefined => {
     const values = new Map(fixedValues)
     const walk = (i: number): Leaf | undefined => {
-      if (order.length > 0 && (spent += cost) > SEARCH_BUDGET) {
+      if (order.length > 0 && (spent += cost) > budget) {
         exhausted = true
         return undefined
       }
@@ -622,6 +630,7 @@ export async function decide(env: DecideEnvironment, plan: Plan, now: Instant): 
   if (exhausted) {
     return Object.freeze({
       verdict: "inconclusive" as const,
+      inconclusivePhase: solutions > 0 ? ("identity" as const) : ("witness" as const),
       bound: new Map(),
       ambiguous: new Set<string>(),
       failedEntries: new Map(),

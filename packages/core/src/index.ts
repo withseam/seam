@@ -27,6 +27,7 @@ export { memoryStore, type MemoryStore } from "./memory-store.js"
 export { createSandbox, type Sandbox, type SandboxOptions } from "./sandbox.js"
 export { createSeam, type Seam, type SeamOptions } from "./seam.js"
 export { SetupError, type VerifyOptions, type VerifyResult } from "./engine.js"
+export type { Coverage, EntryCoverage, FieldCoverage, ScopeCoverage } from "./coverage.js"
 
 import { RuleExpr } from "./expr.js"
 import { rules } from "./rules.js"
