@@ -203,12 +203,55 @@ export class Manifest {
       name,
       [...parentLayers, name],
       [...parentAncestry, `manifest-${crypto.randomUUID()}`],
-      entries,
-      removals,
-      Object.freeze(constraints),
+      new FrozenMap([...entries].map(([k, e]) => [k, sealEntry(e)] as const)),
+      new FrozenMap(
+        [...removals].map(
+          ([k, r]) => [k, Object.freeze({ ...r, entry: sealEntry(r.entry) })] as const,
+        ),
+      ),
+      Object.freeze(constraints.map((c) => Object.freeze({ ...c, where: new FrozenMap(c.where) }))),
     )
   }
 }
+
+/**
+ * A read-only view: a published manifest never changes. The storage is
+ * private and the view is not a Map, so no Map method can reach it.
+ */
+class FrozenMap<K, V> implements ReadonlyMap<K, V> {
+  readonly #map: Map<K, V>
+  constructor(entries: Iterable<readonly [K, V]>) {
+    this.#map = new Map(entries)
+    Object.freeze(this)
+  }
+  get size() {
+    return this.#map.size
+  }
+  get(key: K) {
+    return this.#map.get(key)
+  }
+  has(key: K) {
+    return this.#map.has(key)
+  }
+  forEach(fn: (value: V, key: K, map: ReadonlyMap<K, V>) => void, thisArg?: unknown) {
+    this.#map.forEach((value, key) => fn.call(thisArg, value, key, this))
+  }
+  entries() {
+    return this.#map.entries()
+  }
+  keys() {
+    return this.#map.keys()
+  }
+  values() {
+    return this.#map.values()
+  }
+  [Symbol.iterator]() {
+    return this.#map[Symbol.iterator]()
+  }
+}
+
+const sealEntry = (entry: EntryDef): EntryDef =>
+  Object.freeze({ ...entry, fields: new FrozenMap(entry.fields) })
 
 function checkRefs(expr: Expr, entries: ReadonlyMap<string, EntryDef>, where: string): void {
   for (const ref of refsOf(expr)) {

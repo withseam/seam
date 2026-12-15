@@ -20,7 +20,7 @@ import {
 import { locate, type Located } from "./location.js"
 import type { ConstraintDef, EntryDef, Manifest, RemovalDef } from "./manifest.js"
 import type { SandboxLedger } from "./sandbox.js"
-import type { EntryObservation, Snapshot } from "./snapshot.js"
+import { isIssued, type EntryObservation, type Snapshot } from "./snapshot.js"
 import type { Record_, ResourceSpec, StoreAdapter } from "./store.js"
 import { valueKind, type Instant, type SeamObject, type SeamValue } from "./values.js"
 
@@ -118,6 +118,15 @@ export function bind(env: PlanEnvironment, manifest: Manifest): void {
       throw new Error(
         `[seam] ${used.store}.${used.resource} is an event type without an occurredAt field`,
       )
+    }
+    // The window gate compares instants; any other time type would make it vacuous.
+    if (spec.kind === "event" && spec.fields) {
+      const occurred = spec.fields[spec.occurredAt!]
+      if (occurred?.type !== "instant") {
+        throw new Error(
+          `[seam] ${used.store}.${used.resource}: occurredAt "${spec.occurredAt}" must be an instant field, not ${occurred ? occurred.type : "undeclared"}`,
+        )
+      }
     }
     if (spec.secrets?.length && !env.stores[used.store]!.checkSecret) {
       throw new Error(
@@ -324,6 +333,8 @@ export function makePlan(env: PlanEnvironment, manifest: Manifest, purpose: Purp
   const { precondition, window } = purpose
   let preconditionLayer = -1
   if (precondition) {
+    if (!isIssued(precondition))
+      throw new Error(`[seam] the before snapshot is not a snapshot Seam returned`)
     if (precondition.verdict !== "satisfied")
       throw new Error(`[seam] the before snapshot comes from a run that was not satisfied`)
     if (precondition.sandboxId !== env.sandboxId) {
@@ -350,6 +361,12 @@ export function makePlan(env: PlanEnvironment, manifest: Manifest, purpose: Purp
   // inherited event happened in an earlier run and is carried.
   const isNew = (entry: EntryDef) => entry.touched.some((layer) => layer > preconditionLayer)
   for (const entry of all) {
+    const inherited = entry.touched.some((layer) => layer <= preconditionLayer)
+    if (isEventType(entry) && inherited && isNew(entry)) {
+      throw new Error(
+        `[seam] "${entry.key}" is an event: an event that happened cannot be changed in "${manifest.name}"`,
+      )
+    }
     if (isEventType(entry) && !isNew(entry) && !located(entry.key)) {
       throw new Error(
         `[seam] event "${entry.key}" is inherited, but no before snapshot observed it; verify the manifest that adds it first`,

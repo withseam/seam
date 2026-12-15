@@ -62,6 +62,13 @@ export interface Snapshot {
   readonly entries: Readonly<Record<string, EntryObservation>>
 }
 
+/** Snapshots this process returned: only these are accepted as `before`. */
+const issued = new WeakSet<Snapshot>()
+
+export function isIssued(snapshot: Snapshot): boolean {
+  return issued.has(snapshot)
+}
+
 export function freezeSnapshot(snapshot: Snapshot): Snapshot {
   for (const entry of Object.values(snapshot.entries)) {
     for (const field of Object.values(entry.fields)) Object.freeze(field)
@@ -70,5 +77,6 @@ export function freezeSnapshot(snapshot: Snapshot): Snapshot {
     Object.freeze(entry)
   }
   Object.freeze(snapshot.entries)
+  issued.add(snapshot)
   return Object.freeze(snapshot)
 }

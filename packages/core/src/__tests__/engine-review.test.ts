@@ -77,7 +77,7 @@ describe("setup is checked against what it wrote", () => {
         manifest.extend("next", () => {}),
         { before: error.materialized as unknown as Snapshot },
       ),
-    ).rejects.toThrow(/not satisfied/)
+    ).rejects.toThrow(/not a snapshot Seam returned/)
   })
 
   test("a pattern rule needs a sample that setup can write", () => {

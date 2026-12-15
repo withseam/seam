@@ -239,8 +239,8 @@ function eventCounts(plan: Plan, spec: ReturnType<typeof specOf>, r: Resource): 
   const window = plan.window!
   const precision = spec.precision?.[spec.occurredAt!]
   const at = r.record[spec.occurredAt!]
+  if (!(at instanceof Instant)) throw new Error("[oracle] an event without an occurredAt instant")
   return (
-    at instanceof Instant &&
     at.compare(storedRange(window.start, precision)[0]) >= 0 &&
     at.compare(storedRange(window.end, precision)[1]) <= 0 &&
     !plan.excludedEvents.has(r.id)
