@@ -38,9 +38,15 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Record what is measured
+        shell: bash
+        env:
+          REQUESTED_FILES: ${{ inputs.files }}
         run: |
           mkdir -p reports/mutation
-          files="${{ inputs.files }}"
+          files="$REQUESTED_FILES"
+          for f in $files; do
+            [[ "$f" =~ ^packages/core/src/[A-Za-z0-9_-]+\.ts$ && -f "$f" ]] || { echo "not a core source file: $f"; exit 1; }
+          done
           [ -z "$files" ] && files="$(ls packages/core/src/*.ts | tr '\n' ' ')"
           echo "FILES=$files" >> "$GITHUB_ENV"
           jq -n --arg commit "$GITHUB_SHA" --arg files "$files" --arg started "$(date -u +%FT%TZ)" \
@@ -49,6 +55,7 @@ jobs:
             > reports/mutation/meta.json
       - name: Run StrykerJS, one file at a time
         id: run
+        shell: bash # pipefail: tee must not hide a failed run
         run: scripts/mutation.sh $FILES | tee reports/mutation/summary.txt
         continue-on-error: true
       - name: Fetch the previous run's reports
@@ -58,6 +65,7 @@ jobs:
           previous=$(gh run list --workflow mutation.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
           if [ -n "$previous" ]; then gh run download "$previous" --name mutation-reports --dir previous || true; fi
       - name: Compare with the previous run
+        shell: bash
         run: node scripts/mutation-compare.mjs previous reports/mutation | tee reports/mutation/comparison.md >> "$GITHUB_STEP_SUMMARY"
       - name: Keep the reports, even after a failure
         if: always()
