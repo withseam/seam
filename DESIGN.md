@@ -23,6 +23,21 @@ Seam is **not** an ORM, a test runner, an environment provisioner, a data
 generator or a mock server. It complements Testcontainers, Playwright, Vitest,
 ORMs, emulators and mock servers. The core depends on none of them.
 
+### Design principles
+
+Missing an anomaly that should fail a test is the most serious failure Seam can have.
+
+- **A test that fails on correct application behaviour** gets investigated. If the change was intended, the developer updates the manifest.
+- **A test that passes despite an anomaly** gives no reason to look at all.
+
+The two are not symmetric, and Seam treats them accordingly. Seam uses the concrete persistent layer (a database, a bucket, a mailbox) as its oracle, and manifest authors are expected to look into the application's internals and data structures.
+
+1. **Soundness first.** Verification soundness takes priority over convenience and performance.
+2. **No evidence, no pass.** When the evidence a verification needs is missing, it does not pass.
+3. **Simplifying never hides violations.** A simplification must not make Seam silently accept a contract violation it used to detect.
+4. **Declaring intended changes is the author's job.** Authors may study the implementation and declare the state changes they intend, for example that a scenario updates `updated_at`.
+5. **Correct manifests must not fail for engine reasons.** A correct manifest must not fail because of evaluation order or algorithmic limits. Those failures are engine bugs and are fixed.
+
 ## 2. Vocabulary
 
 | Term               | Meaning                                                                                                                                                                                                            |
@@ -342,10 +357,17 @@ is an error. It is never silently omitted.
   and including the verified manifest. Without a precondition, every layer is
   new.
 - A field written by a new layer is checked against its expression.
-- A field written at or above the precondition's manifest is checked against the
-  precondition's observation of it when there is one, and otherwise against
-  its expression. A new layer always wins, so an old observation can never
-  hide a newer expectation.
+- **Observed values carry** (ADR 0010 §1, ADR 0013). An inherited field that
+  the precondition observed keeps that value unless a new layer explicitly
+  declares a change. This holds for literals, rules (time-dependent ones
+  included), custom rules and `generated()` alike. Without an observation, a
+  field is checked against its expression; an unobserved value is never
+  treated as known. A new layer always wins: a field declared or updated by a
+  new layer is evaluated in this run's context.
+  - `generated()` means the first value cannot be predicted. It does not mean
+    the value may change freely afterwards. A column the store updates by
+    itself (`updated_at`) changes only where the manifest declares it again,
+    for example `update("order", { status: "paid", updated_at: expr.generated() })`.
 - **References are live relations** (ADR 0010 §1). A field holding a
   reference is always checked against the referenced value in this run, never
   against a carried literal.
