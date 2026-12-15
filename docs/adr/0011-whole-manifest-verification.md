@@ -40,7 +40,7 @@ It states them as a constraint satisfaction problem (CSP) and uses the standard 
 **Constraints.**
 
 1. **All-different:** distinct entries of one resource type take distinct resources.
-2. **Reference equality:** a reference `ref(t, f)` at path p of e (a field, or a leaf inside an `object` or `array` in a field) is the constraint `σ(e).p = σ(t).f`. The other leaves at p's siblings keep their own expressions. A reference is a relation, not a value resolved in an order (ADR 0014).
+2. **Reference equality:** a reference `ref(t, f)` at path p of e (a field, or a leaf inside an `object` or `array` in a field) is the constraint `σ(e).p = σ(t).f`. The structure around p still holds as declared: object keys and array lengths must match, and the other leaves keep their own expressions. A reference is a relation, not a value resolved in an order (ADR 0014).
 3. **Completeness:** for every complete scope, every resource that satisfies its predicate under σ is in the image of σ, or is reserved.
 4. **Absence:** for every absence constraint, no resource satisfies its predicate under σ.
 5. **Removal:** for every removal newer than the `before` snapshot, no resource exists at the location that snapshot bound. A removal does not depend on σ, but it is part of the contract: if it fails, no assignment is a solution.
@@ -127,7 +127,7 @@ interface Snapshot {
 
 type EntryObservation =
   | { identity: "bound"; location: Record_; run: string; store: string; resource: string; fields: … }
-  | { identity: "ambiguous"; run: string; store: string; resource: string; location?: undefined; fields: {} } // always empty
+  | { identity: "ambiguous"; run: string; store: string; resource: string; location?: undefined; fields: Readonly<Record<string, never>> } // always empty
 ```
 
 - **Setup's snapshot** is the fixture check's verdict, with every entry bound at the location setup wrote. Its fields have provenance `materialized`. That provenance, not an outcome, is how later runs recognise setup-created events.
