@@ -30,13 +30,81 @@ Missing an anomaly that should fail a test is the most serious failure Seam can 
 - **A test that fails on correct application behaviour** gets investigated. If the change was intended, the developer updates the manifest.
 - **A test that passes despite an anomaly** gives no reason to look at all.
 
-The two are not symmetric, and Seam treats them accordingly. Seam uses the concrete persistent layer (a database, a bucket, a mailbox) as its oracle, and manifest authors are expected to look into the application's internals and data structures.
+The two are not symmetric, and Seam treats them accordingly. Seam checks the concrete state the application leaves behind (a database, a bucket, a mailbox) against the manifest, which is the oracle. Manifest authors are expected to look into the application's internals and data structures.
 
 1. **Soundness first.** Verification soundness takes priority over convenience and performance.
 2. **No evidence, no pass.** When the evidence a verification needs is missing, it does not pass.
 3. **Simplifying never hides violations.** A simplification must not make Seam silently accept a contract violation it used to detect.
 4. **Declaring intended changes is the author's job.** Authors may study the implementation and declare the state changes they intend, for example that a scenario updates `updated_at`.
 5. **Correct manifests must not fail for engine reasons.** A correct manifest must not fail because of evaluation order or algorithmic limits. Those failures are engine bugs and are fixed.
+
+### Scope: state contracts across an application
+
+Seam declares the conditions a business flow must leave behind across the
+states an application consists of, and makes those states both constructible
+and checkable. A database is the most structured and controllable of them,
+so it is the centre, but not the boundary. Over time the same framework is
+meant to cover relational and document databases, object storage, caches,
+authentication, sessions, browser storage, client-side application state,
+mail, message queues and external API mocks.
+
+They need not share one semantics. Persistent state, events, mock
+configuration and runtime state stay distinct kinds, and each adapter states
+what it can observe, what it can construct and what it can guarantee
+(ADR 0006).
+
+### Reuse models, keep the oracle independent
+
+Applications already carry machine-readable models: database and ORM schemas,
+TypeScript types, validation and API schemas, authorization policies and
+client-side state. Seam reuses them wherever it can (adapters introspect
+schemas, field types come from the store) so that a manifest only adds the
+concrete state a business flow must reach. The aim is to stop maintaining the
+same knowledge in several places: the data structure under test, fixtures,
+factories, assertions and the expected states of a test model.
+
+Two limits apply:
+
+- A data model does not capture the whole domain, and a manifest is not a
+  complete state-transition model. Business decisions, operations, transition
+  conditions and authorization belong to the models and tools built for them;
+  Seam composes with them.
+- **Structure may be reused; expectations may not be copied.** Types,
+  structure, relations and constraints can come from the application. The
+  implementation under test and the data it produced must never become the
+  expected values unconditionally: a bug would then be accepted as the
+  specification. The manifest is the oracle, and the store is what Seam
+  observes.
+
+Expectations differ by where they come from: observed data, values inferred
+from the implementation, values from an independent specification, and values
+a person confirmed. Where an observation came from (its provenance, §10) and
+why an expectation is right are separate questions. Seam records the first;
+recording the second, for example for AI-assisted authoring, is future work
+and adds nothing to snapshots now.
+
+### Four separate properties
+
+| Property            | Meaning                                                  |
+| ------------------- | -------------------------------------------------------- |
+| **Expressiveness**  | The properties worth checking can be declared.           |
+| **Observability**   | The state they concern can be read from the real system. |
+| **Controllability** | The state a scenario starts from can be constructed.     |
+| **Soundness**       | A declared condition that does not hold never passes.    |
+
+They interact, but they are separate design problems, and Seam guarantees
+nothing about what a manifest does not declare. More expressiveness or more
+supported stores never comes at the cost of soundness: a store that cannot
+observe what a constraint needs refuses the constraint (design principle 2).
+
+### Simplicity
+
+Seam does not build a property-based or model-based testing framework, a
+mutation testing tool, a formal verification framework, an authorization
+engine, a test runner or a general-purpose constraint solver. It aims to make
+those tools easier to apply to business applications by composing with them.
+A new abstraction or public API is introduced only for a concrete use case
+whose need has been shown (AGENTS.md).
 
 ## 2. Vocabulary
 

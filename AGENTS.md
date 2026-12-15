@@ -14,7 +14,11 @@ Instructions for coding agents (and humans) working in this repository.
   regression cases; never update it, and never port its fixes mechanically.
   Re-derive behavior from DESIGN.md.
 - What must be preserved is the set of **properties** in DESIGN.md §3, not any
-  existing code. Reuse existing code only when it fits the new design.
+  existing code.
+- Seam is a state contract engine for the states an application consists of,
+  not only databases, and it reuses the application's existing models. Reuse
+  structure, never expectations: the implementation and observed data are
+  never adopted as expected values unconditionally (DESIGN.md §1). Reuse existing code only when it fits the new design.
 - Record design decisions as ADRs in `docs/adr/`. Do not edit an accepted ADR;
   supersede it.
 
