@@ -2,7 +2,7 @@
  * Planning (DESIGN.md §8–§9, ADR 0010): everything verification can decide
  * before any I/O. Binding the manifest to the instance, validating the
  * precondition, choosing which entries to verify, their expected
- * expressions, pins, reservations and reference strata. Every configuration
+ * expressions, pins, reservations and dependency order. Every configuration
  * error is thrown here.
  */
 
@@ -51,8 +51,8 @@ export interface Plan {
   readonly window?: TimeWindow
   readonly precondition?: Snapshot
   readonly preconditionLayer: number
-  /** Entries verified in this run, in reference strata. */
-  readonly strata: readonly (readonly EntryDef[])[]
+  /** Entries verified in this run, in dependency order. */
+  readonly order: readonly EntryDef[]
   readonly toVerify: readonly EntryDef[]
   /** Inherited events carried from the precondition: events are history (ADR 0012). */
   readonly carried: readonly string[]
@@ -261,10 +261,14 @@ function jsonOnly(value: SeamValue): boolean {
 }
 
 // ---------------------------------------------------------------------------
-// Strata
+// Dependency order
 
-/** Reference strata: an entry comes after everything it references. */
-export function strata(entries: readonly EntryDef[]): EntryDef[][] {
+/**
+ * Entries in dependency order: an entry comes after everything it
+ * references; ties by key. Setup writes in this order, and verification
+ * computes domains in it. A reference cycle is refused.
+ */
+export function dependencyOrder(entries: readonly EntryDef[]): EntryDef[] {
   const byKey = new Map(entries.map((entry) => [entry.key, entry]))
   const depth = new Map<string, number>()
   const visiting = new Set<string>()
@@ -284,12 +288,10 @@ export function strata(entries: readonly EntryDef[]): EntryDef[][] {
     depth.set(entry.key, level)
     return level
   }
-  const result: EntryDef[][] = []
-  for (const entry of [...entries].sort((a, b) => (a.key < b.key ? -1 : 1))) {
-    const level = visit(entry)
-    ;(result[level] ??= []).push(entry)
-  }
-  return result.filter(Boolean)
+  for (const entry of entries) visit(entry)
+  return [...entries].sort(
+    (a, b) => depth.get(a.key)! - depth.get(b.key)! || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0),
+  )
 }
 
 // ---------------------------------------------------------------------------
@@ -312,7 +314,7 @@ export function makePlan(env: PlanEnvironment, manifest: Manifest, purpose: Purp
       purpose,
       window,
       preconditionLayer: -1,
-      strata: strata(all),
+      order: dependencyOrder(all),
       toVerify: all,
       carried: [],
       expected: new Map(
@@ -477,7 +479,7 @@ export function makePlan(env: PlanEnvironment, manifest: Manifest, purpose: Purp
     window,
     precondition,
     preconditionLayer,
-    strata: strata(toVerify),
+    order: dependencyOrder(toVerify),
     toVerify,
     carried: carriedEvents,
     expected,

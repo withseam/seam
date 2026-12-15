@@ -32,7 +32,7 @@ function bruteForce(p: AssignmentProblem) {
     const choices = new Set(valid.map((m) => m.get(e)))
     if (choices.size === 1) bound.set(e, [...choices][0]!)
   }
-  return { valid: true as const, bound, unbound: entries.filter((e) => !bound.has(e)) }
+  return { valid: true as const, bound, ambiguous: entries.filter((e) => !bound.has(e)) }
 }
 
 function randomProblem(seed: number): AssignmentProblem {
@@ -71,7 +71,7 @@ describe("identity is decided by every valid assignment (ADR 0004)", () => {
         expect(Object.fromEntries(actual.bound), `seed ${seed}`).toEqual(
           Object.fromEntries(expected.bound),
         )
-        expect(actual.unbound, `seed ${seed}`).toEqual(expected.unbound)
+        expect(actual.ambiguous, `seed ${seed}`).toEqual(expected.ambiguous)
       }
     }
   })
@@ -94,11 +94,11 @@ describe("identity is decided by every valid assignment (ADR 0004)", () => {
     expect(result).toMatchObject({ valid: false, uncoveredEntries: ["b"] })
   })
 
-  test("indistinguishable entries stay unbound instead of being guessed (#22)", () => {
+  test("indistinguishable entries stay ambiguous instead of being guessed (#22)", () => {
     expect(solveAssignment(problem({ a: ["x", "y"], b: ["x", "y"] }))).toEqual({
       valid: true,
       bound: new Map(),
-      unbound: ["a", "b"],
+      ambiguous: ["a", "b"],
     })
   })
 

@@ -1,10 +1,9 @@
 /**
- * Setup and verification (DESIGN.md §8–§10, ADR 0010). Verification is a
- * short pipeline:
+ * Setup and verification (DESIGN.md §8–§10, ADR 0010, ADR 0011).
+ * Verification is a short pipeline:
  *
- *   plan (pure) → per stratum: resolve → gather evidence (I/O) → decide (pure)
- *   → final barrier → absence and removals → frozen decision → snapshot
- *   → explain (after the decision; it cannot change it)
+ *   plan (pure) → decide (decide.ts: evidence, domains, search; frozen)
+ *   → snapshot → explain (after the decision; it cannot change it)
  */
 
 import type { Clock, Random, TimeWindow } from "./context.js"
@@ -23,7 +22,16 @@ import { locate, type Located } from "./location.js"
 import type { EntryDef, Manifest } from "./manifest.js"
 import { filterOf, satisfies } from "./match.js"
 import { decide, fetch, type Bound, type Decision, type MissingContext } from "./decide.js"
-import { bind, makePlan, own, specOf, strata, typeKey, type Plan, type Purpose } from "./plan.js"
+import {
+  bind,
+  dependencyOrder,
+  makePlan,
+  own,
+  specOf,
+  typeKey,
+  type Plan,
+  type Purpose,
+} from "./plan.js"
 import { storedRange, type RuleContext } from "./rules.js"
 import type { SandboxLedger } from "./sandbox.js"
 import { freezeSnapshot, type EntryObservation, type Snapshot } from "./snapshot.js"
@@ -314,76 +322,74 @@ export async function setup(env: RunEnvironment, manifest: Manifest): Promise<Sn
     throw new Error(`[seam] setup ${path}: unknown expression`)
   }
 
-  for (const stratum of strata([...manifest.entries.values()])) {
-    for (const entry of stratum) {
-      const spec = specOf(env, entry)
-      const written: [string, SeamValue][] = []
-      for (const [field, def] of entry.fields) {
-        // Rules sample with the field's store precision, as the store keeps it.
-        const ctx: RuleContext = {
-          now,
-          random: env.random,
-          window,
-          precision: spec.precision?.[field],
-        }
-        const value = evaluate(def.expr, `${entry.key}.${field}`, true, ctx)
-        if (value !== OMIT) written.push([field, value])
+  for (const entry of dependencyOrder([...manifest.entries.values()])) {
+    const spec = specOf(env, entry)
+    const written: [string, SeamValue][] = []
+    for (const [field, def] of entry.fields) {
+      // Rules sample with the field's store precision, as the store keeps it.
+      const ctx: RuleContext = {
+        now,
+        random: env.random,
+        window,
+        precision: spec.precision?.[field],
       }
-      writtenValues.set(entry.key, written)
-      const values = Object.freeze(Object.fromEntries(written)) as Record_
-
-      // An event write is pending until its location is recorded; any failure
-      // in between taints the type in the sandbox (ADR 0010 §4).
-      const eventType = spec.kind === "event" ? typeKey(entry) : undefined
-      let stored: Record_
-      let located: Located
-      try {
-        const raw = await env.stores[entry.store]!.materialize(entry.resource, values)
-        stored = toSeamValue(raw, `${entry.key} (stored)`) as Record_
-        located = locate(entry.store, entry.resource, spec, stored)
-        if (eventType) env.ledger.createdEvents.add(located.id)
-      } catch (error) {
-        if (eventType) env.ledger.tainted.add(eventType)
-        throw error
-      }
-      materialized.set(entry.key, {
-        identity: "bound",
-        run: id,
-        store: entry.store,
-        resource: entry.resource,
-        location: located.location,
-        fields: Object.fromEntries(
-          Object.entries(stored).map(([f, value]) => [f, { value, provenance: "materialized" }]),
-        ),
-      })
-      // The store must keep exactly what setup wrote.
-      const changed: Failure[] = []
-      for (const [field, value] of written) {
-        if (spec.secrets?.includes(field)) continue // never returned; the fixture check asks the store
-        const kept = own(stored, field)
-        if (kept === undefined || !valueEquals(kept, value)) {
-          changed.push(
-            failure(
-              `${entry.key}.${field}`,
-              "cell_mismatch",
-              `setup wrote ${formatValue(value)}, but the store kept ${kept === undefined ? "nothing" : formatValue(kept)}`,
-            ),
-          )
-        }
-      }
-      for (const [field, def] of entry.fields) {
-        if (def.expr instanceof GeneratedExpr && own(stored, field) === undefined) {
-          changed.push(
-            failure(
-              `${entry.key}.${field}`,
-              "missing",
-              "the store did not return the generated value",
-            ),
-          )
-        }
-      }
-      if (changed.length > 0) throw fail(changed)
+      const value = evaluate(def.expr, `${entry.key}.${field}`, true, ctx)
+      if (value !== OMIT) written.push([field, value])
     }
+    writtenValues.set(entry.key, written)
+    const values = Object.freeze(Object.fromEntries(written)) as Record_
+
+    // An event write is pending until its location is recorded; any failure
+    // in between taints the type in the sandbox (ADR 0010 §4).
+    const eventType = spec.kind === "event" ? typeKey(entry) : undefined
+    let stored: Record_
+    let located: Located
+    try {
+      const raw = await env.stores[entry.store]!.materialize(entry.resource, values)
+      stored = toSeamValue(raw, `${entry.key} (stored)`) as Record_
+      located = locate(entry.store, entry.resource, spec, stored)
+      if (eventType) env.ledger.createdEvents.add(located.id)
+    } catch (error) {
+      if (eventType) env.ledger.tainted.add(eventType)
+      throw error
+    }
+    materialized.set(entry.key, {
+      identity: "bound",
+      run: id,
+      store: entry.store,
+      resource: entry.resource,
+      location: located.location,
+      fields: Object.fromEntries(
+        Object.entries(stored).map(([f, value]) => [f, { value, provenance: "materialized" }]),
+      ),
+    })
+    // The store must keep exactly what setup wrote.
+    const changed: Failure[] = []
+    for (const [field, value] of written) {
+      if (spec.secrets?.includes(field)) continue // never returned; the fixture check asks the store
+      const kept = own(stored, field)
+      if (kept === undefined || !valueEquals(kept, value)) {
+        changed.push(
+          failure(
+            `${entry.key}.${field}`,
+            "cell_mismatch",
+            `setup wrote ${formatValue(value)}, but the store kept ${kept === undefined ? "nothing" : formatValue(kept)}`,
+          ),
+        )
+      }
+    }
+    for (const [field, def] of entry.fields) {
+      if (def.expr instanceof GeneratedExpr && own(stored, field) === undefined) {
+        changed.push(
+          failure(
+            `${entry.key}.${field}`,
+            "missing",
+            "the store did not return the generated value",
+          ),
+        )
+      }
+    }
+    if (changed.length > 0) throw fail(changed)
   }
 
   // The fixture check: the same decision kernel, pinned to what setup wrote,
