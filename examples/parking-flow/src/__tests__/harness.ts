@@ -61,6 +61,11 @@ export async function openHarness(meter?: Meter): Promise<Harness> {
           meter.queries++
           return raw.query(sql, params)
         },
+        // Setup's writes go through insert, which does not call query.
+        insert: (...args: Parameters<Dialect["insert"]>) => {
+          meter.queries++
+          return raw.insert(...args)
+        },
       }
     : raw
   const mail: MailpitStore = mailpitStore({ url: mailpitUrl! })

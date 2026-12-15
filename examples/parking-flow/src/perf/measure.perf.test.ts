@@ -19,9 +19,21 @@ import {
   historyFlows,
   runFlow,
   runModel,
+  type Outcome,
 } from "../__tests__/flows.js"
 
 const results: unknown[] = []
+
+/** A failed run would distort the measurement: refuse it. */
+async function passes(run: Promise<Outcome>) {
+  const outcome = await run
+  if (outcome.kind !== "passed")
+    throw new Error(`a measured run failed: ${JSON.stringify(outcome)}`)
+}
+function clean<T extends { failures: readonly unknown[] }>(result: T): T {
+  if (result.failures.length > 0) throw new Error("a measured verification failed")
+  return result
+}
 const stats = (xs: number[]) => {
   const s = [...xs].sort((a, b) => a - b)
   const q = (p: number) => s[Math.min(s.length - 1, Math.floor(p * s.length))]!
@@ -80,7 +92,7 @@ test.skipIf(!available)("measure", async () => {
   })
   await measured("fixed scenario (x20)", async () => {
     const xs: number[] = []
-    for (let i = 0; i < 20; i++) await timed(() => runFlow(h, exampleFlow), xs)
+    for (let i = 0; i < 20; i++) await timed(() => passes(runFlow(h, exampleFlow)), xs)
     return xs
   })
   for (const numRuns of [10, 100, 300]) {
@@ -88,7 +100,7 @@ test.skipIf(!available)("measure", async () => {
       const xs: number[] = []
       await fc.assert(
         fc.asyncProperty(flows, async (flow) => {
-          await timed(() => runFlow(h, flow), xs)
+          await timed(() => passes(runFlow(h, flow)), xs)
         }),
         { numRuns, seed: 20261215, examples: historyFlows.map((f) => [f]) },
       )
@@ -100,7 +112,7 @@ test.skipIf(!available)("measure", async () => {
       const xs: number[] = []
       await fc.assert(
         fc.asyncProperty(commands, async (cmds) => {
-          await timed(() => runModel(h, cmds), xs)
+          await timed(() => passes(runModel(h, cmds)), xs)
         }),
         { numRuns, seed: 20261216, examples: historyCommands.map((c) => [c]) },
       )
@@ -111,16 +123,22 @@ test.skipIf(!available)("measure", async () => {
     await measured(`PBT finds and shrinks "${mutant}"`, async () => {
       await h.useApp(mutant)
       const xs: number[] = []
+      let found = false
       const r = await fc.check(
         fc.asyncProperty(flows, async (flow) => {
-          let ok = true
+          let outcome = { kind: "passed" } as Outcome
           await timed(async () => {
-            ok = (await runFlow(h, flow)).kind === "passed"
+            outcome = await runFlow(h, flow)
           }, xs)
-          return ok
+          // Only the intended detection counts; anything else invalidates the measurement.
+          if (outcome.kind !== "passed" && outcome.kind !== "contract")
+            throw new Error(`not a contract violation: ${JSON.stringify(outcome)}`)
+          if (outcome.kind === "contract") found = true
+          return outcome.kind === "passed"
         }),
         { numRuns: 100, seed: 20261215 },
       )
+      if (!r.failed || !found) throw new Error(`${mutant} was not found as a contract violation`)
       results.push({
         case: `  ${mutant}: runs to failure, shrinks`,
         numRuns: r.numRuns,
@@ -140,15 +158,15 @@ test.skipIf(!available)("measure", async () => {
         await h.reset()
         const fixture = await h.seam.setup(initial.manifest)
         let window = await h.perform(fixture, exampleFlow.steps.slice(0, 2))
-        const b = await h.seam.verify(reproposed.manifest, { before: fixture, window })
+        const b = clean(await h.seam.verify(reproposed.manifest, { before: fixture, window }))
         window = await h.perform(b.snapshot, exampleFlow.steps.slice(2))
-        await h.seam.verify(registered.manifest, { before: b.snapshot, window })
+        clean(await h.seam.verify(registered.manifest, { before: b.snapshot, window }))
       }, xs)
       await timed(async () => {
         await h.reset()
         const fixture = await h.seam.setup(reproposed.manifest)
         const window = await h.perform(fixture, exampleFlow.steps.slice(2))
-        await h.seam.verify(registered.manifest, { before: fixture, window })
+        clean(await h.seam.verify(registered.manifest, { before: fixture, window }))
       }, xs)
     }
     return xs

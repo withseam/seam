@@ -118,6 +118,8 @@ With the same bug on both sides, PBT, whose expectation comes entirely from the 
 Measured with [src/perf/measure.perf.test.ts](src/perf/measure.perf.test.ts), outside the test suite:
 
 ```sh
+SEAM_TEST_POSTGRES_URL=postgres://postgres:postgres@127.0.0.1:5432/seam_test \
+SEAM_TEST_MAILPIT_URL=http://127.0.0.1:8025 \
 vp exec vitest run -c examples/parking-flow/vitest.perf.config.ts --silent=false
 ```
 
