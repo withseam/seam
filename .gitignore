@@ -1,2 +1,6 @@
 node_modules/
 dist/
+
+# Mutation testing (scripts/mutation.sh)
+reports/mutation/
+.stryker-tmp*/
