@@ -85,19 +85,28 @@ The rest, by kind:
 Event reservations survived too: now killed by a test where a new event in
 the same window must not claim a carried event's resource.
 
-Open weak spots worth a test later: the budget charged to a
-decision without branching (a manifest above about 5 million candidate pairs);
-and invalid date strings accepted by the local date parsers.
+The two weak spots left after the first run are covered now, with small
+tests rather than large data: the budget is an internal parameter of
+`decide`, so a test shows that a decision without branching is never charged
+(a budget of 1 still decides 20 identical entries) while a branching one is;
+and invalid local dates and times (month 13, February 30, a non-leap
+February 29, hour 24) are refused.
 
-## When to run
+## When it runs
 
-| Option                                 | Cost                       | Use                                                    |
-| -------------------------------------- | -------------------------- | ------------------------------------------------------ |
-| Every pull request, full               | about an hour              | no                                                     |
-| Every pull request, changed core files | minutes to 25 min per file | no: too slow for decide.ts                             |
-| `core-mutants.mjs`                     | about 5 min                | before merging changes to the decision, plan or values |
-| Stryker incremental (`--incremental`)  | proportional to the change | locally, while working on a file                       |
-| Scheduled, full                        | about an hour              | weekly, comparing survivors with the previous run      |
+- **Weekly and on demand** (`.github/workflows/mutation.yml`): StrykerJS on
+  every core source file, one at a time. The workflow records the commit, the
+  files and the configuration (`meta.json`), keeps every report as an
+  artifact even after a failure, compares with the previous successful run
+  (`scripts/mutation-compare.mjs`: newly surviving and newly killed mutants,
+  per-file scores) in the job summary, and fails when a run fails or a report
+  is missing. There is no score threshold.
+- **On pull requests that change the core** (`.github/workflows/core-mutants.yml`):
+  the meaningful mutants, about 5 minutes; every one must be killed.
+- **Locally**: `scripts/mutation.sh <file>` while working on a file
+  (`--incremental` in the Stryker config speeds up repeated runs).
+
+Not on every pull request: a full run takes over an hour.
 
 A mutation score does not prove the guarantees; it shows which bugs the suite
 would catch. Survivors are triaged by whether they weaken a guarantee, not to

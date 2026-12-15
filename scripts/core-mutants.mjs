@@ -20,6 +20,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 const core = (file) => `packages/core/src/${file}`
+// How to run a package binary: `vp exec` locally, `pnpm exec` in CI.
+const EXEC = (process.env.SEAM_EXEC ?? "vp exec").split(" ")
 
 /** id, guarantee, file, the exact text to replace, and its replacement. */
 const MUTANTS = [
@@ -200,8 +202,15 @@ for (const mutant of selected) {
   writeFileSync(mutant.file, original.replace(mutant.find, mutant.replace))
   try {
     execFileSync(
-      "vp",
-      ["exec", "vitest", "run", "packages/core", "--reporter=json", `--outputFile=${reportFile}`],
+      EXEC[0],
+      [
+        ...EXEC.slice(1),
+        "vitest",
+        "run",
+        "packages/core",
+        "--reporter=json",
+        `--outputFile=${reportFile}`,
+      ],
       {
         stdio: "ignore",
       },

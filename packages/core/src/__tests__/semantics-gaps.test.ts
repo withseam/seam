@@ -154,3 +154,66 @@ describe("a carried event is reserved", () => {
     expect((await seam.verify(again, { before: first.snapshot, window })).failures).toEqual([])
   })
 })
+
+describe("the search budget is charged only to branching (ADR 0011, principle 5)", () => {
+  test("a decision without branching is never inconclusive, whatever its size", async () => {
+    const { createSandbox } = await import("../index.js")
+    const { decide } = await import("../decide.js")
+    const { makePlan } = await import("../plan.js")
+    const { ledgerOf } = await import("../sandbox.js")
+    const db = memoryStore({
+      p: { key: ["id"], generated: ["id"] },
+      c: { key: ["id"], generated: ["id"] },
+    })
+    const sandbox = createSandbox({ stores: { db } })
+    const env = {
+      sandbox: sandbox.name,
+      sandboxId: sandbox.id,
+      stores: sandbox.stores,
+      ledger: ledgerOf(sandbox),
+      random: seededRandom(1),
+    }
+    const twins = defineManifest("twins", (m) => {
+      for (let i = 0; i < 20; i++) m.entry(`t${i}`, "db", "p", { id: expr.generated(), kind: "x" })
+    })
+    for (let i = 0; i < 20; i++) db.insert("p", { kind: "x" })
+    // A budget of 1 is spent at once; 20 identical entries need no branching.
+    const plain = await decide(env, makePlan(env, twins, { kind: "application" }), clock.now(), 1)
+    expect(plain.verdict).toBe("satisfied")
+    // With references that branch, the same budget runs out.
+    const linked = defineManifest("linked", (m) => {
+      for (let i = 0; i < 3; i++) {
+        m.entry(`p${i}`, "db", "p", { id: expr.generated(), kind: "x" })
+        m.entry(`c${i}`, "db", "c", { id: expr.generated(), parent: expr.ref(`p${i}`, "id") })
+      }
+    })
+    for (const p of db.all("p").slice(0, 3)) db.insert("c", { parent: p.id! })
+    const branching = await decide(
+      env,
+      makePlan(env, linked, { kind: "application" }),
+      clock.now(),
+      1,
+    )
+    expect(branching.verdict).toBe("inconclusive")
+  })
+})
+
+describe("local dates and times are real dates and times", () => {
+  test.each(["2026-13-01", "2026-00-10", "2026-01-00", "2026-02-30", "2025-02-29", "26-01-01"])(
+    "%s is not a local date",
+    (text) => {
+      expect(() => new LocalDate(text)).toThrow()
+    },
+  )
+  test("a leap day in a leap year is", () => {
+    expect(new LocalDate("2024-02-29").iso).toBe("2024-02-29")
+  })
+  test.each([
+    "2026-01-01T24:00:00",
+    "2026-01-01T10:60:00",
+    "2026-01-01T10:00:60",
+    "2026-02-30T10:00:00",
+  ])("%s is not a local date-time", (text) => {
+    expect(() => new LocalDateTime(text)).toThrow()
+  })
+})

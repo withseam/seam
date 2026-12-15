@@ -1,0 +1,74 @@
+name: Mutation testing
+
+# StrykerJS on seam-core, weekly and on demand (docs/mutation-testing.md).
+# Not a merge gate: a score threshold is not enforced, but a failed run or a
+# missing report fails the workflow.
+on:
+  schedule:
+    - cron: "0 18 * * 0" # Sundays 18:00 UTC
+  workflow_dispatch:
+    inputs:
+      files:
+        description: "Core files to mutate (space-separated); empty for every core source file"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: mutation
+  cancel-in-progress: false
+
+jobs:
+  stryker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    env:
+      SEAM_EXEC: pnpm exec
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12.29.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Record what is measured
+        run: |
+          mkdir -p reports/mutation
+          files="${{ inputs.files }}"
+          [ -z "$files" ] && files="$(ls packages/core/src/*.ts | tr '\n' ' ')"
+          echo "FILES=$files" >> "$GITHUB_ENV"
+          jq -n --arg commit "$GITHUB_SHA" --arg files "$files" --arg started "$(date -u +%FT%TZ)" \
+            --slurpfile config stryker.config.json \
+            '{commit: $commit, files: ($files | split(" ") | map(select(. != ""))), started: $started, config: $config[0]}' \
+            > reports/mutation/meta.json
+      - name: Run StrykerJS, one file at a time
+        id: run
+        run: scripts/mutation.sh $FILES | tee reports/mutation/summary.txt
+        continue-on-error: true
+      - name: Fetch the previous run's reports
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          previous=$(gh run list --workflow mutation.yml --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          if [ -n "$previous" ]; then gh run download "$previous" --name mutation-reports --dir previous || true; fi
+      - name: Compare with the previous run
+        run: node scripts/mutation-compare.mjs previous reports/mutation | tee reports/mutation/comparison.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the reports, even after a failure
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-reports
+          path: reports/mutation/
+          retention-days: 90
+      - name: Fail when a run failed or a report is missing
+        run: |
+          [ "${{ steps.run.outcome }}" = "success" ] || { echo "a StrykerJS run failed"; exit 1; }
+          for f in $FILES; do
+            [ -s "reports/mutation/$(basename "$f" .ts).json" ] || { echo "missing report for $f"; exit 1; }
+          done
