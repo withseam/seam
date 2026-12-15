@@ -7,9 +7,11 @@
 import { Instant, createSandbox, createSeam, type Seam, type Snapshot } from "seam-core"
 import { mailpitStore, type MailpitStore } from "seam-mailpit"
 import { sqlStore, type Dialect } from "seam-sql"
+import type { Filter, StoreAdapter } from "seam-core"
 import { postgresDialect } from "seam-sql/postgres"
 import { SCHEMA, TABLES, startApp, type App, type Mutant } from "../app.js"
 import type { Step } from "../manifests.js"
+import type { Meter } from "./meter.js"
 
 export const databaseUrl = process.env.SEAM_TEST_POSTGRES_URL
 export const mailpitUrl = process.env.SEAM_TEST_MAILPIT_URL
@@ -19,7 +21,6 @@ if (!available && process.env.SEAM_REQUIRE_INTEGRATION === "1") {
 }
 
 export const now = () => Instant.fromEpochMilliseconds(Date.now())
-const settle = () => new Promise((resolve) => setTimeout(resolve, 30))
 
 export interface BusinessState {
   /** Customer email → codes of their proposals in creation order, with status. */
@@ -50,9 +51,37 @@ export interface Harness {
   close(): Promise<void>
 }
 
-export async function openHarness(): Promise<Harness> {
-  const dialect: Dialect = postgresDialect({ connectionString: databaseUrl! })
+/** With a meter, phases, queries and discovered records are measured. */
+export async function openHarness(meter?: Meter): Promise<Harness> {
+  const raw: Dialect = postgresDialect({ connectionString: databaseUrl! })
+  const dialect: Dialect = meter
+    ? {
+        ...raw,
+        query: (sql, params) => {
+          meter.queries++
+          return raw.query(sql, params)
+        },
+        // Setup's writes go through insert, which does not call query.
+        insert: (...args: Parameters<Dialect["insert"]>) => {
+          meter.queries++
+          return raw.insert(...args)
+        },
+      }
+    : raw
   const mail: MailpitStore = mailpitStore({ url: mailpitUrl! })
+  const counted = <T extends { discover: StoreAdapter["discover"] }>(store: T): T =>
+    meter
+      ? {
+          ...store,
+          discover: async (resource: string, filters: readonly Filter[]) => {
+            const rows = await store.discover(resource, filters)
+            meter.discovered += rows.length
+            return rows
+          },
+        }
+      : store
+  const measure = <T>(phase: Parameters<Meter["measure"]>[0], run: () => Promise<T>) =>
+    meter ? meter.measure(phase, run) : run()
   for (const statement of SCHEMA) await dialect.query(statement, [])
   const tables = await dialect.introspect(TABLES)
   let app: App = await startApp({ databaseUrl: databaseUrl!, mailpitUrl: mailpitUrl! })
@@ -79,48 +108,64 @@ export async function openHarness(): Promise<Harness> {
       return seam!
     },
     async reset() {
-      for (const table of [...TABLES].reverse()) await dialect.query(`DELETE FROM ${table}`, [])
-      await mail.clear()
-      const db = sqlStore({ dialect, tables })
-      seam = createSeam({
-        sandbox: createSandbox({ name: "parking-example", stores: { db, mail } }),
+      await measure("reset", async () => {
+        for (const table of [...TABLES].reverse()) await raw.query(`DELETE FROM ${table}`, []) // the harness's reset, not Seam: unmetered
+        await mail.clear()
       })
+      const db = counted(sqlStore({ dialect, tables }))
+      const inner = createSeam({
+        sandbox: createSandbox({ name: "parking-example", stores: { db, mail: counted(mail) } }),
+      })
+      seam = meter
+        ? {
+            ...inner,
+            setup: (m) => measure("setup", () => inner.setup(m)),
+            verify: (m, o) => {
+              meter.verifications++
+              return measure("verify", () => inner.verify(m, o))
+            },
+          }
+        : inner
     },
     async useApp(mutant, mailUrl, mailTimeoutMs) {
-      await app.close()
-      app = await startApp({
-        databaseUrl: databaseUrl!,
-        mailpitUrl: mailUrl ?? mailpitUrl!,
-        mutant,
-        mailTimeoutMs,
+      await measure("app", async () => {
+        await app.close()
+        app = await startApp({
+          databaseUrl: databaseUrl!,
+          mailpitUrl: mailUrl ?? mailpitUrl!,
+          mutant,
+          mailTimeoutMs,
+        })
       })
     },
     request: (path, body) => send(path, body),
     async perform(ids, steps) {
       const start = now()
-      for (const step of steps) {
-        if ("propose" in step) {
-          await call("/proposals", {
-            customerId: id(ids, `customer${step.propose.customer}`),
-            spaceId: id(ids, `space${step.propose.space}`),
-          })
-        } else if ("rejected" in step) {
-          const r = step.rejected
-          const response =
-            "register" in r
-              ? await send("/prospects", { customerId: id(ids, `customer${r.register}`) })
-              : await send("/proposals", {
-                  customerId: id(ids, `customer${r.proposeUnknownSpace}`),
-                  spaceId: "-1",
-                })
-          if (response.status !== 400) {
-            throw new Error(`a request the app must reject answered ${response.status}`)
+      if (meter) meter.operations += steps.length
+      await measure("http", async () => {
+        for (const step of steps) {
+          if ("propose" in step) {
+            await call("/proposals", {
+              customerId: id(ids, `customer${step.propose.customer}`),
+              spaceId: id(ids, `space${step.propose.space}`),
+            })
+          } else if ("rejected" in step) {
+            const r = step.rejected
+            const response =
+              "register" in r
+                ? await send("/prospects", { customerId: id(ids, `customer${r.register}`) })
+                : await send("/proposals", {
+                    customerId: id(ids, `customer${r.proposeUnknownSpace}`),
+                    spaceId: "-1",
+                  })
+            if (response.status !== 400) {
+              throw new Error(`a request the app must reject answered ${response.status}`)
+            }
+          } else {
+            await call("/prospects", { customerId: id(ids, `customer${step.register}`) })
           }
-        } else {
-          await call("/prospects", { customerId: id(ids, `customer${step.register}`) })
         }
-      }
-      await settle()
+      })
       return { start, end: now() }
     },
     async businessState() {

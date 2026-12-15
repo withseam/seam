@@ -88,3 +88,59 @@ vp exec vitest run examples/parking-flow
 | Chained versus independent runs                                                                                    | done (differential test)                                                   |
 | Application, approval and the price fixed at approval; its mutant                                                  | not implemented: the app has no approval yet                               |
 | Stryker on the app                                                                                                 | not done; the manual mutants above are the measurement here                |
+
+## One model, several methods: what is shared and what is not
+
+| Part                                                                                  | Used by       | Responsibility                                                                                                             |
+| ------------------------------------------------------------------------------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `World`, `Step`, `start()`, `after()`, `FlowState` ([manifests.ts](src/manifests.ts)) | every method  | The business state a contract describes and the manifest layer after some steps. Written once for the example-based tests. |
+| Harness ([harness.ts](src/__tests__/harness.ts))                                      | every method  | Wiring: database, mailbox, app, performing steps through HTTP with observed ids.                                           |
+| Fixed steps and assertions ([examples](src/__tests__/examples.integration.test.ts))   | example-based | Concrete scenarios, including checks that do not go through the model.                                                     |
+| `flows` arbitrary, `runFlow`                                                          | PBT only      | Generating worlds and interleaved steps, then one verification.                                                            |
+| `Command`, `commands`, `runModel`                                                     | MBT only      | One command per step, a business precondition each, a verified transition per step.                                        |
+| `HISTORIES`, `classify`, `Coverage`                                                   | PBT and MBT   | Making sure the important histories run and are counted.                                                                   |
+| `Mutant`, the detection reasons                                                       | mutation      | Switching bugs on in the app; asserting why a run failed.                                                                  |
+| `businessState`, chained versus independent                                           | differential  | Comparing outcomes by business keys.                                                                                       |
+
+Adding PBT and MBT to the example-based tests required no change to `manifests.ts`: they reuse `start()`, `after()` and the harness, and add only generators and runners. The model is plain TypeScript over the existing manifest API; nothing here needs a new Seam API.
+
+**Independence.** The model never calls the app or reads its results: it derives the contract from the steps the test chose. Still, a shared model can share a bug with the app. An experiment made the model register the space of the customer's first proposal, the same mistake as the `stale-cache` mutant:
+
+|                                | example-based | PBT      | MBT      |
+| ------------------------------ | ------------- | -------- | -------- |
+| model bug, correct app         | pass          | fail     | pass     |
+| model bug and the same app bug | **fail**      | **pass** | **fail** |
+
+With the same bug on both sides, PBT, whose expectation comes entirely from the model, passed. The example-based test still failed, because it also checks the registered space directly against the space the test chose, and MBT failed because it builds the contract from one step at a time, where the model's mistake does not apply. Independent fixed assertions and a second decomposition are what protect a shared model; neither is optional.
+
+## How long real-database PBT and MBT take
+
+Measured with [src/perf/measure.perf.test.ts](src/perf/measure.perf.test.ts), outside the test suite:
+
+```sh
+SEAM_TEST_POSTGRES_URL=postgres://postgres:postgres@127.0.0.1:5432/seam_test \
+SEAM_TEST_MAILPIT_URL=http://127.0.0.1:8025 \
+vp exec vitest run -c examples/parking-flow/vitest.perf.config.ts --silent=false
+```
+
+Environment: a sandbox VM with 8 cores and 8 GB RAM, Node 24, PostgreSQL and MailPit on the same host. Seeds 20261215 (PBT) and 20261216 (MBT). One run per case; the per-run columns are over that case's runs.
+
+| Case                                                                                                      | Total  | Median per run | p95 per run | Operations | Verifications | Seam queries | Records read |
+| --------------------------------------------------------------------------------------------------------- | ------ | -------------- | ----------- | ---------- | ------------- | ------------ | ------------ |
+| fixed scenario ×20                                                                                        | 0.56 s | 23 ms          | 89 ms       | 60         | 20            | 260          | 340          |
+| PBT 10                                                                                                    | 0.24 s | 24 ms          | 41 ms       | 43         | 10            | 124          | 167          |
+| PBT 100                                                                                                   | 2.0 s  | 20 ms          | 30 ms       | 335        | 100           | 1,211        | 1,456        |
+| PBT 300                                                                                                   | 5.4 s  | 18 ms          | 26 ms       | 1,035      | 300           | 3,648        | 4,443        |
+| MBT 10                                                                                                    | 0.23 s | 25 ms          | 54 ms       | 24         | 24            | 186          | 279          |
+| MBT 100                                                                                                   | 2.1 s  | 19 ms          | 42 ms       | 264        | 264           | 1,956        | 2,832        |
+| PBT finds `first-space`: 14 runs to the first failure, then 18 more while shrinking (7 shrinks succeeded) | 0.54 s | 16 ms          | 30 ms       | 98         | 32            | 374          | 437          |
+| PBT finds `stale-cache`: 20 runs to the first failure, then 24 more while shrinking (7 shrinks succeeded) | 0.80 s | 18 ms          | 29 ms       | 153        | 44            | 520          | 658          |
+| chained vs independent ×10 each                                                                           | 0.46 s | 22 ms          | 35 ms       | 40         | 30            | 330          | 480          |
+
+Every measured run must pass (a failed run aborts the measurement), and a mutant counts as found only as a contract violation. Seam queries count what Seam issued (reads and setup's inserts), not the harness's resets. Totals vary between runs of the same measurement by up to about 40 % on this host (an earlier run gave PBT 100 in 1.3 s and MBT 100 in 1.5 s).
+
+Where PBT 100 spends its time: the app's HTTP handling 37 %, Seam (setup 16 %, verify 21 %) 37 %, resetting the database and mailbox 24 %. Building manifests costs 0.05 ms per flow; restarting the app 0.1 ms.
+
+**Before a simplification of the harness**, every run waited a fixed 30 ms for MailPit after the app's requests, which was 65–75 % of the time: PBT 100 took 5.0 s and MBT 100 10.9 s. The wait was unnecessary: the app awaits MailPit's send API, which answers after it stored the message, so the mail is there before the run's window closes.
+
+So with a real database and mailbox, 100 PBT runs take about 1.3–2.0 s and 100 MBT sequences about 1.5–2.1 s here; several hundred runs fit an ordinary CI job. Seam is about a third of the time, the application and the reset the rest. Shrinking costs about as many runs again as finding the failure (18–24 executions after the first failure).
