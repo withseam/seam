@@ -115,13 +115,14 @@ export async function oracle(
       return value === undefined ? undefined : new Literal(value)
     }
     if (expr instanceof ObjectExpr) {
-      const fields: Record<string, Expr> = {}
+      // Built with fromEntries: an own `__proto__` key stays a field.
+      const fields: [string, Expr][] = []
       for (const [k, v] of Object.entries(expr.fields)) {
         const s = substitute(v, sigma)
         if (!s) return undefined
-        fields[k] = s
+        fields.push([k, s])
       }
-      return new ObjectExpr(fields)
+      return new ObjectExpr(Object.fromEntries(fields))
     }
     if (expr instanceof ArrayExpr) {
       const items: Expr[] = []

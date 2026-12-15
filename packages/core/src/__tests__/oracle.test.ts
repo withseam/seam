@@ -148,4 +148,22 @@ describe("the oracle executes the definition", () => {
     })
     expect(await decided({ db }, m)).toEqual({ solutions: 1, bound: { u: 2, d: 9 }, ambiguous: [] })
   })
+
+  test("an own __proto__ key in a structure stays a constraint", async () => {
+    const db = memoryStore({ users: { key: ["id"], generated: ["id"] }, docs: { key: ["id"] } })
+    db.insert("users", { id: 1, name: "n" })
+    const m = defineManifest("m", (m) => {
+      m.entry("u", "db", "users", { id: expr.generated(), name: "n" })
+      m.entry("d", "db", "docs", {
+        id: 9,
+        meta: expr.object(Object.fromEntries([["__proto__", expr.ref("u", "name")]])),
+      })
+    })
+    db.insert("docs", { id: 9, meta: {} })
+    expect((await decided({ db }, m)).solutions).toBe(0)
+    const ok = memoryStore({ users: { key: ["id"], generated: ["id"] }, docs: { key: ["id"] } })
+    ok.insert("users", { id: 1, name: "n" })
+    ok.insert("docs", { id: 9, meta: JSON.parse('{"__proto__":"n"}') })
+    expect((await decided({ db: ok }, m)).solutions).toBe(1)
+  })
 })
