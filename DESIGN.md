@@ -576,9 +576,9 @@ type EntryObservation =
   the absence of an observation, distinct from a literal `null`.
 - Setup's snapshot binds every entry at the location setup wrote, with
   provenance `materialized`; later runs recognise setup-created events by it.
-  When setup fails with `SetupError` (its own check), `SetupError.materialized`
-  is a plain write receipt for cleanup, not a snapshot. An adapter exception
-  during a write propagates as it is, without a receipt.
+  When setup fails, `SetupError.materialized` is a plain write receipt for
+  cleanup, not a snapshot: on its own check, and when a store throws during a
+  write (the store's error is the `cause`).
 - A carried event keeps its earlier observation and `run`. The run's report
   lists it as carried.
 - An entry bound in a later run is not bound retroactively: only an identity

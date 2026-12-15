@@ -250,8 +250,9 @@ export class SetupError extends Error {
      * can never be passed as `before`.
      */
     readonly materialized: Readonly<Record<string, EntryObservation>>,
+    options?: { readonly cause?: unknown },
   ) {
-    super(message)
+    super(message, options)
     this.name = "SetupError"
   }
 }
@@ -351,7 +352,13 @@ export async function setup(env: RunEnvironment, manifest: Manifest): Promise<Sn
       if (eventType) env.ledger.createdEvents.add(located.id)
     } catch (error) {
       if (eventType) env.ledger.tainted.add(eventType)
-      throw error
+      // Keep the receipt of everything written so far, for cleanup.
+      throw new SetupError(
+        `[seam] setup of "${manifest.name}" failed while writing "${entry.key}": ${error instanceof Error ? error.message : String(error)}`,
+        [],
+        Object.freeze(Object.fromEntries(materialized)),
+        { cause: error },
+      )
     }
     materialized.set(entry.key, {
       identity: "bound",
