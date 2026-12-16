@@ -85,41 +85,47 @@ The rest, by kind:
 Event reservations survived too: now killed by a test where a new event in
 the same window must not claim a carried event's resource.
 
-### Full-core baseline (main at d21d54d, 8 cores, 6 workers)
+### Local baseline before #106 and #107 (d21d54d, 8 cores, 6 workers)
 
-Every core source file, the scope of the weekly workflow. Scores are
-`detected / (detected + survived + no coverage)`.
+This is **not** the weekly workflow's scope, nor a measurement of the current configuration:
 
-| File            | Score | Survived | No coverage | Time    |
-| --------------- | ----- | -------- | ----------- | ------- |
-| assignment.ts   | 93.3  | 15       | 0           | 5.5 min |
-| context.ts      | 73.3  | 4        | 0           | 1 min   |
-| decide.ts       | 67.3  | 206      | 44          | 32 min  |
-| engine.ts       | 74.2  | 65       | 8           | 2.7 min |
-| expr.ts         | 83.3  | 8        | 0           | 2.4 min |
-| failure.ts      | 100   | 0        | 0           | 0.7 min |
-| index.ts        | 100   | 0        | 0           | 0.7 min |
-| location.ts     | 46.2  | 26       | 2           | 2.9 min |
-| manifest.ts     | 83.1  | 12       | 9           | 4.3 min |
-| match.ts        | 80.3  | 27       | 0           | 5.5 min |
-| memory-store.ts | 69.2  | 18       | 6           | 1.9 min |
-| plan.ts         | 73.0  | 111      | 38          | 9.8 min |
-| rules.ts        | 85.7  | 24       | 3           | 3.9 min |
-| sandbox.ts      | 87.5  | 1        | 1           | 0.8 min |
-| seam.ts         | 100   | 0        | 0           | 0.7 min |
-| snapshot.ts     | 72.7  | 3        | 0           | 0.5 min |
-| values.ts       | 80.5  | 59       | 31          | 22 min  |
+- **Commit:** d21d54d, before #106 (`coverage.ts`) and #107 (the weak-spot tests below). `coverage.ts` is not measured, and the `decide.ts` and `engine.ts` numbers predate those tests.
+- **Files:** 17 of that commit's 18 files. `store.ts`, which holds only types, failed (see below).
+- **Configuration:** `vitest.related` was still on, so dry runs selected 214–230 of the 230 tests. With it off, all of them run; a score can only stay the same or go up.
+
+Score is `(killed + timeout) / (killed + timeout + survived + no coverage)`.
+
+| File            | Score | Killed | Timeout | Survived | No coverage | Time     |
+| --------------- | ----- | ------ | ------- | -------- | ----------- | -------- |
+| assignment.ts   | 93.3  | 192    | 16      | 15       | 0           | 5.5 min  |
+| context.ts      | 73.3  | 11     | 0       | 4        | 0           | 58 s     |
+| decide.ts       | 67.3  | 498    | 16      | 206      | 44          | 31.5 min |
+| engine.ts       | 74.2  | 210    | 0       | 65       | 8           | 2.7 min  |
+| expr.ts         | 83.3  | 40     | 0       | 8        | 0           | 2.4 min  |
+| failure.ts      | 100.0 | 2      | 0       | 0        | 0           | 42 s     |
+| index.ts        | 100.0 | 7      | 0       | 0        | 0           | 40 s     |
+| location.ts     | 46.2  | 24     | 0       | 26       | 2           | 2.9 min  |
+| manifest.ts     | 83.1  | 103    | 0       | 12       | 9           | 4.3 min  |
+| match.ts        | 80.3  | 107    | 3       | 27       | 0           | 5.5 min  |
+| memory-store.ts | 69.2  | 54     | 0       | 18       | 6           | 1.9 min  |
+| plan.ts         | 73.0  | 401    | 2       | 111      | 38          | 9.8 min  |
+| rules.ts        | 85.7  | 162    | 0       | 24       | 3           | 3.9 min  |
+| sandbox.ts      | 87.5  | 14     | 0       | 1        | 1           | 50 s     |
+| seam.ts         | 100.0 | 12     | 0       | 0        | 0           | 40 s     |
+| snapshot.ts     | 72.7  | 8      | 0       | 3        | 0           | 28 s     |
+| values.ts       | 80.5  | 371    | 0       | 59       | 31          | 22.2 min |
 
 **Cost:**
 
-- **Locally:** 97 minutes of wall time and 546 CPU-minutes.
-  - The nine files of the first run took 86 of those minutes. They ran slower than before because the machine was busy.
-  - The nine files added to the scope took 11 minutes, so the full scope costs about 13% more than the original nine.
-- **On a GitHub-hosted runner:** the first weekly-workflow run took 1 h 37 min.
+- **Locally:** 97 minutes of wall time and 546 CPU-minutes for the run.
+  - The nine files of the first run took 86 minutes. That is more than before (`decide.ts` 24 → 32 min, `values.ts` 13 → 22 min); the cause, machine load or the tests added since, was not isolated.
+  - The eight other files measured added 11 minutes.
+- **On a GitHub-hosted runner:** run 49531474359 (workflow_dispatch at 96c92d8, 19 files, `related` on) took 1 h 37 min and **failed**. Its logs could not be downloaded; `store.ts` is unchanged at that commit and, with `related` on, stops Stryker as it did locally, which is the likely cause.
+- **There is no CI baseline yet.** The comparison uses only successful runs, so the first successful weekly run becomes the baseline.
 
-**Type-only files.** `store.ts` holds only types, so Vitest found no test related to it and Stryker stopped ("No tests were executed"). That failure also failed the first workflow run. `vitest.related` is now off, so a file without mutants passes.
+**Type-only files.** `store.ts` holds only types, so Vitest found no test related to it and Stryker stopped ("No tests were executed"). With `vitest.related` off, Stryker runs every test in the dry run; per-test coverage still chooses the tests for each mutant. A file without mutants then reports n/a with an empty `files` object, and the comparison prints no row for it. A source file that does have mutants but no tests is not hidden: its mutants count as no coverage and lower its score.
 
-**Next to triage:** `location.ts` (46%) and `memory-store.ts` (69%).
+**Next to triage:** `location.ts` and `memory-store.ts`, the lowest scores.
 
 The two weak spots left after the first run are covered now, with small
 tests rather than large data: the budget is an internal parameter of
