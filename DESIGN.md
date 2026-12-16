@@ -752,6 +752,9 @@ An instance belongs to a **sandbox**, created with `createSandbox({ name, stores
   nested expressions and refuses `generated()` inside structures or scopes.
 - Stores without static types validate at run time with the same resource
   specs.
+- Define and run a manifest with the same loaded copy of Core. Core checks
+  that it issued the manifest before interpreting expressions; an expression
+  from another module copy does not become ordinary JSON.
 - Type-checking cost is a design constraint (ADR 0007). The legacy builder's
   deep conditional types ran the checker out of memory on small changes. CI
   measures type-check time and checks instantiation and memory limits for the

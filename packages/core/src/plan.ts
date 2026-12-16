@@ -18,7 +18,13 @@ import {
   refsOf,
 } from "./expr.js"
 import { locate, type Located } from "./location.js"
-import type { ConstraintDef, EntryDef, Manifest, RemovalDef } from "./manifest.js"
+import {
+  isIssuedManifest,
+  type ConstraintDef,
+  type EntryDef,
+  type Manifest,
+  type RemovalDef,
+} from "./manifest.js"
 import type { SandboxLedger } from "./sandbox.js"
 import { isIssued, type EntryObservation, type Snapshot } from "./snapshot.js"
 import type { Filter, ResourceSpec, StoreAdapter, StoreRecord } from "./store.js"
@@ -116,6 +122,9 @@ export function own<T>(
  * the field's type.
  */
 export function bind(env: PlanEnvironment, manifest: Manifest): void {
+  if (!isIssuedManifest(manifest)) {
+    throw new Error("[seam] define and run the Manifest with the same copy of @withseam/core")
+  }
   const entries = [
     ...manifest.entries.values(),
     ...[...manifest.removals.values()].map((r) => r.entry),
