@@ -7,6 +7,7 @@ import {
   type StoreAdapter,
   type StoreRecord,
 } from "seam-core"
+import { browserOrigin } from "./browser-origin.js"
 import { chromiumCookies, chromiumStorage, type StorageKind } from "./storage.js"
 
 export interface PlaywrightStoreOptions {
@@ -74,27 +75,6 @@ function serializeCookieWrite(context: BrowserContext, write: () => Promise<Stor
   return result
 }
 
-function storageOrigin(input: string): URL {
-  if (typeof input !== "string") throw new Error("[seam-playwright] supply an HTTP(S) origin")
-  let parsed: URL
-  try {
-    parsed = new URL(input)
-  } catch {
-    throw new Error("[seam-playwright] supply an HTTP(S) origin")
-  }
-  if (
-    (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
-    parsed.username ||
-    parsed.password ||
-    parsed.pathname !== "/" ||
-    parsed.search ||
-    parsed.hash
-  ) {
-    throw new Error("[seam-playwright] supply an HTTP(S) origin without a path or credentials")
-  }
-  return parsed
-}
-
 function cookieFlag(value: SeamValue | undefined, field: string): boolean | undefined {
   if (value !== undefined && typeof value !== "boolean") {
     throw new Error(`[seam-playwright] cookies.${field} must be a boolean`)
@@ -116,7 +96,7 @@ export function playwrightStore({
   prefix,
   exposeWebStorageValues = false,
 }: PlaywrightStoreOptions): StoreAdapter {
-  const scope = storageOrigin(input)
+  const scope = browserOrigin(input)
   const origin = scope.origin
   if (typeof prefix !== "string" || !cookieName.test(prefix)) {
     throw new Error("[seam-playwright] prefix must be a nonempty cookie-name prefix")
