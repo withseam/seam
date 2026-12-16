@@ -79,6 +79,8 @@ npm install -D ./packages/withseam-core-*.tgz ./packages/withseam-sql-*.tgz \
 For TypeScript tests in a Node ESM project, use `strict`, `module: "NodeNext"`
 and `noEmit` in `tsconfig.json`. Check with the TypeScript compiler in addition
 to running the tests. Node can strip TypeScript syntax without checking it.
+Set `allowImportingTsExtensions: true` if tests use explicit `.ts` import
+paths and you run them directly on Node 24.
 With a minimal Drizzle install, `skipLibCheck: true` avoids type errors from
 Drizzle's optional driver declarations while keeping checks on your test code.
 
