@@ -1,6 +1,6 @@
 /** SQLite through node:sqlite. Integers and text never pass through lossy driver conversions. */
 
-import { lstatSync, realpathSync } from "node:fs"
+import { lstatSync, realpathSync, statSync } from "node:fs"
 import { basename, dirname, join, resolve } from "node:path"
 import { DatabaseSync, type SQLInputValue } from "node:sqlite"
 import { Bytes, type SeamValue } from "@withseam/core"
@@ -110,6 +110,7 @@ export function sqliteDialect(options: SqliteOptions = {}): SqliteDialect {
   const path = options.path ?? ":memory:"
   if (path === "") throw new Error("[@withseam/sql] give SQLite a file path or use :memory:")
   const file = path === ":memory:" ? path : sqliteFile(path)
+  const inMemory = {}
   let opened: DatabaseSync | undefined
   let closed = false
   const open = () => {
@@ -244,8 +245,13 @@ export function sqliteDialect(options: SqliteOptions = {}): SqliteDialect {
         }
       })
     },
-    async target() {
-      if (path === ":memory:") return { kind: "memory" }
+    async target(tables = []) {
+      if (path === ":memory:") {
+        return {
+          kind: "memory",
+          storage: tables.map((table) => ({ domain: inMemory, partition: table.toLowerCase() })),
+        }
+      }
       // A guard must be able to refuse a new file before SQLite opens it.
       const actual = opened
         ? opened.prepare("SELECT file FROM pragma_database_list WHERE name = 'main'").get()?.file
@@ -253,7 +259,20 @@ export function sqliteDialect(options: SqliteOptions = {}): SqliteDialect {
       if (typeof actual !== "string" || !actual) {
         throw new Error("[@withseam/sql] SQLite could not identify the database file")
       }
-      return { kind: "external", system: "sqlite", endpoint: actual, names: [basename(actual)] }
+      const stat = statSync(actual, { bigint: true, throwIfNoEntry: false })
+      // The resolved path covers files that setup will create. Device and inode
+      // also identify existing files opened through different hard links.
+      const domains = [JSON.stringify(["sqlite", actual])]
+      if (stat) domains.push(JSON.stringify(["sqlite", stat.dev.toString(), stat.ino.toString()]))
+      return {
+        kind: "external",
+        system: "sqlite",
+        endpoint: actual,
+        names: [basename(actual)],
+        storage: domains.flatMap((domain) =>
+          tables.map((table) => ({ domain, partition: table.toLowerCase() })),
+        ),
+      }
     },
     async close() {
       if (!closed) opened?.close()

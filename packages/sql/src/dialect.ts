@@ -24,17 +24,26 @@ export interface Dialect {
   /** Reads the tables' columns and primary keys from the database. */
   introspect(tables: readonly string[]): Promise<SqlTable[]>
   /** The server, and the database the server reports it is using (ADR 0017). */
-  target(): Promise<StoreTarget>
+  target(tables?: readonly string[]): Promise<StoreTarget>
   close(): Promise<void>
 }
 
-/** The host and port of a connection URL, as configured; "" when it has none. */
-export function endpointOf(url: string): string {
-  try {
-    return new URL(url).host
-  } catch {
-    return ""
+/** A TCP connection whose authority also identifies its target to the guard. */
+export function networkUrl(url: string, protocols: readonly string[]): URL {
+  if (typeof url === "string" && URL.canParse(url)) {
+    const parsed = new URL(url)
+    if (
+      protocols.includes(parsed.protocol) &&
+      parsed.hostname &&
+      !parsed.hostname.includes("%") &&
+      parsed.port !== "0"
+    ) {
+      return parsed
+    }
   }
+  throw new Error(
+    `[@withseam/sql] use a ${protocols.join(" or ")} URL with a network host and a valid port`,
+  )
 }
 
 export function assertIdentifier(identifier: string): string {

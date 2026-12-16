@@ -57,6 +57,7 @@ export type {
   StoreRecord,
   ResourceCapabilities,
   ResourceSpec,
+  StorageClaim,
   StoreAdapter,
   StoreTarget,
 } from "./store.js"

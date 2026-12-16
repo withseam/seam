@@ -74,18 +74,27 @@ For an event, set `occurredAt` to the name of a field whose records return an
 with the application's test window, using a dedicated backing store or
 namespace. Register each physical event source once and share that sandbox
 across scenarios. Fixture-event exclusion is keyed by the registered store
-and resource; separate adapters targeting the same event source can bypass
-it under different names ([#43](https://github.com/withseam/seam/issues/43)).
+and resource. The guard refuses overlapping physical storage claims before
+the first run (ADR 0027).
 
 ### `target`
 
 Say what the adapter is connected to, for the sandbox's connection guard
 (ADR 0017). Return `{ kind: "memory" }` only for a store that lives in the
-process. Otherwise return `{ kind: "external", system, endpoint, names }`:
+process. Otherwise return `{ kind: "external", system, endpoint, names, storage }`:
 
 - `system`: a short label, such as `"postgresql"`.
 - `endpoint`: where the client is configured to connect, as written. Do not resolve it.
 - `names`: every namespace the adapter can read or write, such as a database, a project or buckets. Ask the server when it can tell (`current_database()`), rather than repeating the configuration. Return an empty list if you cannot identify them; users then allow the target explicitly.
+- `storage`: claims for the full physical read and write scope. Use the same
+  opaque domain object or stable domain string for adapters that share a
+  backing store. Declare one partition per physical table, bucket or
+  equivalent. Add a prefix if only that part of the partition is accessible.
+  A missing prefix claims the entire partition. External stores with
+  resources need at least one claim. In-process stores can also supply
+  claims when multiple adapter objects can wrap the same storage. Keep
+  claims disjoint and stable for the lifetime of the registration. Omit credentials
+  (ADR 0027).
 
 The guard catches configuration mistakes. It does not replace separate
 credentials for test environments.
@@ -283,6 +292,14 @@ refused before the adapter sends a request. Firestore's direct read by id
 answers 404 both for a missing document and for a missing database;
 @withseam/firebase lists the collection once before trusting a 404, so a misnamed
 `database` fails instead of reading as absent.
+
+### SQL connection addresses
+
+MySQL and PostgreSQL dialects take TCP URLs with a network host. The optional
+port defaults to 3306 or 5432 respectively. Specify the host and any custom
+port in the URL authority. PostgreSQL query parameters that override the
+endpoint and MySQL socket or stream overrides are rejected so the driver and
+sandbox guard agree about which target the connection uses.
 
 ### SQLite
 

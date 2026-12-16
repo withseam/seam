@@ -138,8 +138,9 @@ concrete use case whose need has been shown (AGENTS.md).
 2. **Injective identity.** Distinct entries for the same registered resource
    type take distinct locations. Setup creates one resource per entry, so
    verification requires one resource per entry. Register a physical resource
-   once. The engine does not currently detect when different registrations
-   expose the same backing data (#43).
+   once. The sandbox rejects overlapping physical storage claims before a
+   run (ADR 0027). Distinct endpoints can still route to the same backing
+   data when the adapter cannot identify them as aliases.
 3. **Declared completeness.** The same assignment accounts for every eligible
    resource matching each declared complete scope. For events, eligibility and
    reserved carried history follow §11.
@@ -656,9 +657,9 @@ interface StoreAdapter {
     record of what its setups created. When setup attempts an event write
     whose location is unknown, verification of that event type is refused in
     that sandbox. The ledger is sandbox-local, so a fresh sandbox over the
-    same inbox has no record of earlier writes. Different adapter objects
-    registered against the same inbox can bypass that exclusion even within
-    one sandbox (#43). Use one registration per physical event source.
+    same inbox has no record of earlier writes. A sandbox rejects overlapping
+    physical storage claims (ADR 0027). Use one registration per physical
+    event source, including when separate endpoints route to the same inbox.
 
   An inherited event happened in an earlier run, so it is carried and
   never verified again. An inherited event that no `before` snapshot
@@ -751,6 +752,9 @@ An instance belongs to a **sandbox**, created with `createSandbox({ name, stores
   nested expressions and refuses `generated()` inside structures or scopes.
 - Stores without static types validate at run time with the same resource
   specs.
+- Define and run a manifest with the same loaded copy of Core. Core checks
+  that it issued the manifest before interpreting expressions; an expression
+  from another module copy does not become ordinary JSON.
 - Type-checking cost is a design constraint (ADR 0007). The legacy builder's
   deep conditional types ran the checker out of memory on small changes. CI
   measures type-check time and checks instantiation and memory limits for the

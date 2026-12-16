@@ -186,12 +186,18 @@ export function mailpitStore(options: MailpitOptions): StoreAdapter {
   return {
     resources: { messages: MESSAGES },
     // A mailbox has no name: the guard needs an explicit pattern for it.
-    target: async () => ({
-      kind: "external",
-      system: "mailpit",
-      endpoint: endpointOf(options.url),
-      names: [],
-    }),
+    async target() {
+      const endpoint = endpointOf(base)
+      if (!endpoint) throw new Error("[@withseam/mailpit] a mailbox URL is required")
+      const path = new URL(base).pathname
+      return {
+        kind: "external",
+        system: "mailpit",
+        endpoint,
+        names: [],
+        storage: [{ domain: JSON.stringify(["mailpit", endpoint, path]), partition: "messages" }],
+      }
+    },
     async materialize(resource, values) {
       checkResource(resource)
       // Setup sends a real message; the core records it as created by setup.

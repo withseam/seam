@@ -144,6 +144,16 @@ export function firebaseAuthStore(options: FirebaseAuthOptions): StoreAdapter {
       system: "firebase-auth",
       endpoint: endpointOf(options.url),
       names: [`projects/${options.projectId}`],
+      storage: [
+        {
+          domain: JSON.stringify([
+            "firebase-auth",
+            endpointOf(options.url),
+            new URL(base).pathname,
+          ]),
+          partition: options.projectId,
+        },
+      ],
     }),
     async materialize(resource, values) {
       check(resource)
