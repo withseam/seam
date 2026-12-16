@@ -72,9 +72,9 @@ function endpointOf(url: string): string {
   }
 }
 
-/** A project id go into request paths and the guard's names, so they must be plain ids. */
+/** A project id goes into request paths and the guard's names, so it must be a plain id. */
 function checkId(value: string, what: string): string {
-  if (!/^[a-z0-9][a-z0-9-]*$/.test(value) && value !== "(default)")
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(value))
     throw new Error(`[seam-firebase] ${what} "${value}" is not a valid id`)
   return value
 }
