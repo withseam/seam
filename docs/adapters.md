@@ -240,6 +240,11 @@ The generated conformance suite runs on memory, MySQL and PostgreSQL. The
 single-resource suite runs against GCS, Firestore, Firebase Auth and MailPit
 emulators in CI. Each adapter also runs store-specific integration tests.
 
+[`seam-s3`](../packages/s3/README.md) uses bucket-scoped discovery and content
+readback. It runs the same resource suite with a pinned RustFS server. It
+checks complete and absent scopes within a configured bucket, reads all list
+pages and refuses encoded content and incomplete reads. Cleanup is unavailable.
+
 Firebase Auth refuses a listing that reaches `listingCap`. Configure an
 integer from 1 to 500 (the default). The service may report only the capped
 count, so that count cannot establish that every user was read.

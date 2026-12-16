@@ -25,3 +25,4 @@ ADRs are not edited after acceptance; a later ADR supersedes an earlier one.
 | [0018](0018-typed-manifests.md)                | Typed manifests through resource and entry handles                                             |
 | [0019](0019-resource-capabilities.md)          | Declare fixture and discovery support per resource                                             |
 | [0020](0020-setup-owned-cleanup.md)            | Explicit cleanup with proof of setup ownership                                                 |
+| [0024](0024-s3-object-evidence.md)             | S3 object reads use buckets and conditional requests                                           |
