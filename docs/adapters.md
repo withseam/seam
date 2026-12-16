@@ -140,6 +140,8 @@ application. See `packages/sql/src/__tests__/conformance.integration.test.ts`.
 For a resource with a different shape, use `resourceConformanceSuite`.
 It checks setup and observations, detects a changed value, and checks
 absence and exact completeness before and after writes to the backing store.
+It checks that whole-resource discovery works or reports the required
+partition fields as declared.
 For events, the suite uses a time window and checks that application
 verification excludes events created during setup.
 

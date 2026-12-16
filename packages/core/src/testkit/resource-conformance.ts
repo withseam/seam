@@ -42,6 +42,8 @@ export function resourceConformanceSuite(
     const store = harness.store()
     const spec = store.resources[harness.resource]
     check(spec, `the store did not declare ${harness.resource}`)
+    const { discover, setup } = spec.capabilities
+    check(setup && discover !== false, "the resource suite requires setup and discovery")
     const seam = createSeam({ stores: { store }, targets: harness.targets })
     const startedAt = systemClock.now()
     const fields: EntryFields<typeof handle> = {
@@ -77,7 +79,7 @@ export function resourceConformanceSuite(
       }
       return sample
     }
-    return { seam, spec, complete, expected, verify, checkObservation }
+    return { seam, spec, discover, complete, expected, verify, checkObservation }
   }
 
   api.describe(`${name}: resource conformance`, () => {
@@ -139,6 +141,29 @@ export function resourceConformanceSuite(
           result.failures.some((f) => f.kind === "unexpected"),
         "the complete scope did not report the extra resource",
       )
+    })
+
+    api.test("whole-resource discovery agrees with the adapter's declaration", async () => {
+      const { discover, verify } = start()
+      const absent = defineManifest("unfiltered", (m) => m.absent(handle, {}))
+      if (discover === "all") {
+        await harness.insert(harness.fixture)
+        check(
+          (await verify(absent)).snapshot.verdict === "violated",
+          "unfiltered discovery did not find the existing resource",
+        )
+      } else {
+        const error = await verify(absent).then(
+          () => undefined,
+          (cause: unknown) => cause,
+        )
+        check(
+          error instanceof Error &&
+            error.message.includes("discovery requires a concrete value") &&
+            discover.partition.every((field) => error.message.includes(field)),
+          "unfiltered discovery did not report the missing partition fields",
+        )
+      }
     })
   })
 }
