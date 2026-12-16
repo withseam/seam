@@ -19,6 +19,16 @@ Instructions for coding agents (and humans) working in this repository.
   not only databases, and it reuses the application's existing models. Reuse
   structure, never expectations: the implementation and observed data are
   never adopted as expected values unconditionally (DESIGN.md §1). Reuse existing code only when it fits the new design.
+- Seam's core value: declare the expected state once and use the same contract
+  for fixture setup and verification, in ordinary E2E and API integration
+  tests. That covers state across stores, generated values and references,
+  typed manifests from existing models, splitting long business flows,
+  detecting unintended changes and clear diagnostics.
+- Users choose their test methods. Properties that help property-based or
+  model-based testing are kept, but they are not product requirements. There
+  is no API for a particular test method (no actions, transitions,
+  state-transition DSL, scenario runner or trace generator), and the ordinary
+  E2E API is never made more complex for another method's sake.
 - Record design decisions as ADRs in `docs/adr/`. Do not edit an accepted ADR;
   supersede it.
 
@@ -59,3 +69,13 @@ abstractions and extension points nobody uses yet.
   `pnpm` directly. `vp fmt` needs `-c .oxfmtrc.json`.
 - Code review: CodeRabbit. Address soundness and precision findings. Findings
   that only argue for compatibility with drizzle-seam can be declined.
+- When CodeRabbit is unavailable, an independent review replaces it: CI
+  passes; an agent other than the implementer independently reviews the diff,
+  the related code, DESIGN.md, the ADRs, this file and the tests, without
+  assuming the implementer's design is correct; it looks first for false
+  verification successes, setup/verification mismatches, weakened guarantees,
+  unneeded API or abstraction, simpler designs and type/runtime disagreement;
+  significant findings are resolved (fixed, or declined with a recorded
+  reason) and the diff is re-reviewed after fixes change it; the review and
+  the remaining limitations are recorded on the pull request. Required checks
+  and branch protection are never disabled or bypassed.
