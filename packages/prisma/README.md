@@ -15,7 +15,7 @@ generator seam {
 }
 ```
 
-Run `vp exec prisma generate` (select `--generator seam` if you want to emit
+Run `npm exec -- prisma generate` (select `--generator seam` if you want to emit
 only the Seam schema). Import the two exports from the generated file:
 
 ```ts

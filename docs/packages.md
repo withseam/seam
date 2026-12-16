@@ -61,12 +61,12 @@ PostgreSQL with Drizzle and tarballs copied under `./packages`:
 
 ```sh
 npm install -D ./packages/withseam-core-*.tgz ./packages/withseam-sql-*.tgz \
-  ./packages/withseam-drizzle-*.tgz pg drizzle-orm
+  ./packages/withseam-drizzle-*.tgz 'pg@^8.23.1' drizzle-orm
 ```
 
 - Core provides ESM and declarations for Node 22 or newer and has no
   runtime dependencies.
-- SQL uses optional driver peers. Install `pg` for PostgreSQL or `mysql2`
+- SQL uses optional driver peers. Install `pg@^8.23.1` for PostgreSQL or `mysql2`
   for MySQL. SQLite uses `node:sqlite`. TypeScript projects that import
   `@withseam/sql/sqlite` need `@types/node` and `"node"` in their configured
   TypeScript `types` list if they set one.

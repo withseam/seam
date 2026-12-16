@@ -7,7 +7,7 @@ metadata from Drizzle or Prisma, then pass the dialect and tables to
 
 | Entry point | Driver |
 | --- | --- |
-| `@withseam/sql/postgres` | `pg` |
+| `@withseam/sql/postgres` | `pg` 8.23.1 or a compatible 8.x release |
 | `@withseam/sql/mysql` | `mysql2` |
 | `@withseam/sql/sqlite` | Node's built-in `node:sqlite` (Node 22.13+) |
 
