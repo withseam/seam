@@ -139,11 +139,13 @@ function column(
   }
   const types = native ? nativeTypes[provider] : defaults
   const typeName = native ?? field.type
-  const type = values?.length
+  let type = values?.length
     ? "string"
     : Object.hasOwn(types, typeName)
       ? types[typeName]
       : undefined
+  // Prisma emits BOOLEAN for this combination and TINYINT for Int @db.TinyInt.
+  if (provider === "mysql" && native === "TinyInt" && field.type === "Boolean") type = "boolean"
   if (!type) throw new Error(`[seam-prisma] ${where}: unsupported ${provider} type "${typeName}"`)
 
   const { generated, counter } = databaseDefault(field, where)

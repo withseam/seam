@@ -32,7 +32,12 @@ const values = {
 } as const
 
 const mysqlContract = defineManifest("mysql", (m) => {
-  const account = m.entry("account", mysql.Account, { ...values, app_id: "app-id" })
+  const account = m.entry("account", mysql.Account, {
+    ...values,
+    app_id: "app-id",
+    is_enabled: true,
+    severity_tiny: 2,
+  })
   m.entry("note", mysql.Note, {
     account_id: expr.ref(account, "account_id"),
     note_number: 1,
@@ -41,6 +46,10 @@ const mysqlContract = defineManifest("mysql", (m) => {
   const invalid = () => {
     // @ts-expect-error cuid() is evaluated by Prisma Client, not the database
     m.entry("prisma-default", mysql.Account, { app_id: expr.generated() })
+    // @ts-expect-error Boolean @db.TinyInt maps to MySQL BOOLEAN.
+    m.entry("boolean-as-number", mysql.Account, { is_enabled: 1 })
+    // @ts-expect-error Int @db.TinyInt is a numeric TINYINT.
+    m.entry("integer-as-boolean", mysql.Account, { severity_tiny: true })
   }
   void invalid
 })
@@ -147,7 +156,8 @@ export async function main(mysqlUrl?: string, postgresUrl?: string) {
         state ENUM('draft','open') NOT NULL DEFAULT 'draft',
         local_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
         absolute_at TIMESTAMP(4) NOT NULL DEFAULT CURRENT_TIMESTAMP(4),
-        updated_at DATETIME(3) NOT NULL, avatar VARBINARY(32), confidence FLOAT
+        updated_at DATETIME(3) NOT NULL, avatar VARBINARY(32), confidence FLOAT,
+        is_enabled BOOLEAN NOT NULL DEFAULT FALSE, severity_tiny TINYINT NOT NULL DEFAULT 0
       )`,
           `DROP TABLE ${account}`,
         ],

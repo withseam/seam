@@ -23,6 +23,8 @@ model Account {
   updated     DateTime  @updatedAt @map("updated_at")
   avatar      Bytes?    @db.VarBinary(32)
   confidence  Float?    @db.Float
+  enabled     Boolean   @db.TinyInt @default(false) @map("is_enabled")
+  severity    Int       @db.TinyInt @default(0) @map("severity_tiny")
   notes       Note[]
   @@map("PREFIX_accounts")
 }
