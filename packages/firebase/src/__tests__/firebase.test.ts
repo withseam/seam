@@ -140,3 +140,92 @@ describe("Firestore resource paths", () => {
     },
   )
 })
+
+describe("Firestore discovery evidence", () => {
+  const root = "projects/seam-test/databases/(default)/documents"
+  const profiles = resource("db", "profiles")
+  const profile = defineManifest("profile", (m) => m.entry("kim", profiles, { id: "kim" }))
+  const noKim = defineManifest("no profile", (m) => m.absent(profiles, { id: "kim" }))
+  const empty = defineManifest("empty profiles", (m) => m.absent(profiles, {}))
+  function createTestSeam() {
+    const db = firestoreStore({
+      url: "http://emulator.invalid",
+      projectId: "seam-test",
+      collections: ["profiles"],
+    })
+    return createSeam({ stores: { db } })
+  }
+  afterEach(() => vi.unstubAllGlobals())
+
+  test.each([
+    "projects/other-project/databases/(default)/documents/profiles/kim",
+    "projects/seam-test/databases/other-database/documents/profiles/kim",
+    `${root}/archive/kim`,
+    `${root}/profiles/team/archived/kim`,
+  ])("refuses a same-id document from another resource (%s)", async (name) => {
+    vi.stubGlobal("fetch", async () => Response.json({ name }))
+    await expect(createTestSeam().verify(profile)).rejects.toThrow(/unexpected document name/)
+  })
+
+  test("a wrong document in a direct response does not prove absence", async () => {
+    vi.stubGlobal("fetch", async () => Response.json({ name: `${root}/profiles/lee` }))
+    await expect(createTestSeam().verify(noKim)).rejects.toThrow(/unexpected document id/)
+  })
+
+  test("a foreign document in a list does not contribute to a match", async () => {
+    vi.stubGlobal("fetch", async () =>
+      Response.json({
+        documents: [{ name: `${root}/archive/kim`, fields: { label: { stringValue: "Kim" } } }],
+      }),
+    )
+    const candidate = defineManifest("profile", (m) => m.entry("kim", profiles, { label: "Kim" }))
+    await expect(createTestSeam().verify(candidate)).rejects.toThrow(/unexpected document name/)
+  })
+
+  test.each([
+    { error: { message: "upstream unavailable" } },
+    { documents: null },
+    { nextPageToken: false },
+    { documents: {} },
+  ])("a malformed list response does not prove absence (%j)", async (page) => {
+    vi.stubGlobal("fetch", async () => Response.json(page))
+    await expect(createTestSeam().verify(empty)).rejects.toThrow(/invalid document list/)
+  })
+
+  test("a malformed collection probe cannot corroborate a missing document", async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(Response.json({ error: { message: "upstream unavailable" } }))
+    vi.stubGlobal("fetch", fetch)
+    await expect(createTestSeam().verify(noKim)).rejects.toThrow(/invalid document list/)
+  })
+
+  test("a document named by the collection probe contradicts a missing response", async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(Response.json({ documents: [{ name: `${root}/profiles/kim` }] }))
+    vi.stubGlobal("fetch", fetch)
+    await expect(createTestSeam().verify(noKim)).rejects.toThrow(/missing document appeared/)
+  })
+
+  test("a repeated pagination token does not prove that the list is complete", async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json({ nextPageToken: "same" }))
+      .mockResolvedValueOnce(Response.json({ nextPageToken: "same" }))
+      .mockResolvedValueOnce(Response.json({}))
+    vi.stubGlobal("fetch", fetch)
+    await expect(createTestSeam().verify(empty)).rejects.toThrow(/repeated document list token/)
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  test.each([{}, { documents: [] }, { nextPageToken: "" }])(
+    "an empty collection can prove absence (%j)",
+    async (page) => {
+      vi.stubGlobal("fetch", async () => Response.json(page))
+      await expect(createTestSeam().verify(empty)).resolves.toMatchObject({ passed: true })
+    },
+  )
+})

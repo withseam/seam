@@ -93,7 +93,9 @@ export function toFirestore(value: SeamValue, path: string): Value {
         },
       }
     default:
-      throw new Error(`[@withseam/firebase] ${path}: Firestore has no type for ${formatValue(value)}`)
+      throw new Error(
+        `[@withseam/firebase] ${path}: Firestore has no type for ${formatValue(value)}`,
+      )
   }
 }
 
@@ -182,7 +184,9 @@ export function firestoreStore(options: FirestoreOptions): FirestoreStore {
   const call = async <T>(path: string, init: RequestInit = {}): Promise<T> => {
     const response = await fetch(`${base}${path}`, { ...init, headers })
     if (!response.ok)
-      throw new Error(`[@withseam/firebase] ${init.method ?? "GET"} ${path}: HTTP ${response.status}`)
+      throw new Error(
+        `[@withseam/firebase] ${init.method ?? "GET"} ${path}: HTTP ${response.status}`,
+      )
     return (await response.json()) as T
   }
   const collection = (resource: string) => {
@@ -194,8 +198,24 @@ export function firestoreStore(options: FirestoreOptions): FirestoreStore {
     }
     return `/v1/${root}/documents/${path}`
   }
-  const read = (resource: string, document: Document): StoreRecord => {
-    const id = document.name.slice(document.name.lastIndexOf("/") + 1)
+  const read = (resource: string, document: Document, expectedId?: string): StoreRecord => {
+    const prefix = `${root}/documents/${resource}/`
+    const id =
+      typeof document?.name === "string" && document.name.startsWith(prefix)
+        ? document.name.slice(prefix.length)
+        : ""
+    if (!validPathSegment(id, true)) {
+      throw new Error(`[@withseam/firebase] ${resource}: unexpected document name`)
+    }
+    if (expectedId !== undefined && expectedId !== id) {
+      throw new Error(`[@withseam/firebase] ${resource}: unexpected document id`)
+    }
+    if (
+      document.fields !== undefined &&
+      (!document.fields || typeof document.fields !== "object" || Array.isArray(document.fields))
+    ) {
+      throw new Error(`[@withseam/firebase] ${resource}: invalid document fields`)
+    }
     if (document.fields && Object.hasOwn(document.fields, "id")) {
       throw new Error(
         `[@withseam/firebase] ${resource}/${id}: a field named "id" collides with the document id`,
@@ -210,6 +230,25 @@ export function firestoreStore(options: FirestoreOptions): FirestoreStore {
         ]),
       ),
     })
+  }
+  const listPage = async (resource: string, query: string) => {
+    const page = await call<{ documents?: Document[]; nextPageToken?: string }>(
+      `${collection(resource)}?${query}`,
+    )
+    if (
+      !page ||
+      typeof page !== "object" ||
+      Array.isArray(page) ||
+      Object.keys(page).some((key) => key !== "documents" && key !== "nextPageToken") ||
+      (page.documents !== undefined && !Array.isArray(page.documents)) ||
+      (page.nextPageToken !== undefined && typeof page.nextPageToken !== "string")
+    ) {
+      throw new Error(`[@withseam/firebase] ${resource}: invalid document list`)
+    }
+    return {
+      records: (page.documents ?? []).map((document) => read(resource, document)),
+      nextPageToken: page.nextPageToken,
+    }
   }
 
   return {
@@ -232,42 +271,56 @@ export function firestoreStore(options: FirestoreOptions): FirestoreStore {
         method: "POST",
         body: JSON.stringify({ fields }),
       })
-      return read(resource, document)
+      return read(resource, document, id)
     },
     async discover(resource, filters: readonly Filter[]) {
       // A known id is a direct read; anything else lists the collection.
-      const ids = filters.map((f) =>
-        typeof f.id === "string" ? documentId(f.id, true) : undefined,
-      )
-      if (filters.length > 0 && ids.every((id) => id !== undefined)) {
+      const ids = new Map<string, string>()
+      for (const filter of filters) {
+        if (typeof filter.id === "string") ids.set(filter.id, documentId(filter.id, true))
+      }
+      if (filters.length > 0 && filters.every((filter) => typeof filter.id === "string")) {
         const found: StoreRecord[] = []
-        for (const id of new Set(ids as string[])) {
-          const response = await fetch(`${base}${collection(resource)}/${id}`, {
+        for (const [id, pathId] of ids) {
+          const response = await fetch(`${base}${collection(resource)}/${pathId}`, {
             headers,
           })
           if (response.status === 404) {
             // A missing database also answers 404: list the collection once,
             // which fails for a database that does not exist, before trusting
             // that the document is absent.
-            await call(`${collection(resource)}?pageSize=1`)
+            const { records } = await listPage(resource, "pageSize=1")
+            if (records.some((record) => record.id === id)) {
+              throw new Error(
+                `[@withseam/firebase] ${resource}: a missing document appeared in its list`,
+              )
+            }
             continue
           }
           if (!response.ok)
             throw new Error(`[@withseam/firebase] GET ${resource}/${id}: HTTP ${response.status}`)
-          found.push(read(resource, (await response.json()) as Document))
+          found.push(read(resource, (await response.json()) as Document, id))
         }
         return found
       }
-      const documents: Document[] = []
+      const records: StoreRecord[] = []
+      const tokens = new Set<string>()
       let pageToken: string | undefined
       do {
-        const page = await call<{ documents?: Document[]; nextPageToken?: string }>(
-          `${collection(resource)}?pageSize=300${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ""}`,
+        const page = await listPage(
+          resource,
+          `pageSize=300${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ""}`,
         )
-        documents.push(...(page.documents ?? []))
+        records.push(...page.records)
         pageToken = page.nextPageToken
+        if (pageToken) {
+          if (tokens.has(pageToken)) {
+            throw new Error(`[@withseam/firebase] ${resource}: repeated document list token`)
+          }
+          tokens.add(pageToken)
+        }
       } while (pageToken)
-      return documents.map((d) => read(resource, d))
+      return records
     },
     async clear() {
       await fetch(`${base}/emulator/v1/${root}/documents`, { method: "DELETE" })
