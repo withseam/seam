@@ -1,6 +1,7 @@
 /** SQLite through node:sqlite. Integers and text never pass through lossy driver conversions. */
 
-import { basename, resolve } from "node:path"
+import { lstatSync, realpathSync } from "node:fs"
+import { basename, dirname, join, resolve } from "node:path"
 import { DatabaseSync, type SQLInputValue } from "node:sqlite"
 import { Bytes, valueEquals, type SeamValue } from "seam-core"
 import { assertIdentifier, type Dialect, type Row } from "./dialect.js"
@@ -107,16 +108,20 @@ function toDriver(value: SeamValue, column: SqlColumn): SQLInputValue {
 export function sqliteDialect(options: SqliteOptions = {}): SqliteDialect {
   const path = options.path ?? ":memory:"
   if (path === "") throw new Error("[seam-sql] give SQLite a file path or use :memory:")
-  const database = new DatabaseSync(path === ":memory:" ? path : resolve(path), {
-    enableForeignKeyConstraints: true,
-  })
+  const file = path === ":memory:" ? path : sqliteFile(path)
+  let opened: DatabaseSync | undefined
+  let closed = false
+  const open = () => {
+    if (closed) throw new Error("[seam-sql] SQLite connection is closed")
+    return (opened ??= new DatabaseSync(file, { enableForeignKeyConstraints: true }))
+  }
   const exactRows = (sql: string, params: readonly unknown[]): Row[] => {
-    const statement = database.prepare(sql)
+    const statement = open().prepare(sql)
     statement.setReadBigInts(true)
     return statement.all(...(params as SQLInputValue[]))
   }
   const requireUtf8 = () => {
-    if (database.prepare("PRAGMA main.encoding").get()?.encoding !== "UTF-8") {
+    if (open().prepare("PRAGMA main.encoding").get()?.encoding !== "UTF-8") {
       throw new Error("[seam-sql] SQLite requires a UTF-8 database")
     }
   }
@@ -127,7 +132,9 @@ export function sqliteDialect(options: SqliteOptions = {}): SqliteDialect {
 
   return {
     name: "sqlite",
-    database,
+    get database() {
+      return open()
+    },
     quote,
     placeholder: () => "?",
     query: async (sql, params) => exactRows(sql, params),
@@ -135,6 +142,7 @@ export function sqliteDialect(options: SqliteOptions = {}): SqliteDialect {
     toDriver,
     fromDriver,
     async insert(table, row) {
+      const database = open()
       const read = select(table)
       const keys = table.primaryKey.map((name) =>
         table.columns.find((field) => field.name === name)!,
@@ -186,6 +194,7 @@ export function sqliteDialect(options: SqliteOptions = {}): SqliteDialect {
     },
     async introspect(tables) {
       requireUtf8()
+      const database = open()
       const tableInfo = database.prepare(
         "SELECT type, wr FROM pragma_table_list WHERE schema = 'main' AND name = ?",
       )
@@ -230,16 +239,25 @@ export function sqliteDialect(options: SqliteOptions = {}): SqliteDialect {
     },
     async target() {
       if (path === ":memory:") return { kind: "memory" }
-      const file = database
-        .prepare("SELECT file FROM pragma_database_list WHERE name = 'main'")
-        .get()?.file
-      if (typeof file !== "string" || !file) {
+      // A guard must be able to refuse a new file before SQLite opens it.
+      const actual = opened
+        ? opened.prepare("SELECT file FROM pragma_database_list WHERE name = 'main'").get()?.file
+        : sqliteFile(file)
+      if (typeof actual !== "string" || !actual) {
         throw new Error("[seam-sql] SQLite could not identify the database file")
       }
-      return { kind: "external", system: "sqlite", endpoint: file, names: [basename(file)] }
+      return { kind: "external", system: "sqlite", endpoint: actual, names: [basename(actual)] }
     },
     async close() {
-      database.close()
+      if (!closed) opened?.close()
+      closed = true
     },
   }
+}
+
+function sqliteFile(path: string): string {
+  const absolute = resolve(path)
+  // Requiring realpath for existing links also rejects a dangling link.
+  if (lstatSync(absolute, { throwIfNoEntry: false })) return realpathSync(absolute)
+  return join(realpathSync(dirname(absolute)), basename(absolute))
 }

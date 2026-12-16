@@ -40,6 +40,9 @@ still stored in SQLite.
 - Foreign key enforcement is enabled. In-memory databases have in-process
   targets. File databases report the main database's path and basename to
   the sandbox guard, which evaluates the basename for the default policy.
+  A file is opened lazily after a guarded run accepts the resolved target.
+  Direct dialect APIs such as introspection and `database` access are outside
+  the sandbox guard.
 
 ## Consequences
 

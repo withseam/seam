@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, rmSync, symlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, test } from "vitest"
@@ -263,6 +263,42 @@ test("a filename stays subject to the connection guard even under a test directo
     expect(dialect.database.prepare("SELECT id FROM items").all()).toEqual([])
     const allowed = createSeam({ stores: { db }, targets: [{ system: "sqlite", endpoint: path }] })
     expect((await allowed.setup(manifest)).verdict).toBe("satisfied")
+  } finally {
+    await dialect.close()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test("a denied SQLite target is resolved without creating the database", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "seam-test-"))
+  const path = join(directory, "application.sqlite")
+  const dialect = sqliteDialect({ path })
+  try {
+    const db = sqlStore({
+      dialect,
+      tables: [
+        {
+          name: "items",
+          primaryKey: ["id"],
+          columns: [{ name: "id", type: "bigint", generated: false, nullable: false }],
+        },
+      ],
+    })
+    const manifest = defineManifest("application", (m) => m.entry("sample", items, { id: 1n }))
+    await expect(createSeam({ stores: { db } }).setup(manifest)).rejects.toThrow(
+      /targets do not allow/,
+    )
+    expect(existsSync(path)).toBe(false)
+
+    dialect.database.exec("CREATE TABLE items (id INTEGER PRIMARY KEY)")
+    const link = join(directory, "seam-test.sqlite")
+    symlinkSync(path, link)
+    const alias = sqliteDialect({ path: link })
+    try {
+      expect(await alias.target()).toMatchObject({ endpoint: path, names: ["application.sqlite"] })
+    } finally {
+      await alias.close()
+    }
   } finally {
     await dialect.close()
     rmSync(directory, { recursive: true, force: true })
