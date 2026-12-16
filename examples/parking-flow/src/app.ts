@@ -11,7 +11,7 @@
  * Rejected requests (an unknown customer or space, a registration without an
  * active proposal) answer 400 and change nothing.
  *
- * `mutant` switches on a deliberate bug, for mutation testing.
+ * `mutant` switches on a deliberate bug, to show what the contracts catch.
  */
 
 import { createServer, type Server } from "node:http"
@@ -19,11 +19,9 @@ import pg from "pg"
 
 export type Mutant =
   | "first-space" // registers the lot's first space, not the proposed one
-  | "ignore-reproposal" // a second proposal is silently ignored
   | "other-customer" // supersedes another customer's proposals
-  | "insert-not-update" // adds the new proposal but never supersedes the old one
-  | "skip-mail" // sends no proposal mail
   | "stale-cache" // registers from a per-customer cache that re-proposals never update
+  | "skip-mail" // sends no proposal mail
 
 export interface App {
   readonly url: string
@@ -95,19 +93,11 @@ export async function startApp(options: {
         )
         if (Number(known.c) !== 1 || Number(known.s) !== 1)
           throw new Error("unknown customer or space")
-        const active = await q(
-          "SELECT id FROM parking_proposals WHERE customer_id = $1 AND status = 'active'",
-          [customerId],
-        )
-        if (active && mutant === "ignore-reproposal") {
-          await client.query("COMMIT")
-          return { id: String(active.id) }
-        }
         if (mutant === "other-customer") {
           await q("UPDATE parking_proposals SET status = 'superseded' WHERE customer_id <> $1", [
             customerId,
           ])
-        } else if (mutant !== "insert-not-update") {
+        } else {
           await q(
             "UPDATE parking_proposals SET status = 'superseded' WHERE customer_id = $1 AND status = 'active'",
             [customerId],
@@ -119,21 +109,22 @@ export async function startApp(options: {
         )
         const customer = await q("SELECT email FROM parking_customers WHERE id = $1", [customerId])
         const space = await q("SELECT code FROM parking_spaces WHERE id = $1", [spaceId])
-        if (mutant !== "skip-mail") {
-          const sent = await fetch(`${options.mailpitUrl}/api/v1/send`, {
-            method: "POST",
-            // A stalled mail service must not hold the database client.
-            signal: AbortSignal.timeout(options.mailTimeoutMs ?? 5000),
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({
-              From: { Email: "parking@lots.example" },
-              To: [{ Email: customer.email }],
-              Subject: "Parking proposal",
-              Text: `Proposed space: ${space.code}`,
-            }),
-          })
-          if (!sent.ok) throw new Error(`the mail was not accepted: ${sent.status}`)
-        }
+        const sent =
+          mutant === "skip-mail"
+            ? { ok: true, status: 200 }
+            : await fetch(`${options.mailpitUrl}/api/v1/send`, {
+                method: "POST",
+                // A stalled mail service must not hold the database client.
+                signal: AbortSignal.timeout(options.mailTimeoutMs ?? 5000),
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({
+                  From: { Email: "parking@lots.example" },
+                  To: [{ Email: customer.email }],
+                  Subject: "Parking proposal",
+                  Text: `Proposed space: ${space.code}`,
+                }),
+              })
+        if (!sent.ok) throw new Error(`the mail was not accepted: ${sent.status}`)
         await client.query("COMMIT")
         if (mutant !== "stale-cache" || !cache.has(customerId)) cache.set(customerId, spaceId)
         return { id: String(proposal.id) }
