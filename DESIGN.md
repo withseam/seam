@@ -49,10 +49,12 @@ meant to cover relational and document databases, object storage, caches,
 authentication, sessions, browser storage, client-side application state,
 mail, message queues and external API mocks.
 
-They need not share one semantics. Persistent state, events, mock
-configuration and runtime state stay distinct kinds, and each adapter states
-what it can observe, what it can construct and what it can guarantee
-(ADR 0006).
+The adapter protocol distinguishes current state (`persistent`, the default)
+from events that happened within a test window (`event`). Current state can
+live in a process or a browser document. A resource's capabilities say whether
+it can be set up and what can be observed (ADR 0019). Mock configuration is a
+potential use case with its own requirements (#51), including fixture inputs
+that may have no observable state.
 
 ### Reuse models, keep the oracle independent
 
@@ -133,12 +135,15 @@ concrete use case whose need has been shown (AGENTS.md).
    (type-aware, lossless), a rule holds its membership predicate, and a
    reference is an equality between two entries' fields. Completeness,
    absence and removals hold under that same assignment.
-2. **Injective identity.** Distinct entries take distinct resources. Setup
-   creates one resource per entry, so verification requires one resource
-   per entry.
-3. **Declared completeness.** For every declared complete scope, the resources
-   that satisfy the scope's predicate are exactly the entries declared in it.
-4. **Declared absence.** No resource matches an absence constraint.
+2. **Injective identity.** Distinct entries for the same registered resource
+   type take distinct locations. Setup creates one resource per entry, so
+   verification requires one resource per entry. Register a physical resource
+   once. The engine does not currently detect when different registrations
+   expose the same backing data (#43).
+3. **Declared completeness.** The same assignment accounts for every eligible
+   resource matching each declared complete scope. For events, eligibility and
+   reserved carried history follow §11.
+4. **Declared absence.** No eligible resource matches an absence constraint.
 5. **No guessing.** An entry is bound only when every solution gives it the
    same resource (the backbone). Otherwise it is reported as ambiguous, and
    nothing about it is recorded or carried to a later run.
@@ -155,10 +160,13 @@ concrete use case whose need has been shown (AGENTS.md).
 
 Seam does **not** guarantee:
 
-- **Attributability.** Seam does not isolate runs. Resources outside declared
-  scopes are not inspected. Isolation is a convention (unique generated scope
-  keys, disposable sandboxes); when it is violated inside a declared scope,
-  verification fails, and outside declared scopes it is invisible.
+- **Attributability.** Seam does not isolate runs or identify which run wrote
+  persistent data. A pre-existing resource in a shared environment can satisfy
+  an entry if it matches the contract. A complete scope detects extra matching
+  resources, an absence constraint detects any matching resource, and a
+  `before` pin restricts identity to a known location. None identifies the
+  writer. Use unique scope keys or disposable sandboxes for isolation.
+  A pass says nothing about changes outside the declared contract.
 - **Reachability of every concrete state.** A fixture is generated from a
   contract that a real run satisfied. Setup samples _one_ member of each rule's
   set and leaves undeclared fields to the store's defaults, so a particular
@@ -180,7 +188,8 @@ Seam guarantees less than the formal concept, the difference is stated.
   - P is the parent manifest, C is the application step, and Q is the child
     manifest. Each manifest is the postcondition of the scenario that ends at
     it and the precondition of the scenario that starts from it.
-  - Setup establishes P: it builds a state that satisfies it.
+  - With resources that support fixture writes and readback, successful setup
+    establishes P by building and checking a state that satisfies it.
   - The `before` snapshot is not the precondition itself. It is the evidence
     that P held in this sandbox, together with the identities and values
     observed then.
@@ -204,8 +213,8 @@ Seam guarantees less than the formal concept, the difference is stated.
 - **Open world and local closed world.** Seam makes the open-world
   assumption: a resource or field the manifest does not mention may exist and
   may change. `complete(resource, where)` closes the world over one predicate:
-  the resources that satisfy it are exactly the declared entries.
-  `absent(resource, where)` closes it with no entries.
+  every eligible resource that satisfies it is accounted for.
+  `absent(resource, where)` requires no eligible matches.
 - **References: lookup in setup, constraint in verification.**
   `expr.ref(entry, field)` means two things, one per direction:
   - **Setup** looks the value up: it writes the referenced entry first and
@@ -342,20 +351,21 @@ Adapters map driver values to `SeamValue` and back. That mapping is where store
 specifics live: MySQL `DATETIME` is a `LocalDateTime`, and a DECIMAL string is
 a `Decimal`. Equality is defined once in the core, per value type, and values
 of different types are never equal. Special values are class instances, so JSON
-data can never be mistaken for them. Serializing a snapshot uses a separate,
-versioned codec, never an in-band tag inside the data.
+data can never be mistaken for them. Snapshots are in-process values. Any
+future serialization would need a separate, versioned codec without in-band
+tags inside the data.
 
 ## 7. Value rules
 
 A rule is defined once (ADR 0003):
 
 ```ts
-interface Rule<T extends SeamValue> {
-  id: string
-  valueType: ValueType // the SeamValue type it produces and accepts
-  sample(ctx: RuleContext): T // every rule can be set up
+interface Rule<T extends SeamValue = SeamValue> {
+  readonly id: string
+  readonly valueType: ValueType
+  readonly needsWindow?: boolean
+  sample(ctx: RuleContext): T
   member(value: SeamValue, ctx: RuleContext): RuleVerdict
-  dependencies?: RefExpr[] // values the rule needs (derived rules)
 }
 ```
 
@@ -369,19 +379,20 @@ interface Rule<T extends SeamValue> {
   value type. Whether a store can _hold_ that type is the adapter's business;
   whether the value _satisfies_ the rule is the core's. No store evaluates
   rules, so "store X silently ignores rule Y" (#28) cannot happen.
-- Every rule has a sampler, so every manifest can be set up as well as
-  verified. `rule.matches(pattern, { sample })` takes the value setup writes,
-  and refuses a sample that does not match.
+- Every rule has a sampler. Whether a manifest can be set up also depends on
+  fixture writes and readback for its resources and scopes (§9, ADR 0019).
+  `rule.matches(pattern, { sample })` takes the value setup writes and refuses
+  a sample that does not match. See [Value rules](docs/rules.md) for the custom
+  rule contract and a runnable example.
 
 ## 8. Identity, reference and scope
 
 Three independent concepts (ADR 0004):
 
-- **Identity**: _which_ resource an entry is. Every entry declares a locator:
-  - `key` — the resource's key fields. A key field may be `generated()`: the
-    store assigns it at setup, and verification obtains it by matching.
-  - `match` — a selector: field constraints that a candidate must satisfy.
-    Every declared field is a constraint by default.
+- **Identity**: _which_ resource an entry is. The resource's `key` fields
+  identify each candidate. Declared field expressions constrain the match.
+  A key field can be `generated()`: the store assigns it at setup, and
+  verification obtains it from a candidate it can bind.
 - **Reference**: _which value_ corresponds across resources. Setup copies the
   referenced entry's materialized value; verification checks the equality of
   the two fields (§3, "Relation to established concepts"). References form
@@ -458,9 +469,9 @@ is simply required.
 - Locations are canonical, type-tagged encodings of scalar key values
   (ADR 0010 §5).
 
-Rejected cases are explicit errors, not best effort: an entry with no locator
-at all, and an entry whose key fields are all generated with no selector to
-find it.
+An entry without a concrete key filter can be verified by wider discovery
+when the adapter supports that read. Partitioned discovery rejects a filter
+that lacks its required concrete partition fields (§11).
 
 ## 9. Setup and verification semantics
 
@@ -617,13 +628,13 @@ interface StoreAdapter {
   target(): Promise<StoreTarget>
   materialize(
     resource: string,
-    values: Record_,
+    values: StoreRecord,
     recordOwnership?: (token: object) => void,
-  ): Promise<Record_>
-  discover(resource: string, filters: readonly Filter[]): Promise<Record_[]>
+  ): Promise<StoreRecord>
+  discover(resource: string, filters: readonly Filter[]): Promise<StoreRecord[]>
   checkSecret?(
     resource: string,
-    location: Record_,
+    location: StoreRecord,
     field: string,
     value: SeamValue,
   ): Promise<boolean>
@@ -631,19 +642,23 @@ interface StoreAdapter {
 }
 ```
 
-- **Resource kinds** (ADR 0006): `persistent` (rows, objects, documents),
-  `event` (messages, published events, outbound calls: verified only within the
-  run window and never satisfied by resources that setup itself created).
-- **Events** (`kind: "event"`, with an `occurredAt` field). An event
-  satisfies an entry, a complete scope or an absence constraint only if
-  both of the following hold:
+- **Resource kinds.** `persistent` (the default) describes state read as it
+  exists now, including browser storage and registered client state.
+  `event` applies the window and fixture-evidence gate below. The capabilities
+  describe what each resource can do independently of its kind.
+- **Events** (`kind: "event"`, with an `occurredAt` field). Verification
+  considers an event for entry matching, completeness and absence only if
+  both conditions hold:
   - it occurred inside the run's window, at the store's precision;
-  - setup did not create it. Setup-created events are excluded through the
+  - the event is not present in setup's ledger for that registration.
+    Setup-created events are excluded through the
     `before` snapshot's materialized entries, and through the sandbox's
-    record of what its setups created.
-
-  So an artificial history can serve as a fixture, but never as evidence
-  that the application produced the event.
+    record of what its setups created. When setup attempts an event write
+    whose location is unknown, verification of that event type is refused in
+    that sandbox. The ledger is sandbox-local, so a fresh sandbox over the
+    same inbox has no record of earlier writes. Different adapter objects
+    registered against the same inbox can bypass that exclusion even within
+    one sandbox (#43). Use one registration per physical event source.
 
   An inherited event happened in an earlier run, so it is carried and
   never verified again. An inherited event that no `before` snapshot
@@ -669,6 +684,9 @@ interface StoreAdapter {
   reads within a named key partition, or unavailable discovery. The same
   exhaustive contract underlies identity, completeness and absence. Setup
   checks support before writing, and verification checks each discovery request.
+  Observation-only resources set `setup: false` and still support discovery.
+  Normal fixture setup requires readback, so disabling discovery does not turn
+  a resource into a supported setup-only input.
 - **Cleanup** (ADR 0020). `capabilities.cleanup: true` authorizes calls to an
   implemented `cleanup` method for a persistent resource. The adapter reports
   ownership when it creates the insertion and uses that token for an atomic,
@@ -676,10 +694,11 @@ interface StoreAdapter {
 - **Values in, values out.** Adapters receive `SeamValue`s and return
   `SeamValue`s. Pushed-down predicates are plain equalities on concrete values;
   everything else (rules, references, scopes) is evaluated by the core.
-- **Relational stores** share one SQL adapter. Dialects (MySQL, PostgreSQL)
+- **Relational stores** share one SQL adapter. Dialects (MySQL, PostgreSQL, SQLite)
   supply quoting, placeholders, generated-key retrieval (`insertId` vs
-  `RETURNING`) and type mapping. Schema adapters (Drizzle, DB metadata) supply
-  resource types. Any schema adapter combines with any dialect.
+  `RETURNING`) and type mapping. Schema metadata must match the actual
+  dialect and column types. Drizzle, the Prisma generator and SQL introspection
+  supply metadata for the dialects they support.
 
 ## 12. Instances and run contexts
 
@@ -759,16 +778,10 @@ failing verification.
 
 ## 15. Packages
 
-Initial layout, split by dependency rather than by feature (ADR 0008):
-
-| Package                                     | Contents                                                                                                                 | Runtime dependencies           |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ------------------------------ |
-| `seam-core`                                 | IR, DSL, values, rules, planner, evaluators, observations, failures, memory store, conformance kit (`seam-core/testkit`) | none                           |
-| `seam-sql`                                  | relational adapter, MySQL and PostgreSQL dialects (subpath exports), DB-metadata schema                                  | optional peers: `mysql2`, `pg` |
-| `seam-drizzle`                              | Drizzle schema adapter                                                                                                   | peer: `drizzle-orm`            |
-| `seam-gcs`, `seam-mailpit`, `seam-firebase` | store adapters                                                                                                           | their client SDKs or HTTP only |
-
-More packages are split off only when a dependency requires it.
+Packages are split by dependency (ADR 0008). `seam-core` has no runtime
+dependencies. The [package list](README.md#packages) covers the current store
+and schema adapters, and the [package guide](docs/packages.md) covers the
+local ESM tarballs and install-time dependencies.
 
 ## 16. Testing strategy
 
@@ -796,7 +809,7 @@ More packages are split off only when a dependency requires it.
 - Explicit complete scopes are verbose for the common "children of a parent"
   case. A `children(parent, via)` shorthand may be worth adding once the
   explicit form is proven.
-- How much of the event model (§11) is needed before the first release: MailPit
-  needs window verification and setup-created exclusion now. Queues come later.
-- Snapshot persistence format (for sharing fixtures across processes): a
-  versioned JSON codec is planned, not designed yet.
+- New event sources, such as request journals, need their own evidence and
+  correlation guarantees (#51). Mailpit uses the event gate in §11.
+- Sharing snapshots across processes would require an explicit persistence
+  and provenance design. Current snapshots are process-local.

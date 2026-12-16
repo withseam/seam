@@ -5,8 +5,8 @@ each package in `dist/packages/`. Pass a directory as an argument to write
 the tarballs somewhere else.
 
 Tarballs contain ESM for Node 22 or newer, `.d.ts` files, the README and the
-license. The main paths and the `seam-core/testkit`, `seam-sql/mysql` and
-`seam-sql/postgres` subpaths resolve to those built files. Workspace
+license. Public entry points such as `seam-core/testkit`, `seam-sql/sqlite`
+and `seam-playwright/runtime` resolve to those built files. Workspace
 dependencies use the exact versions of the corresponding tarballs. The
 tarballs are private.
 
@@ -34,6 +34,13 @@ npm install --save-dev ./packages/seam-core-0.0.0.tgz ./packages/seam-sql-0.0.0.
 
 # Redis or Valkey, with the client used by the runnable example
 npm install ./packages/seam-core-0.0.0.tgz ./packages/seam-redis-0.0.0.tgz @redis/client@^5.12.5
+
+# S3-compatible object storage, with the SDK used by the example
+npm install ./packages/seam-core-0.0.0.tgz ./packages/seam-s3-0.0.0.tgz @aws-sdk/client-s3
+
+# Chromium browser storage and the application Runtime Bridge
+npm install ./packages/seam-core-0.0.0.tgz ./packages/seam-playwright-0.0.0.tgz playwright@^1.66.0
+vp exec playwright install chromium
 ```
 
 `seam-core` has no runtime dependencies. `seam-sql` has optional driver
@@ -51,9 +58,15 @@ After installing the core tarball, copy [`getting-started.mjs`](../examples/gett
 to the same project and run `node getting-started.mjs`. It sets up an open
 shipment in memory, simulates the application shipping it, and checks the
 result against the next contract. It needs no external services.
+See [the example index](../examples/README.md) for the S3, browser storage
+and Runtime Bridge examples and the services each one needs.
 
 Run `vp run test:packages` to build the tarballs and check npm installation,
 TypeScript declarations and ordinary Node ESM execution in fresh external
 projects. Set `SEAM_TEST_MYSQL_URL` and `SEAM_TEST_POSTGRES_URL` to test
-databases to run the SQL examples. Set `SEAM_TEST_REDIS_URL` to run the
-packaged Redis example. CI requires all three services.
+databases to run the SQL and Prisma examples. Set `SEAM_TEST_REDIS_URL` for
+the Redis example and `SEAM_TEST_PLAYWRIGHT=1` for Chromium. Set
+`SEAM_TEST_S3_URL` to a disposable test endpoint to exercise the S3 package
+with real requests. Without it, the local S3 check covers imports and types
+only. CI runs both the package check and the S3 integration suite against
+RustFS.

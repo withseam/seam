@@ -10,7 +10,7 @@ identity; the core does all of that, the same way for every store
 
 ```ts
 interface StoreAdapter {
-  readonly resources: Record<string, ResourceSpec>
+  readonly resources: Readonly<Record<string, ResourceSpec>>
   target(): Promise<StoreTarget>
   materialize(
     resource: string,
@@ -38,8 +38,9 @@ Describe each resource type:
 | `generated`           | Fields the store assigns when omitted. Manifests may mark them `generated()`.                                                                                                             |
 | `fields`              | Field types and nullability. Declare them whenever you know them: binding then refuses unknown fields and literals, rules or references of another type, before any I/O.                  |
 | `precision`           | For instant fields: the unit and the rounding (`truncate`, `round`, or `either` when the store does both).                                                                                |
-| `kind` / `occurredAt` | `event` for things that happen (messages, published events), with the field holding when. Events verify only if they occurred inside the run's window, and never when setup created them. |
+| `kind` / `occurredAt` | `event` for things that happen (messages, published events), with the name of their time field. Verification considers events in the run's window and excludes recorded fixture events for the registration. |
 | `secrets`             | Fields the store accepts but never returns (passwords). Implement `checkSecret`.                                                                                                          |
+| `capabilities`        | Required declaration of fixture writes, discovery limits and optional cleanup. |
 
 For example, an object store that can only list a specific bucket declares:
 
@@ -55,6 +56,20 @@ unavailable. Fixture setup also needs readback. A partitioned scope must
 declare concrete values for its partition fields. An entry anchored by a
 previous snapshot or fixture write can use that recorded key. Within a read
 it supports, the adapter must return a superset of all candidates or throw.
+
+The default kind, `persistent`, describes state read as it exists now, even
+when the state lasts only as long as a page. Set `capabilities.setup: false`
+for an observation-only resource. Setup refuses such entries before fixture
+writes. A resource that cannot be read back cannot be used for ordinary
+fixture setup.
+
+For an event, set `occurredAt` to the name of a field whose records return an
+`Instant`. Verify events
+with the application's test window, using a dedicated backing store or
+namespace. Register each physical event source once and share that sandbox
+across scenarios. Fixture-event exclusion is keyed by the registered store
+and resource; separate adapters targeting the same event source can bypass
+it under different names ([#43](https://github.com/yoshinoriishii/seam/issues/43)).
 
 ### `target`
 
@@ -236,9 +251,11 @@ there:
 | Generated keys                  | counter                                          | identity / `RETURNING`; MySQL: one auto-increment key, otherwise refused                                                | id, messageId, created               | contentType, metadata, size, generation, created        | id                                                                           | uid, emailVerified, disabled, createdAt                        |
 | Refused                         | —                                                | unsupported column types, tables without a primary key, single-precision float keys, a column named `__proto__` (MySQL) | —                                    | objects with `Content-Encoding`; reads without a bucket | a field named `id`; references and geo points                                | fields beyond the listed ones; a disabled user's password      |
 
-The generated conformance suite runs on memory, MySQL and PostgreSQL. The
-single-resource suite runs against GCS, Firestore, Firebase Auth and MailPit
-emulators in CI. Each adapter also runs store-specific integration tests.
+The generated conformance suite runs on Memory, MySQL, PostgreSQL and SQLite.
+The shared resource suite also covers GCS, Firestore, Firebase Auth, Mailpit,
+Redis or Valkey, S3 with RustFS, and Chromium browser storage. Runtime
+Bridge tests exercise registered projections in real Chromium. The suites
+also cover store-specific behavior.
 
 Redis and Valkey support direct key discovery, byte strings and observable
 absolute expiry. Every completeness or absence scope must name its key.
@@ -328,3 +345,24 @@ Playwright context if you need the snapshot workflow.
 The [Playwright example](../examples/playwright-browser-state/README.md) runs
 against Chromium. The shared resource conformance suite also runs against
 all three browser resources in CI.
+
+### Application runtime state
+
+Use `runtimeStore` from `seam-playwright/runtime` to observe projections that
+the app registers from a test-only entry point with `installRuntimeBridge`
+from `seam-playwright/runtime-bridge` (ADR 0026). A projection defines
+`read()` and may define `restore(fields)`. Enable setup only for projections
+with restoration. Keep credentials and tokens out of the projected fields.
+
+Runtime projections are current state. The adapter discovers the single
+registered projection for each resource type and reports its generated
+`runtimeId` key. Setup calls the app's restorer and verifies the readback.
+The app controls when its state is ready and what applying the fixture
+does; the bridge does not wait for application-side effects to settle.
+Bind after initialization or hydration. A reload requires a fresh adapter
+and sandbox. Each registration covers one Chromium document and plain JSON
+data.
+
+See [Pinia and Zustand](../examples/runtime-bridge/README.md) and
+[Nuxt after hydration](../examples/runtime-nuxt/README.md) for the test-only
+entry points and production build checks.
