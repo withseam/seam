@@ -76,8 +76,11 @@ export function postgresDialect(options: PostgresOptions): Dialect {
   const pool = new pg.Pool({
     connectionString: url.href,
     max: options.max ?? 4,
-    // extra_float_digits=3: a double's text always reads back as the same double.
-    options: "-c TimeZone=UTC -c extra_float_digits=3",
+    // Startup options in the driver URL may override connection options.
+    // The pool awaits this hook before giving the client to a query.
+    async onConnect(client) {
+      await client.query("SET TIME ZONE 'UTC'; SET extra_float_digits = 3")
+    },
     types: {
       getTypeParser: ((oid: number, format?: "text" | "binary") =>
         AS_TEXT.has(oid)

@@ -18,7 +18,7 @@
   "peerDependencies": {
     "@withseam/core": "workspace:*",
     "mysql2": "^3",
-    "pg": "^8"
+    "pg": "^8.23.1"
   },
   "peerDependenciesMeta": {
     "mysql2": {
