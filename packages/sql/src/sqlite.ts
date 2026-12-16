@@ -113,7 +113,13 @@ export function sqliteDialect(options: SqliteOptions = {}): SqliteDialect {
   let closed = false
   const open = () => {
     if (closed) throw new Error("[seam-sql] SQLite connection is closed")
-    return (opened ??= new DatabaseSync(file, { enableForeignKeyConstraints: true }))
+    if (!opened) {
+      // An empty verification may have cached the guard without opening the file.
+      if (file !== ":memory:" && sqliteFile(file) !== file)
+        throw new Error("[seam-sql] SQLite target path changed before opening")
+      opened = new DatabaseSync(file, { enableForeignKeyConstraints: true })
+    }
+    return opened
   }
   const exactRows = (sql: string, params: readonly unknown[]): Row[] => {
     const statement = open().prepare(sql)

@@ -304,3 +304,36 @@ test("a denied SQLite target is resolved without creating the database", async (
     rmSync(directory, { recursive: true, force: true })
   }
 })
+
+test("an approved path cannot be redirected before its first SQLite open", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "seam-test-"))
+  const path = join(directory, "seam-test.sqlite")
+  const other = join(directory, "application.sqlite")
+  const dialect = sqliteDialect({ path })
+  const application = sqliteDialect({ path: other })
+  try {
+    application.database.exec("CREATE TABLE items (id INTEGER PRIMARY KEY)")
+    const db = sqlStore({
+      dialect,
+      tables: [
+        {
+          name: "items",
+          primaryKey: ["id"],
+          columns: [{ name: "id", type: "bigint", generated: false, nullable: false }],
+        },
+      ],
+    })
+    const seam = createSeam({ stores: { db } })
+    expect((await seam.verify(defineManifest("empty", () => {}))).passed).toBe(true)
+    expect(existsSync(path)).toBe(false)
+    symlinkSync(other, path)
+
+    const fixture = defineManifest("fixture", (m) => m.entry("item", items, { id: 1n }))
+    await expect(seam.setup(fixture)).rejects.toThrow(/SQLite target path changed/)
+    expect(application.database.prepare("SELECT id FROM items").all()).toEqual([])
+  } finally {
+    await dialect.close()
+    await application.close()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
