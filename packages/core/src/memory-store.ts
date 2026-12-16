@@ -22,19 +22,26 @@ export interface MemoryStore extends StoreAdapter {
 }
 
 const capabilities: ResourceCapabilities = Object.freeze({ setup: true, discover: "all" })
+const ownedCleanup: ResourceCapabilities = Object.freeze({ ...capabilities, cleanup: true })
 
 export function memoryStore(
   schema: Record<string, Omit<ResourceSpec, "capabilities">>,
 ): MemoryStore {
   const resources = Object.freeze(
     Object.fromEntries(
-      Object.entries(schema).map(([name, spec]) => [name, { ...spec, capabilities }]),
+      Object.entries(schema).map(([name, spec]) => [
+        name,
+        { ...spec, capabilities: spec.kind === "event" ? capabilities : ownedCleanup },
+      ]),
     ),
   )
   const tables = new Map<string, StoreRecord[]>(Object.keys(resources).map((name) => [name, []]))
   const counters = new Map<string, number>()
   // Keys present per table, so a duplicate is found without scanning rows.
   const keys = new Map<string, Set<string>>(Object.keys(resources).map((name) => [name, new Set()]))
+  // A token belongs to one insertion, even if its values or key change.
+  const ownership = new WeakMap<StoreRecord, object>()
+  const insertions = new WeakMap<object, { resource: string; row?: StoreRecord }>()
   const keyOf = (resource: string, row: StoreRecord) =>
     locate("memory", resource, resources[resource]!, row).id
 
@@ -47,6 +54,14 @@ export function memoryStore(
     Object.entries(filter).every(
       ([field, value]) => field in row && valueEquals(row[field]!, value),
     )
+
+  const forget = (row: StoreRecord) => {
+    const token = ownership.get(row)
+    if (token) {
+      delete insertions.get(token)!.row
+      ownership.delete(row)
+    }
+  }
 
   const insert = (resource: string, values: Record<string, unknown>): StoreRecord => {
     const rows = table(resource)
@@ -76,8 +91,28 @@ export function memoryStore(
     resources,
     target: async () => ({ kind: "memory" }),
     insert,
-    async materialize(resource, values) {
-      return insert(resource, values)
+    async materialize(resource, values, recordOwnership) {
+      const row = insert(resource, values)
+      if (recordOwnership && resources[resource]!.capabilities.cleanup) {
+        const token = Object.freeze({})
+        ownership.set(row, token)
+        insertions.set(token, { resource, row })
+        recordOwnership(token)
+      }
+      return row
+    },
+    async cleanup(resource, token) {
+      const insertion = insertions.get(token)
+      if (!insertion || insertion.resource !== resource) return "not-owned"
+      if (!insertion.row) return "gone"
+      const rows = table(resource)
+      const index = rows.indexOf(insertion.row)
+      if (index === -1) return "not-owned"
+      const key = keyOf(resource, insertion.row)
+      forget(insertion.row)
+      rows.splice(index, 1)
+      keys.get(resource)!.delete(key)
+      return "deleted"
     },
     async discover(resource, filters) {
       return table(resource).filter((row) => filters.some((filter) => matches(row, filter)))
@@ -97,14 +132,27 @@ export function memoryStore(
       keys.set(resource, unique)
       let count = 0
       next.forEach((row, index) => {
-        if (row !== rows[index]) count++
+        const previous = rows[index]!
+        if (row !== previous) {
+          count++
+          const token = ownership.get(previous)
+          if (token) {
+            ownership.delete(previous)
+            ownership.set(row, token)
+            insertions.get(token)!.row = row
+          }
+        }
         rows[index] = row
       })
       return count
     },
     delete(resource, where) {
       const rows = table(resource)
-      const kept = rows.filter((row) => !matches(row, where))
+      const kept = rows.filter((row) => {
+        if (!matches(row, where)) return true
+        forget(row)
+        return false
+      })
       const count = rows.length - kept.length
       // Compact in place, without passing one argument per row.
       rows.length = 0

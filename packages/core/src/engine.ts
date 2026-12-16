@@ -7,6 +7,7 @@
  */
 
 import type { Clock, Random, TimeWindow } from "./context.js"
+import { retainCleanup, type CleanupWrite } from "./cleanup.js"
 import {
   ArrayExpr,
   Expr,
@@ -270,10 +271,7 @@ export class SetupError extends Error {
   constructor(
     message: string,
     readonly failures: readonly Failure[],
-    /**
-     * What was materialized, for cleanup and diagnosis. Not a snapshot, so it
-     * can never be passed as `before`.
-     */
+    /** Materialized observations for diagnosis. Pass this error to cleanup. */
     readonly materialized: Readonly<Record<string, EntryObservation>>,
     options?: { readonly cause?: unknown },
   ) {
@@ -293,10 +291,52 @@ export async function setup(env: RunEnvironment, manifest: Manifest): Promise<Sn
   }
   for (const constraint of manifest.constraints)
     requireDiscovery(env, constraint, [filterOf(constraint.where, specOf(env, constraint))])
+  const materialized = new Map<string, EntryObservation>()
+  const cleanupWrites: CleanupWrite[] = []
+  let reported: SetupError | undefined
+  const report: ReportSetupFailure = (message, failures = [], options) => {
+    reported = new SetupError(
+      message,
+      failures,
+      Object.freeze(Object.fromEntries(materialized)),
+      options,
+    )
+    return reported
+  }
+  try {
+    const snapshot = await buildFixture(env, manifest, materialized, cleanupWrites, report)
+    return retainCleanup(snapshot, env.ledger, cleanupWrites)
+  } catch (error) {
+    // Every failure after a write attempt keeps its receipt, including errors
+    // between writes and while planning or checking the finished fixture.
+    if (!reported || error !== reported) {
+      if (cleanupWrites.length === 0) throw error
+      reported = report(
+        `[seam] setup of "${manifest.name}" failed: ${error instanceof Error ? error.message : String(error)}`,
+        [],
+        { cause: error },
+      )
+    }
+    throw retainCleanup(reported, env.ledger, cleanupWrites)
+  }
+}
+
+type ReportSetupFailure = (
+  message: string,
+  failures?: readonly Failure[],
+  options?: ErrorOptions,
+) => SetupError
+
+async function buildFixture(
+  env: RunEnvironment,
+  manifest: Manifest,
+  materialized: Map<string, EntryObservation>,
+  cleanupWrites: CleanupWrite[],
+  report: ReportSetupFailure,
+): Promise<Snapshot> {
   const id = runId()
   const now = env.clock.now()
   const window = { start: now, end: now }
-  const materialized = new Map<string, EntryObservation>()
   const writtenValues = new Map<string, [string, SeamValue][]>()
   const snapshot = (entries: ReadonlyMap<string, EntryObservation>) =>
     freezeSnapshot(
@@ -313,12 +353,11 @@ export async function setup(env: RunEnvironment, manifest: Manifest): Promise<Sn
       env.stores,
     )
   const fail = (failures: readonly Failure[]) =>
-    new SetupError(
+    report(
       `[seam] setup of "${manifest.name}" does not satisfy its own contract:\n${failures
         .map((f) => `  ${f.kind} ${f.path}: ${f.message}`)
         .join("\n")}`,
       failures,
-      Object.freeze(Object.fromEntries(materialized)),
     )
 
   const evaluate = (
@@ -381,22 +420,51 @@ export async function setup(env: RunEnvironment, manifest: Manifest): Promise<Sn
     // An event write is pending until its location is recorded; any failure
     // in between taints the type in the sandbox (ADR 0010 §4).
     const eventType = spec.kind === "event" ? typeKey(entry) : undefined
+    const adapter = env.stores[entry.store]!
+    const cleanupWrite: CleanupWrite = {
+      entry: entry.key,
+      store: entry.store,
+      resource: entry.resource,
+      dependencies: new Set(
+        [...entry.fields.values()].flatMap(({ expr }) => refsOf(expr).map((ref) => ref.entry)),
+      ),
+      remove:
+        !eventType && spec.capabilities.cleanup === true && typeof adapter.cleanup === "function"
+          ? adapter.cleanup.bind(adapter)
+          : undefined,
+      returned: false,
+    }
+    cleanupWrites.push(cleanupWrite)
+    let acceptingOwnership = true
+    let invalidOwnership = false
+    const recordOwnership = (token: object) => {
+      if (!acceptingOwnership || invalidOwnership) return
+      if (cleanupWrite.ownership || token === null || typeof token !== "object") {
+        delete cleanupWrite.ownership
+        invalidOwnership = true
+      } else cleanupWrite.ownership = token
+    }
     let stored: StoreRecord
     let located: Located
     try {
-      const raw = await env.stores[entry.store]!.materialize(entry.resource, values)
+      const raw = await adapter.materialize(
+        entry.resource,
+        values,
+        cleanupWrite.remove ? recordOwnership : undefined,
+      )
       stored = toSeamValue(raw, `${entry.key} (stored)`) as StoreRecord
       located = locate(entry.store, entry.resource, spec, stored)
+      cleanupWrite.returned = true
       if (eventType) env.ledger.createdEvents.add(located.id)
     } catch (error) {
       if (eventType) env.ledger.tainted.add(eventType)
-      // Keep the receipt of everything written so far, for cleanup.
-      throw new SetupError(
+      throw report(
         `[seam] setup of "${manifest.name}" failed while writing "${entry.key}": ${error instanceof Error ? error.message : String(error)}`,
         [],
-        Object.freeze(Object.fromEntries(materialized)),
         { cause: error },
       )
+    } finally {
+      acceptingOwnership = false
     }
     materialized.set(entry.key, {
       identity: "bound",
@@ -446,10 +514,9 @@ export async function setup(env: RunEnvironment, manifest: Manifest): Promise<Sn
   const plan = makePlan(env, manifest, { kind: "fixture", written, now })
   // A check that cannot decide (a store refusing) still keeps the receipt.
   const { decision, failures } = await run(env, plan, now, true).catch((error: unknown) => {
-    throw new SetupError(
+    throw report(
       `[seam] setup of "${manifest.name}" could not check what it wrote: ${error instanceof Error ? error.message : String(error)}`,
       [],
-      Object.freeze(Object.fromEntries(materialized)),
       { cause: error },
     )
   })

@@ -5,7 +5,8 @@
  */
 
 import { cryptoRandom, systemClock, type Clock, type Random } from "./context.js"
-import { setup, verify, type VerifyOptions, type VerifyResult } from "./engine.js"
+import { cleanup, type CleanupResult } from "./cleanup.js"
+import { setup, verify, type SetupError, type VerifyOptions, type VerifyResult } from "./engine.js"
 import type { Manifest } from "./manifest.js"
 import { createSandbox, guard, ledgerOf, type Sandbox, type TargetPattern } from "./sandbox.js"
 import type { Snapshot } from "./snapshot.js"
@@ -37,6 +38,8 @@ export interface Seam {
   readonly sandbox: Sandbox
   /** Materializes the state the manifest declares, as a fixture. */
   setup(manifest: Manifest): Promise<Snapshot>
+  /** Cleans up the owned resources of an original setup, in reverse dependency order. */
+  cleanup(source: Snapshot | SetupError): Promise<CleanupResult>
   /** Checks that the stores hold the state the manifest declares. */
   verify(manifest: Manifest, options?: VerifyOptions): Promise<VerifyResult>
 }
@@ -64,6 +67,7 @@ export function createSeam(options: SeamOptions): Seam {
   return Object.freeze({
     sandbox,
     setup: (manifest: Manifest) => serial(() => setup(env, manifest)),
+    cleanup: (source: Snapshot | SetupError) => serial(() => cleanup(ledger, source)),
     verify: (manifest: Manifest, verifyOptions?: VerifyOptions) =>
       serial(() => verify(env, manifest, verifyOptions)),
   })

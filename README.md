@@ -132,6 +132,10 @@ Runnable examples:
   entry's identity, how each field was checked, the scopes and the resource
   types read. It holds no values and never changes the verdict
   ([ADR 0015](./docs/adr/0015-verification-coverage.md)).
+- **Cleaning up fixtures.** `await seam.cleanup(fixture)` removes owned fixture
+  data on supported resources. Pass the original `SetupError` to clean up a
+  failed setup. The result lists what remains. The memory adapter supports
+  cleanup for persistent resources ([ADR 0020](./docs/adr/0020-setup-owned-cleanup.md)).
 - **Connection guard.** Every run first checks what each store is connected
   to. It catches configuration mistakes; it does not replace separate
   credentials ([ADR 0017](./docs/adr/0017-connection-guard.md)).
