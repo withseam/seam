@@ -260,15 +260,16 @@ origins without a test hostname. Use a fresh browser context per test.
 
 | Resource | Setup and verification scope |
 | --- | --- |
-| `cookies` | Host-only, unpartitioned cookies at `/` in the Page's browser context. Cookie attributes include `httpOnly`, `secure`, `sameSite` and `expires` as Unix seconds or `-1` for a session cookie. |
+| `cookies` | Host-only, unpartitioned cookies at `/` in the Page's browser context. Cookie attributes include `httpOnly`, `secure`, `sameSite` (`null` when omitted) and `expires` (Unix seconds or `-1` for a session cookie). |
 | `localStorage` | The Page's origin in its browser context. Other tabs at that origin in the same context share this storage. |
 | `sessionStorage` | The Page's origin in that tab. |
 
 All three resources use `name` as their key and support setup, discovery,
 removal verification, `complete`, and `absent` within the prefix. Setup
 inserts missing keys and refuses to replace an existing key. Cookies at
-other paths are outside the resource. A parent-domain or partitioned
-cookie visible at `/` in the configured namespace causes a read error.
+other paths are outside the resource. A parent-domain cookie or any
+partitioned cookie, including one with an opaque partition, causes a read
+error if it matches the host, root path and configured prefix.
 Cookie scope is host-based, so ports do not isolate cookies. The adapter
 checks the current document's origin for every Web Storage operation.
 Dispose of the test context to clean up its browser state.

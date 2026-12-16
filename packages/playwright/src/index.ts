@@ -7,7 +7,7 @@ import {
   type StoreAdapter,
   type StoreRecord,
 } from "seam-core"
-import { chromiumStorage, type StorageKind } from "./storage.js"
+import { chromiumCookies, chromiumStorage, type StorageKind } from "./storage.js"
 
 export interface PlaywrightStoreOptions {
   /** A Chromium page already open at the configured origin. Its context owns the cookies. */
@@ -28,7 +28,8 @@ interface StorageEntry {
 interface CookieEntry extends StorageEntry {
   readonly httpOnly: boolean
   readonly secure: boolean
-  readonly sameSite: "Strict" | "Lax" | "None"
+  /** The explicit attribute, or null when omitted. */
+  readonly sameSite: "Strict" | "Lax" | "None" | null
   /** Unix seconds, or -1 for a session cookie. */
   readonly expires: number
 }
@@ -45,7 +46,7 @@ const storageFields = {
 } as const
 
 type Resource = StorageKind | "cookies"
-type Cookie = Awaited<ReturnType<BrowserContext["cookies"]>>[number]
+type Cookie = Awaited<ReturnType<typeof chromiumCookies>>[number]
 
 function resourceName(resource: string): Resource {
   if (resource === "cookies" || resource === "localStorage" || resource === "sessionStorage")
@@ -105,7 +106,7 @@ const cookieRecord = ({ name, httpOnly, secure, sameSite, expires }: Cookie): St
   name,
   httpOnly,
   secure,
-  sameSite,
+  sameSite: sameSite ?? null,
   expires,
 })
 
@@ -124,9 +125,6 @@ export function playwrightStore({
     throw new Error("[seam-playwright] exposeWebStorageValues must be a boolean")
   }
   const context = page.context()
-  // Secure and nonsecure cookies share the same host/name/path identity.
-  // An HTTPS selector includes both even when the test page is open over HTTP.
-  const cookieURL = `https://${scope.hostname}/`
   const storageSpec: ResourceSpec = {
     key: ["name"],
     capabilities: { setup: true, discover: "all" },
@@ -141,7 +139,7 @@ export function playwrightStore({
         ...storageFields,
         httpOnly: { type: "boolean", nullable: false },
         secure: { type: "boolean", nullable: false },
-        sameSite: { type: "string", nullable: false },
+        sameSite: { type: "string", nullable: true },
         expires: { type: "number", nullable: false },
       },
     },
@@ -168,17 +166,27 @@ export function playwrightStore({
     return name
   }
 
-  const cookies = async () => {
-    const matches = (await context.cookies(cookieURL)).filter((cookie) =>
-      cookie.name.startsWith(prefix),
-    )
+  const allCookies = async () => {
+    const jar = await chromiumCookies(page, origin)
     assertPage()
+    return jar
+  }
+  const scopedCookies = (jar: readonly Cookie[]) => {
+    // Root cookies apply to an exact host or a parent domain. Secure cookies
+    // still occupy that identity when the page itself is using HTTP.
+    const host = scope.hostname
+    const matches = jar.filter(
+      ({ name, path, domain }) =>
+        path === "/" &&
+        name.startsWith(prefix) &&
+        (domain === host || (domain.startsWith(".") && ("." + host).endsWith(domain))),
+    )
     const names = new Set<string>()
     for (const cookie of matches) {
       if (
         cookie.domain !== scope.hostname ||
-        cookie.path !== "/" ||
-        cookie.partitionKey !== undefined
+        cookie.partitionKey !== undefined ||
+        Object.hasOwn(cookie, "partitionKeyOpaque")
       ) {
         throw new Error(
           "[seam-playwright] the cookie namespace includes a domain or partitioned cookie",
@@ -190,6 +198,7 @@ export function playwrightStore({
     }
     return matches
   }
+  const cookies = async () => scopedCookies(await allCookies())
 
   const createCookie = async (name: string, value: string, fields: StoreRecord) => {
     if (!cookieValue.test(value))
@@ -199,11 +208,12 @@ export function playwrightStore({
     const { sameSite, expires } = fields
     if (
       sameSite !== undefined &&
+      sameSite !== null &&
       sameSite !== "Strict" &&
       sameSite !== "Lax" &&
       sameSite !== "None"
     ) {
-      throw new Error("[seam-playwright] cookies.sameSite must be Strict, Lax or None")
+      throw new Error("[seam-playwright] cookies.sameSite must be Strict, Lax, None or null")
     }
     if (sameSite === "None" && !secure)
       throw new Error("[seam-playwright] SameSite=None requires a secure cookie")
@@ -219,19 +229,27 @@ export function playwrightStore({
         "[seam-playwright] cookies.expires must be -1 or a future Unix timestamp within 400 days",
       )
     }
-    if ((await cookies()).some((cookie) => cookie.name === name)) {
+    const jar = await allCookies()
+    if (scopedCookies(jar).some((cookie) => cookie.name === name)) {
       throw new Error("[seam-playwright] the cookie key already exists")
     }
-    const count = (await context.cookies()).length
-    assertPage()
-    if (count >= cookieCapacity) {
+    if (jar.length >= cookieCapacity) {
       throw new Error(
         `[seam-playwright] the context is at the safe cookie capacity (${cookieCapacity}); use a fresh context`,
       )
     }
     try {
       await context.addCookies([
-        { name, value, domain: scope.hostname, path: "/", secure, httpOnly, sameSite, expires },
+        {
+          name,
+          value,
+          domain: scope.hostname,
+          path: "/",
+          secure,
+          httpOnly,
+          sameSite: sameSite ?? undefined,
+          expires,
+        },
       ])
     } catch {
       // Do not propagate a browser error that may include cookie values.

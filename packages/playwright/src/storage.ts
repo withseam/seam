@@ -1,4 +1,4 @@
-import type { Page } from "playwright"
+import type { CDPSession, Page } from "playwright"
 
 export type StorageKind = "localStorage" | "sessionStorage"
 
@@ -52,26 +52,66 @@ function storageAction({ origin, prefix, storage, action }: StorageRequest): Sto
   return area.length === count ? { kind: "rows", rows } : { kind: "changed" }
 }
 
-export async function chromiumStorage(page: Page, request: StorageRequest): Promise<StorageResult> {
-  let session
+async function inChromiumSession<T>(
+  page: Page,
+  failure: string,
+  run: (session: CDPSession) => Promise<T>,
+): Promise<T> {
+  let session: CDPSession | undefined
   try {
     session = await page.context().newCDPSession(page)
-    const { frameTree } = await session.send("Page.getFrameTree")
-    const { executionContextId } = await session.send("Page.createIsolatedWorld", {
-      frameId: frameTree.frame.id,
-      worldName: "seam-web-storage",
-    })
-    const { result, exceptionDetails } = await session.send("Runtime.callFunctionOn", {
-      executionContextId,
-      functionDeclaration: storageAction.toString(),
-      arguments: [{ value: request }],
-      returnByValue: true,
-    })
-    if (!exceptionDetails && result.value) return result.value as StorageResult
+    return await run(session)
   } catch {
-    // Browser errors can include protocol parameters, including storage values.
+    // Browser errors can contain secret protocol parameters or response data.
+    throw new Error(failure)
   } finally {
     await session?.detach().catch(() => {})
   }
-  throw new Error(`[seam-playwright] could not access ${request.storage} for ${request.origin}`)
+}
+
+interface ChromiumCookie {
+  readonly name: string
+  readonly value: string
+  readonly domain: string
+  readonly path: string
+  readonly expires: number
+  readonly httpOnly: boolean
+  readonly secure: boolean
+  readonly sameSite?: "Strict" | "Lax" | "None"
+  readonly partitionKey?: unknown
+  readonly partitionKeyOpaque?: boolean
+}
+
+export function chromiumCookies(page: Page, origin: string): Promise<readonly ChromiumCookie[]> {
+  return inChromiumSession(
+    page,
+    `[seam-playwright] could not read cookies for ${origin}`,
+    async (session) => {
+      // Playwright's cookie projection drops opaque partitions and turns an
+      // omitted SameSite into Lax. Use the underlying page context's evidence.
+      return (await session.send("Storage.getCookies")).cookies
+    },
+  )
+}
+
+export function chromiumStorage(page: Page, request: StorageRequest): Promise<StorageResult> {
+  return inChromiumSession(
+    page,
+    `[seam-playwright] could not access ${request.storage} for ${request.origin}`,
+    async (session) => {
+      const { frameTree } = await session.send("Page.getFrameTree")
+      const { executionContextId } = await session.send("Page.createIsolatedWorld", {
+        frameId: frameTree.frame.id,
+        worldName: "seam-web-storage",
+      })
+      const { result, exceptionDetails } = await session.send("Runtime.callFunctionOn", {
+        executionContextId,
+        functionDeclaration: storageAction.toString(),
+        arguments: [{ value: request }],
+        returnByValue: true,
+      })
+      if (exceptionDetails || !result.value) throw new Error("Chromium did not return Web Storage")
+      return result.value as StorageResult
+    },
+  )
 }

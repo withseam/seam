@@ -25,8 +25,11 @@ storage is tab-scoped and is outside the context snapshot format.
   in the page's context. Cookies share their host scope across ports and
   schemes. Readback includes both secure and nonsecure cookies so an
   existing secure cookie cannot be overwritten through an HTTP page.
-  A parent-domain or partitioned cookie visible at `/` in the namespace
-  is refused. Cookies at other paths are outside this resource.
+  The adapter reads the page context through the Chromium protocol to
+  preserve opaque partition markers and omitted SameSite attributes. A
+  parent-domain or partitioned cookie in the root namespace is refused.
+  Cookies at other paths are outside this resource. An omitted SameSite
+  attribute is observed as null and null in setup omits the attribute.
 - Setup inserts one absent key and confirms its value through the backing
   browser. It refuses an existing key. Discovery reads the list of keys
   in the namespace so that completeness and absence are scoped to that

@@ -400,6 +400,132 @@ describe.skipIf(!run)("Chromium browser state", () => {
     )
   })
 
+  test("refuses a credentialless cookie whose opaque partition Playwright omits", async () => {
+    await page.evaluate(() => {
+      const frame = document.createElement("iframe")
+      frame.setAttribute("credentialless", "")
+      frame.src = "/credentialless"
+      document.body.append(frame)
+    })
+    await page.frameLocator("iframe").locator("title").waitFor({ state: "attached" })
+    const child = page.frame({ url: origin + "/credentialless" })
+    expect(child).toBeDefined()
+    expect(
+      await child!.evaluate(() => {
+        document.cookie = "seam-opaque=secret-example; Secure; SameSite=None; Partitioned; Path=/"
+        return document.cookie
+      }),
+    ).toContain("seam-opaque=")
+    expect(await page.evaluate(() => document.cookie)).not.toContain("seam-opaque=")
+
+    const seam = createSeam({ stores: { browser: browserStore() } })
+    const manifest = defineManifest("opaque cookie", (m) =>
+      m.entry("cookie", state.cookies, {
+        name: "seam-opaque",
+        value: "secret-example",
+      }),
+    )
+    await expect(seam.verify(manifest)).rejects.toThrow(
+      /namespace includes a domain or partitioned cookie/,
+    )
+    const setup = defineManifest("fixture", (m) =>
+      m.entry("cookie", state.cookies, {
+        name: "seam-fresh",
+        value: "fixture",
+      }),
+    )
+    await expect(seam.setup(setup)).rejects.toThrow(
+      /namespace includes a domain or partitioned cookie/,
+    )
+    expect(await context.cookies(origin)).not.toContainEqual(
+      expect.objectContaining({ name: "seam-fresh" }),
+    )
+  })
+
+  test("preserves omitted SameSite and confines cookie evidence to the root path and context", async () => {
+    const second = await browser.newContext()
+    try {
+      await second.route("**/*", (route) =>
+        route.fulfill({ contentType: "text/html", body: "<!doctype html>" }),
+      )
+      const other = await second.newPage()
+      await other.goto(origin)
+      await context.addCookies([
+        { name: "seam-cookie", value: "first", url: origin },
+        {
+          name: "seam-cookie",
+          value: "alternate-path",
+          url: origin + "/other/page",
+          sameSite: "Lax",
+        },
+      ])
+      await second.addCookies([
+        { name: "seam-cookie", value: "second", url: origin, sameSite: "Lax" },
+      ])
+
+      const seam = createSeam({ stores: { browser: browserStore() } })
+      const omitted = defineManifest("omitted SameSite", (m) =>
+        m.entry("root", state.cookies, {
+          name: "seam-cookie",
+          value: "first",
+          sameSite: null,
+        }),
+      )
+      const explicit = defineManifest("Lax SameSite", (m) =>
+        m.entry("root", state.cookies, {
+          name: "seam-cookie",
+          value: "first",
+          sameSite: "Lax",
+        }),
+      )
+      expect((await seam.verify(explicit)).snapshot.verdict).toBe("violated")
+      const result = await seam.verify(omitted)
+      expect(result.passed).toBe(true)
+      expect(result.snapshot.entries.root?.fields.sameSite?.value).toBeNull()
+
+      const otherSeam = createSeam({
+        stores: { browser: playwrightStore({ page: other, origin, prefix }) },
+      })
+      const explicitOther = defineManifest("other context", (m) =>
+        m.entry("root", state.cookies, {
+          name: "seam-cookie",
+          value: "second",
+          sameSite: "Lax",
+        }),
+      )
+      expect((await otherSeam.verify(explicitOther)).passed).toBe(true)
+    } finally {
+      await second.close()
+    }
+  })
+
+  test("checks explicitly omitted SameSite after adding a fixture cookie", async () => {
+    const seam = createSeam({ stores: { browser: browserStore() } })
+    const manifest = defineManifest("session cookie", (m) =>
+      m.entry("root", state.cookies, {
+        name: "seam-cookie",
+        value: "fixture",
+        sameSite: null,
+      }),
+    )
+    const fixture = await seam.setup(manifest)
+    expect(fixture.entries.root?.fields.sameSite?.value).toBeNull()
+    expect((await seam.verify(manifest)).passed).toBe(true)
+  })
+
+  test("a cookie read failure is redacted and cannot establish absence", async () => {
+    const seam = createSeam({ stores: { browser: browserStore() } })
+    const manifest = defineManifest("absence", (m) => m.absent(state.cookies, {}))
+    vi.spyOn(context, "newCDPSession").mockRejectedValueOnce(
+      new Error("cookie-value-from-protocol"),
+    )
+    const error: unknown = await seam.verify(manifest).catch((error: unknown) => error)
+    expect(error).toBeInstanceOf(Error)
+    expect(String(error)).toMatch(/could not read cookies/)
+    expect(error).not.toHaveProperty("cause")
+    expect(String(error)).not.toContain("cookie-value-from-protocol")
+  })
+
   test("does not pass on a closed browser page or an unsupported IndexedDB resource", async () => {
     const seam = createSeam({ stores: { browser: browserStore() } })
     const inferredDb = resource("browser", "indexedDB")
