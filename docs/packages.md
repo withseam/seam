@@ -65,6 +65,8 @@ Run `vp run test:packages` to build the tarballs and check npm installation,
 TypeScript declarations and ordinary Node ESM execution in fresh external
 projects. Set `SEAM_TEST_MYSQL_URL` and `SEAM_TEST_POSTGRES_URL` to test
 databases to run the SQL and Prisma examples. Set `SEAM_TEST_REDIS_URL` for
-the Redis example and `SEAM_TEST_PLAYWRIGHT=1` for Chromium. The S3 package
-check exercises its exports with a test client. The S3 integration suite
-also runs against RustFS in CI.
+the Redis example and `SEAM_TEST_PLAYWRIGHT=1` for Chromium. Set
+`SEAM_TEST_S3_URL` to a disposable test endpoint to exercise the S3 package
+with real requests. Without it, the local S3 check covers imports and types
+only. CI runs both the package check and the S3 integration suite against
+RustFS.
