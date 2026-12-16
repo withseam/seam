@@ -3,12 +3,13 @@
 import { systemClock } from "../context.js"
 import { expr } from "../expr.js"
 import { defineManifest } from "../manifest.js"
+import { jsonOnly } from "../plan.js"
 import type { TargetPattern } from "../sandbox.js"
 import { resource, type EntryFields } from "../schema.js"
 import { createSeam } from "../seam.js"
 import type { Provenance, Snapshot } from "../snapshot.js"
 import type { Filter, Record_, StoreAdapter } from "../store.js"
-import { valueEquals } from "../values.js"
+import { valueEquals, valueKind } from "../values.js"
 import type { TestApi } from "./conformance.js"
 
 export interface ResourceConformanceHarness {
@@ -76,6 +77,20 @@ export function resourceConformanceSuite(
       }
       for (const field of spec.generated ?? []) {
         check(sample.fields[field]?.provenance === provenance, `no observation of ${field}`)
+      }
+      for (const [field, { value }] of Object.entries(sample.fields)) {
+        const declared = spec.fields?.[field]
+        if (declared) {
+          const kind = valueKind(value)
+          check(
+            kind === "null"
+              ? declared.nullable
+              : declared.type === "json"
+                ? jsonOnly(value)
+                : kind === declared.type,
+            `the observation of ${field} is ${kind}, but the adapter declared ${declared.type}`,
+          )
+        }
       }
       return sample
     }

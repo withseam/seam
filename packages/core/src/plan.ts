@@ -288,7 +288,7 @@ function checkExpr(
 }
 
 /** A JSON value: no bigint, decimal, bytes or time values anywhere inside. */
-function jsonOnly(value: SeamValue): boolean {
+export function jsonOnly(value: SeamValue): boolean {
   const kind = valueKind(value)
   if (!JSON_KINDS.has(kind)) return false
   if (kind === "array") return (value as readonly SeamValue[]).every(jsonOnly)
