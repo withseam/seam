@@ -155,16 +155,23 @@ export function s3Store(options: S3Options): S3Store {
       const page = await client.send(
         new ListObjectsV2Command({
           Bucket: bucket,
+          EncodingType: "url",
           Prefix: prefix,
           MaxKeys: pageSize,
           ContinuationToken: token,
         }),
       )
       const entries = page.Contents ?? []
-      if (typeof page.IsTruncated !== "boolean" || page.KeyCount !== entries.length)
+      if (
+        page.EncodingType !== "url" ||
+        typeof page.IsTruncated !== "boolean" ||
+        page.KeyCount !== entries.length
+      )
         throw new Error(`[seam-s3] incomplete listing for ${bucket}`)
       for (const entry of entries) {
-        const key = objectKey(entry.Key)
+        if (typeof entry.Key !== "string")
+          throw new Error(`[seam-s3] missing listed object key in ${bucket}`)
+        const key = objectKey(decodeURIComponent(entry.Key))
         if (!entry.ETag || objects.has(key))
           throw new Error(`[seam-s3] inconsistent listing for ${bucket}/${key}`)
         objects.set(key, entry.ETag)
