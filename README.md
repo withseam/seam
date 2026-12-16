@@ -165,6 +165,7 @@ See [DESIGN.md](./DESIGN.md) §12.
 | `seam-sql`      | Relational stores: MySQL (`seam-sql/mysql`) and PostgreSQL (`seam-sql/postgres`), with schema introspection.                                  |
 | `seam-drizzle`  | Typed resources and the relational schema from Drizzle tables.                                                                                |
 | `seam-mailpit`  | MailPit messages, as event resources.                                                                                                         |
+| `seam-playwright` | Chromium cookies, localStorage and sessionStorage in a [scoped browser context](examples/playwright-browser-state/README.md).                  |
 | `seam-gcs`      | Google Cloud Storage objects.                                                                                                                 |
 | `seam-firebase` | Firestore documents and Firebase Auth users.                                                                                                  |
 

@@ -250,3 +250,39 @@ refused before the adapter sends a request. Firestore's direct read by id
 answers 404 both for a missing document and for a missing database;
 seam-firebase lists the collection once before trusting a 404, so a misnamed
 `database` fails instead of reading as absent.
+
+### Playwright
+
+`seam-playwright` uses Playwright 1.66 and Chromium. Pass the active Page, its
+exact HTTP(S) origin, and a key prefix such as `seam-`. The origin is the
+adapter's connection target. Allow the endpoint explicitly for local
+origins without a test hostname. Use a fresh browser context per test.
+
+| Resource | Setup and verification scope |
+| --- | --- |
+| `cookies` | Host-only, unpartitioned cookies at `/` in the Page's browser context. Cookie attributes include `httpOnly`, `secure`, `sameSite` and `expires` as Unix seconds or `-1` for a session cookie. |
+| `localStorage` | The Page's origin in its browser context. Other tabs at that origin in the same context share this storage. |
+| `sessionStorage` | The Page's origin in that tab. |
+
+All three resources use `name` as their key and support setup, discovery,
+removal verification, `complete`, and `absent` within the prefix. Setup
+inserts missing keys and refuses to replace an existing key. Cookies at
+other paths are outside the resource. A parent-domain or partitioned
+cookie visible at `/` in the configured namespace causes a read error.
+Cookie scope is host-based, so ports do not isolate cookies. The adapter
+checks the current document's origin for every Web Storage operation.
+
+Cookie values are secret. Web Storage values are secret by default. If the
+entire Web Storage prefix contains non-secret data, set
+`exposeWebStorageValues: true` to make its values available to references,
+observations and diagnostics. Secret values can be checked with literals.
+
+IndexedDB, OPFS and in-memory application stores are outside the adapter's
+scope. Playwright can capture IndexedDB in a context snapshot, but restoring
+it to an existing context can clear unrelated browser state. Use a fresh
+Playwright context if you need the snapshot workflow.
+[Playwright BrowserContext storage state](https://playwright.dev/docs/api/class-browsercontext#browser-context-storage-state)
+
+The [Playwright example](../examples/playwright-browser-state/README.md) runs
+against Chromium. The shared resource conformance suite also runs against
+all three browser resources in CI.
