@@ -9,6 +9,7 @@ test("reports the endpoint and namespace without exposing connection credentials
     system: "redis",
     endpoint: "localhost:6379",
     names: ["app-test"],
+    storage: [{ domain: '["redis","localhost","6379","1"]', partition: "app-test" }],
   })
   store.close()
 })

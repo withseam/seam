@@ -24,7 +24,7 @@ export interface Dialect {
   /** Reads the tables' columns and primary keys from the database. */
   introspect(tables: readonly string[]): Promise<SqlTable[]>
   /** The server, and the database the server reports it is using (ADR 0017). */
-  target(): Promise<StoreTarget>
+  target(tables?: readonly string[]): Promise<StoreTarget>
   close(): Promise<void>
 }
 

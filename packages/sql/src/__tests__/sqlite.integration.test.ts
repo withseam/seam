@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync, symlinkSync } from "node:fs"
+import { existsSync, linkSync, mkdtempSync, rmSync, symlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, test } from "vitest"
@@ -35,6 +35,78 @@ describe("SQLite storage guarantees", () => {
   })
   afterEach(async () => {
     await dialect.close()
+  })
+
+  test("a single physical row cannot satisfy two registrations of its table", async () => {
+    dialect.database.exec(
+      "CREATE TABLE items (id INTEGER PRIMARY KEY) STRICT; INSERT INTO items VALUES (1)",
+    )
+    const tables = await dialect.introspect(["items"])
+    const seam = createSeam({
+      stores: { db: sqlStore({ dialect, tables }), alias: sqlStore({ dialect, tables }) },
+    })
+    const second = resource("alias", "items")
+    const manifest = defineManifest("two records", (m) => {
+      m.entry("one", items, { id: 1n })
+      m.entry("two", second, { id: 1n })
+      m.complete(items, {})
+      m.complete(second, {})
+    })
+    await expect(seam.verify(manifest)).rejects.toThrow(/stores "db" and "alias" overlap/)
+  })
+
+  test("two SQLite connections through hard links cannot register the same table", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "seam-sqlite-test-"))
+    const primaryPath = join(dir, "primary_test.sqlite")
+    const aliasPath = join(dir, "alias_test.sqlite")
+    const first = sqliteDialect({ path: primaryPath })
+    let second: SqliteDialect | undefined
+    try {
+      first.database.exec("CREATE TABLE items (id INTEGER PRIMARY KEY) STRICT")
+      linkSync(primaryPath, aliasPath)
+      second = sqliteDialect({ path: aliasPath })
+      const tables = await first.introspect(["items"])
+      const seam = createSeam({
+        stores: {
+          db: sqlStore({ dialect: first, tables }),
+          alias: sqlStore({ dialect: second, tables }),
+        },
+      })
+      const empty = defineManifest("empty", (m) => m.absent(items, {}))
+      await expect(seam.verify(empty)).rejects.toThrow(/stores "db" and "alias" overlap/)
+    } finally {
+      await Promise.all([first.close(), second?.close()])
+      rmSync(dir, { force: true, recursive: true })
+    }
+  })
+
+  test("disjoint tables and independent in-memory databases can share a sandbox", async () => {
+    const independent = sqliteDialect()
+    try {
+      dialect.database.exec(
+        "CREATE TABLE items (id INTEGER PRIMARY KEY) STRICT; CREATE TABLE other (id INTEGER PRIMARY KEY) STRICT",
+      )
+      independent.database.exec("CREATE TABLE items (id INTEGER PRIMARY KEY) STRICT")
+      const seam = createSeam({
+        stores: {
+          db: sqlStore({ dialect, tables: await dialect.introspect(["items"]) }),
+          other: sqlStore({ dialect, tables: await dialect.introspect(["other"]) }),
+          independent: sqlStore({
+            dialect: independent,
+            tables: await independent.introspect(["items"]),
+          }),
+        },
+      })
+      const manifest = defineManifest("disjoint", (m) => {
+        m.entry("first", items, { id: 1n })
+        m.entry("other", resource("other", "other"), { id: 1n })
+        m.entry("independent", resource("independent", "items"), { id: 1n })
+      })
+      await expect(seam.setup(manifest)).resolves.toBeDefined()
+      expect((await seam.verify(manifest)).passed).toBe(true)
+    } finally {
+      await independent.close()
+    }
   })
 
   test("round-trips SQLite integer, real, blob, Unicode text and NULL without loss", async () => {
@@ -248,7 +320,7 @@ test("a filename stays subject to the connection guard even under a test directo
   try {
     dialect.database.exec("CREATE TABLE items (id INTEGER PRIMARY KEY, body TEXT NOT NULL) STRICT")
     const db = sqlStore({ dialect, tables: await dialect.introspect(["items"]) })
-    expect(await db.target()).toEqual({
+    expect(await db.target()).toMatchObject({
       kind: "external",
       system: "sqlite",
       endpoint: path,

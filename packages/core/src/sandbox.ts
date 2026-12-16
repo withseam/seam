@@ -5,7 +5,7 @@
  * a store has one name and one adapter for everyone.
  */
 
-import type { StoreAdapter, StoreTarget } from "./store.js"
+import type { StorageClaim, StoreAdapter, StoreTarget } from "./store.js"
 
 declare const sandboxBrand: unique symbol
 
@@ -110,6 +110,32 @@ function allowed(target: StoreTarget, patterns: readonly TargetPattern[]): boole
   )
 }
 
+function checkStorage(targets: ReadonlyMap<string, StoreTarget>) {
+  const claimed = new Map<
+    StorageClaim["domain"],
+    Map<string, { store: string; prefix: string }[]>
+  >()
+  for (const [store, target] of targets) {
+    for (const { domain, partition, prefix = "" } of target.storage ?? []) {
+      const partitions = claimed.get(domain) ?? new Map()
+      claimed.set(domain, partitions)
+      const registrations = partitions.get(partition) ?? []
+      for (const other of registrations) {
+        if (
+          other.store !== store &&
+          (prefix.startsWith(other.prefix) || other.prefix.startsWith(prefix))
+        ) {
+          throw new Error(
+            `[seam] stores ${JSON.stringify(other.store)} and ${JSON.stringify(store)} overlap in physical storage; register each resource once per sandbox`,
+          )
+        }
+      }
+      registrations.push({ store, prefix })
+      partitions.set(partition, registrations)
+    }
+  }
+}
+
 /**
  * @internal The connection guard (ADR 0017): every store's target must be
  * allowed before a run's first read or write. Checked once per sandbox; a
@@ -118,6 +144,7 @@ function allowed(target: StoreTarget, patterns: readonly TargetPattern[]): boole
 export function guard(sandbox: Sandbox): Promise<void> {
   const ledger = ledgerOf(sandbox)
   ledger.guard ??= (async () => {
+    const checked = new Map<string, StoreTarget>()
     for (const [name, store] of Object.entries(sandbox.stores)) {
       let target: StoreTarget
       try {
@@ -128,7 +155,19 @@ export function guard(sandbox: Sandbox): Promise<void> {
           { cause },
         )
       }
-      if (allowed(target, ledger.targets)) continue
+      if (allowed(target, ledger.targets)) {
+        if (
+          target.kind === "external" &&
+          Object.keys(store.resources).length &&
+          !target.storage?.length
+        ) {
+          throw new Error(
+            `[seam] store ${JSON.stringify(name)} does not identify its physical resources; no run may use it`,
+          )
+        }
+        checked.set(name, target)
+        continue
+      }
       const t = target as Extract<StoreTarget, { kind: "external" }>
       const what = `${t.system} at ${t.endpoint || "an unknown endpoint"}, ${t.names.length ? `names ${t.names.map((n) => JSON.stringify(n)).join(", ")}` : "no identifiable names"}`
       throw new Error(
@@ -141,6 +180,7 @@ export function guard(sandbox: Sandbox): Promise<void> {
           "The guard catches mistakes; it does not replace separate credentials (ADR 0017).",
       )
     }
+    checkStorage(checked)
   })()
   return ledger.guard
 }

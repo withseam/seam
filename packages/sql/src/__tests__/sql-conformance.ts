@@ -7,7 +7,9 @@ import { sqlStore } from "../store.js"
 
 interface SqlConformanceOptions {
   readonly name: string
-  readonly target: StoreTarget
+  readonly target:
+    | Exclude<StoreTarget, { kind: "external" }>
+    | Omit<Extract<StoreTarget, { kind: "external" }>, "storage">
   readonly ddl: readonly string[]
   connect(): Dialect
   mapTables?(tables: SqlTable[]): SqlTable[]
@@ -80,7 +82,9 @@ export function sqlConformance({ name, target, ddl, connect, mapTables }: SqlCon
     })
     conformanceSuite(name, harness, { describe, test }, { cases: 25, timeout: 120_000 })
     test("the target names the database the server reports (ADR 0017)", async () => {
-      expect(await connected().store.target()).toEqual(target)
+      const actual = await connected().store.target()
+      expect(actual).toMatchObject(target)
+      expect(actual.storage).toHaveLength(KIT_RESOURCES.length)
     })
   })
 }

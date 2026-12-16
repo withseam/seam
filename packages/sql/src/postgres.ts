@@ -80,15 +80,32 @@ export function postgresDialect(options: PostgresOptions): Dialect {
 
   return {
     name: "postgres",
-    async target() {
+    async target(tables = []) {
       const [{ name }] = (await query("SELECT current_database() AS name", [])) as [
         { name: string },
       ]
+      const url = new URL(options.connectionString)
+      const domain = JSON.stringify([
+        "postgresql",
+        url.hostname.toLowerCase(),
+        url.port || "5432",
+        name,
+      ])
+      const resolved = tables.length
+        ? ((await query(
+            "SELECT name, to_regclass(format('%I', name))::oid AS oid, current_schema() AS schema FROM unnest($1::text[]) AS names(name)",
+            [tables],
+          )) as { name: string; oid: number | null; schema: string | null }[])
+        : []
       return {
         kind: "external",
         system: "postgresql",
         endpoint: endpointOf(options.connectionString),
         names: [name],
+        storage: resolved.map(({ name, oid, schema }) => ({
+          domain,
+          partition: oid === null ? JSON.stringify([schema, name]) : String(oid),
+        })),
       }
     },
     quote,

@@ -86,13 +86,22 @@ export function mysqlDialect(options: MysqlOptions): Dialect {
 
   return {
     name: "mysql",
-    async target() {
-      const [{ name }] = (await query("SELECT DATABASE() AS name", [])) as [{ name: string | null }]
+    async target(tables = []) {
+      const [{ name, caseMode }] = (await query(
+        "SELECT DATABASE() AS name, @@lower_case_table_names AS caseMode",
+        [],
+      )) as [{ name: string | null; caseMode: number }]
+      const url = new URL(options.uri)
+      const domain = JSON.stringify(["mysql", url.hostname.toLowerCase(), url.port || "3306", name])
       return {
         kind: "external",
         system: "mysql",
         endpoint: endpointOf(options.uri),
         names: name === null ? [] : [name],
+        storage: tables.map((table) => ({
+          domain,
+          partition: Number(caseMode) === 0 ? table : table.toLowerCase(),
+        })),
       }
     },
     quote,

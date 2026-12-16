@@ -137,6 +137,23 @@ describe.skipIf(!url)("MailPit adapter", () => {
     expect(result.failures.map((f) => f.path)).toContain("second")
   })
 
+  test("refuses two registrations of the same inbox before either can seed mail", async () => {
+    const alias = defineStore("alias", mailpitSchema)
+    const shared = createSeam({
+      stores: { db, mail, alias: mailpitStore({ url: `${url}/` }) },
+      targets,
+    })
+    const expectedFromApp = defineManifest("a mail the app must send", (m) =>
+      m.entry("welcome", alias.messages, { subject: "Welcome" }),
+    )
+    const start = now()
+    await expect(shared.setup(seeded)).rejects.toThrow(/stores "mail" and "alias" overlap/)
+    await expect(shared.verify(expectedFromApp, { window: { start, end: now() } })).rejects.toThrow(
+      /stores "mail" and "alias" overlap/,
+    )
+    expect(await mail.discover("messages", [{}])).toEqual([])
+  })
+
   test("a mail sent before the window is not evidence", async () => {
     const fixture = await seam.setup(signedUp)
     await send("new@example.test", "Welcome")
