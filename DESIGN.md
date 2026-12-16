@@ -20,8 +20,9 @@ the fixtures they start from drift away from what the application really
 writes.
 
 Seam is **not** an ORM, a test runner, an environment provisioner, a data
-generator or a mock server. It complements Testcontainers, Playwright, Vitest,
-ORMs, emulators and mock servers. The core depends on none of them.
+generator or a mock server. It complements environment provisioners, browser
+automation, test runners, ORMs, emulators and mock servers. The core depends
+on none of them.
 
 ### Design principles
 
@@ -99,12 +100,12 @@ observe what a constraint needs refuses the constraint (design principle 2).
 
 ### Simplicity
 
-Seam does not build a property-based or model-based testing framework, a
-mutation testing tool, a formal verification framework, an authorization
-engine, a test runner or a general-purpose constraint solver. It aims to make
-those tools easier to apply to business applications by composing with them.
-A new abstraction or public API is introduced only for a concrete use case
-whose need has been shown (AGENTS.md).
+Seam does not build a test framework or runner, a formal verification tool,
+an authorization engine or a general-purpose constraint solver. Users write
+tests with the runner and methods they already use. A manifest is an
+immutable value: it can be passed around, and ordinary helper functions can
+build or extend it. A new abstraction or public API is introduced only for a
+concrete use case whose need has been shown (AGENTS.md).
 
 ## 2. Vocabulary
 
@@ -186,20 +187,20 @@ Seam guarantees less than the formal concept, the difference is stated.
   - **Difference:** Seam checks one execution of C, not every execution. A
     pass is a test result, not a proof that C establishes Q from every state
     satisfying P.
-- **Frame condition.** In JML or Dafny, a `modifies` clause lists what an
-  operation may change, and everything else is guaranteed unchanged. In Seam,
-  a newer layer's `update` (or a new declaration) plays the role of the
-  modifies clause, and the observed values of inherited fields stay unchanged
-  otherwise (§9, ADR 0013).
+- **Frame condition.** An operation's specification names what it may change
+  (its frame, or modifies clause); the frame condition guarantees that
+  everything outside the frame stays unchanged. In Seam, a newer layer's
+  `update` (or a new declaration) plays the role of the modifies clause, and
+  the observed values of inherited fields stay unchanged otherwise (§9,
+  ADR 0013).
   - **Difference:** the frame covers only the **observed fields of entries
     the manifest declares**, and only with a `before` snapshot. Undeclared
     fields, undeclared resources and unobserved values are outside the frame.
     References are never framed: they are live relations. Inherited events
     are carried as history, not re-verified.
-- **Exhaustive verification.** Exhaustive testing (as in TCA's `TestStore`)
-  requires every state change to be asserted. Seam is exhaustive only over
-  its frame and inside declared complete scopes. Elsewhere it is
-  non-exhaustive by design.
+- **Exhaustive verification.** Exhaustive testing requires every state change
+  to be asserted. Seam is exhaustive only over its frame and inside declared
+  complete scopes. Elsewhere it is non-exhaustive by design.
 - **Open world and local closed world.** Seam makes the open-world
   assumption: a resource or field the manifest does not mention may exist and
   may change. `complete(resource, where)` closes the world over one predicate:

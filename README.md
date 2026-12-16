@@ -100,9 +100,9 @@ A complete, runnable example is in
 [examples/signup-flow](./examples/signup-flow). It shows a sign-up scenario
 and an upgrade scenario stitched by one contract, across PostgreSQL and
 MailPit.
-[examples/parking-flow](./examples/parking-flow) reuses one set of contracts
-for example-based, property-based, model-based, mutation and differential
-testing. The architecture is in [DESIGN.md](./DESIGN.md), and the guide for
+[examples/parking-flow](./examples/parking-flow) is a longer business flow
+(proposal, re-proposal, registration) whose steps also run independently from
+fixtures. The architecture is in [DESIGN.md](./DESIGN.md), and the guide for
 writing adapters is in [docs/adapters.md](./docs/adapters.md).
 
 ## What Seam does
@@ -125,8 +125,8 @@ values the application never writes, and setup picks one of them
 ([DESIGN.md](./DESIGN.md) §3).
 
 Seam is not an ORM, a test runner or an environment provisioner. It works next
-to Testcontainers, Playwright, Vitest, ORMs, emulators and mock servers, and its
-core depends on none of them.
+to environment provisioners, browser automation, test runners, ORMs, emulators
+and mock servers, and its core depends on none of them.
 
 ## License
 
