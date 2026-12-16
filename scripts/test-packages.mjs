@@ -24,7 +24,8 @@ function archive(name) {
 }
 
 function installedVersion(name) {
-  return readJson(join(root, "node_modules", name, "package.json")).version
+  const workspace = name === "@redis/client" ? join(root, "packages", "redis") : root
+  return readJson(join(workspace, "node_modules", name, "package.json")).version
 }
 
 function checkConsumer(name, packages, peers = [], database = undefined, { tools, prepare } = {}) {
@@ -66,6 +67,14 @@ function checkConsumer(name, packages, peers = [], database = undefined, { tools
   if (name === "core") {
     copyFileSync(join(root, "examples/getting-started.mjs"), join(cwd, "getting-started.mjs"))
     execFileSync(process.execPath, ["getting-started.mjs"], { cwd, stdio: "inherit" })
+  }
+  if (name === "redis" && database) {
+    copyFileSync(join(root, "examples/redis-cache.mjs"), join(cwd, "redis-cache.mjs"))
+    execFileSync(process.execPath, ["redis-cache.mjs"], {
+      cwd,
+      stdio: "inherit",
+      env: { ...process.env, SEAM_TEST_REDIS_URL: database },
+    })
   }
   prepare?.(cwd)
   for (const driver of ["mysql2", "pg"]) {
@@ -110,8 +119,8 @@ function checkConsumer(name, packages, peers = [], database = undefined, { tools
   )
   const connected = database || (name === "prisma" && process.env.SEAM_TEST_POSTGRES_URL)
   const databaseResult = connected ? " with a database" : " (imports and types only)"
-  const sql = ["mysql", "postgres", "prisma"].includes(name)
-  console.log(`Packed ${name} consumer passed${sql ? databaseResult : ""}`)
+  const needsService = ["mysql", "postgres", "prisma", "redis"].includes(name)
+  console.log(`Packed ${name} consumer passed${needsService ? databaseResult : ""}`)
 }
 
 function generatePrismaFixtures(cwd) {
@@ -149,10 +158,14 @@ function generatePrismaFixtures(cwd) {
 try {
   const mysqlUrl = process.env.SEAM_TEST_MYSQL_URL
   const postgresUrl = process.env.SEAM_TEST_POSTGRES_URL
+  const redisUrl = process.env.SEAM_TEST_REDIS_URL
   if (process.env.SEAM_REQUIRE_INTEGRATION === "1" && (!mysqlUrl || !postgresUrl)) {
     throw new Error(
       "Packaged SQL integration requires SEAM_TEST_MYSQL_URL and SEAM_TEST_POSTGRES_URL",
     )
+  }
+  if (process.env.SEAM_REQUIRE_INTEGRATION === "1" && !redisUrl) {
+    throw new Error("Packaged Redis integration requires SEAM_TEST_REDIS_URL")
   }
   execFileSync(process.execPath, [join(root, "scripts/pack-packages.mjs"), archives], {
     stdio: "inherit",
@@ -172,6 +185,7 @@ try {
     tools: { prisma: prisma.dependencies["@prisma/generator-helper"] },
     prepare: generatePrismaFixtures,
   })
+  checkConsumer("redis", ["seam-core", "seam-redis"], ["@redis/client"], redisUrl)
 } finally {
   rmSync(work, { recursive: true, force: true })
 }

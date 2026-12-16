@@ -4,12 +4,16 @@ import {
   conformanceSuite,
   memoryHarness,
   resourceConformanceSuite,
+  type ResourceConformanceHarness,
   type TestApi,
 } from "../testkit/index.js"
 
 conformanceSuite("memory store", memoryHarness(), { describe, test }, { cases: 200 })
 
-function resourceCases(db: ReturnType<typeof memoryStore>) {
+function resourceCases(
+  db: ReturnType<typeof memoryStore>,
+  scope: Pick<ResourceConformanceHarness, "extra"> = { extra: { label: "extra" } },
+) {
   const tests = new Map<string, () => Promise<void>>()
   const runner: TestApi = {
     describe: (_, body) => body(),
@@ -23,7 +27,7 @@ function resourceCases(db: ReturnType<typeof memoryStore>) {
       where: { group: "scope" },
       fixture: { group: "scope", label: "expected" },
       changed: { label: "changed" },
-      extra: { label: "extra" },
+      ...scope,
       async insert(values) {
         db.insert("rows", values)
       },
@@ -32,6 +36,14 @@ function resourceCases(db: ReturnType<typeof memoryStore>) {
   )
   return tests
 }
+
+test("the resource kit requires an extra record when completeness can cover several keys", async () => {
+  const db = memoryStore({ rows: { key: ["id"], generated: ["id"] } })
+  const check = resourceCases(db, {}).get("a complete scope covers its exact key")
+  expect(check).toBeDefined()
+  await expect(check!()).rejects.toThrow("requires an extra record")
+  expect(db.all("rows")).toEqual([])
+})
 
 test("the resource kit catches an adapter that hides records", async () => {
   const db = memoryStore({ rows: { key: ["id"], generated: ["id"] } })

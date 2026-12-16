@@ -240,6 +240,11 @@ The generated conformance suite runs on memory, MySQL and PostgreSQL. The
 single-resource suite runs against GCS, Firestore, Firebase Auth and MailPit
 emulators in CI. Each adapter also runs store-specific integration tests.
 
+Redis and Valkey support direct key discovery, byte strings and observable
+absolute expiry. Every completeness or absence scope must name its key.
+See the [Redis adapter guide](../packages/redis/README.md) for its direct-key
+capability, connection guard, and runnable example.
+
 Firebase Auth refuses a listing that reaches `listingCap`. Configure an
 integer from 1 to 500 (the default). The service may report only the capped
 count, so that count cannot establish that every user was read.

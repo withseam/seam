@@ -170,6 +170,7 @@ See [DESIGN.md](./DESIGN.md) §12.
 | `seam-mailpit`  | MailPit messages, as event resources.                                                                                                         |
 | `seam-gcs`      | Google Cloud Storage objects.                                                                                                                 |
 | `seam-firebase` | Firestore documents and Firebase Auth users.                                                                                                  |
+| `seam-redis`    | Namespaced Redis and Valkey string keys with exact expiry. [Example](./examples/redis-cache.mjs).                                             |
 
 Seam is not an ORM, a test runner or an environment provisioner. It works next
 to them, and its core depends on none of them. The architecture is in
