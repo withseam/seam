@@ -76,6 +76,7 @@ export class Decimal {
 
 const NANOS_PER_MILLI = 1_000_000n
 const NANOS_PER_SECOND = 1_000_000_000n
+const MAX_DATE_NANOS = 8_640_000_000_000_000n * NANOS_PER_MILLI
 const INSTANT =
   /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(?:(Z)|([+-])(\d{2}):(\d{2}))$/
 
@@ -402,6 +403,13 @@ export function formatValue(value: SeamValue): string {
     case "number":
     case "boolean":
       return String(value)
+    case "instant": {
+      const instant = value as Instant
+      const nanos = instant.epochNanoseconds
+      return nanos < -MAX_DATE_NANOS || nanos > MAX_DATE_NANOS
+        ? `instant(${nanos}ns since Unix epoch)`
+        : `instant(${instant})`
+    }
     default:
       return `${valueKind(value)}(${String(value)})`
   }

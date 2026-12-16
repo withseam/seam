@@ -125,7 +125,15 @@ Score is `(killed + timeout) / (killed + timeout + survived + no coverage)`.
 
 **Type-only files.** `store.ts` holds only types, so Vitest found no test related to it and Stryker stopped ("No tests were executed"). With `vitest.related` off, Stryker runs every test in the dry run; per-test coverage still chooses the tests for each mutant. A file without mutants then reports n/a with an empty `files` object, and the comparison prints no row for it. A source file that does have mutants but no tests is not hidden: its mutants count as no coverage and lower its score.
 
-**Next to triage:** `location.ts` and `memory-store.ts`, the lowest scores.
+**Location key triage.** A scoped rerun after the typed Manifest migration
+killed 32 of 52 `location.ts` mutants (61.54%). Compared with the local
+`d21d54d` report for the same source, the composite-key regression killed
+eight additional mutants. It covers seven supported scalar key kinds and
+checks that exact instants can identify rows beyond JavaScript `Date`'s
+range. The remaining mutants affect diagnostics or redundant checks, or
+preserve identity under a fixed resource key definition.
+
+**Next to triage:** `memory-store.ts`.
 
 The two weak spots left after the first run are covered now, with small
 tests rather than large data: the budget is an internal parameter of

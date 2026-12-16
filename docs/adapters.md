@@ -131,9 +131,11 @@ Each of these turns "cannot tell" into an answer, so a verification can pass
 on state it never read. Each was found in a bundled adapter and is now tested
 there:
 
-- **Return fewer resources than match.** Read every page; refuse a read the
-  store cannot complete (MailPit refuses a full mailbox, which may have
-  pruned messages).
+- **Return fewer resources than match.** Read every page and refuse a read the
+  store cannot complete. MailPit refuses a full mailbox, which may have pruned
+  messages, and listings with inconsistent counts, offsets or IDs. Keep the
+  mailbox isolated during verification because MailPit uses offset pagination
+  without a consistent snapshot across requests.
 - **Turn an error into an empty result.** A failed read, an unknown field or
   a column missing from the result throws; it is never `NULL` or "not found".
 - **Lose information.** A value is read exactly or refused: JSON numbers a
@@ -168,6 +170,13 @@ there:
 The conformance kit runs on memory, MySQL and PostgreSQL. The other adapters
 have their own integration tests. The gaps are tracked in #34 and #45.
 
-Firestore's direct read by id answers 404 both for a missing document and for
-a missing database; seam-firebase lists the collection once before trusting a
-404, so a misnamed `database` fails instead of reading as absent.
+Firebase Auth refuses a listing that reaches `listingCap`. Configure an
+integer from 1 to 500 (the default). The service may report only the capped
+count, so that count cannot establish that every user was read.
+
+Firestore accepts collection paths such as `projects/team/tasks`, where
+collection and document IDs alternate. Invalid paths and document IDs are
+refused before the adapter sends a request. Firestore's direct read by id
+answers 404 both for a missing document and for a missing database;
+seam-firebase lists the collection once before trusting a 404, so a misnamed
+`database` fails instead of reading as absent.

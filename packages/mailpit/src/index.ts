@@ -16,7 +16,7 @@ import {
 export interface MailpitOptions {
   /** e.g. http://127.0.0.1:8025 */
   readonly url: string
-  /** Messages per page when listing (default 500). Every page is read. */
+  /** Positive page size when listing (default 500). Every page is read. */
   readonly pageSize?: number
   /**
    * The mailbox capacity MailPit was started with (`--max`, default 500; 0
@@ -59,6 +59,12 @@ interface Summary {
   readonly ID: string
   readonly Created: string
 }
+interface MessagePage {
+  readonly messages: Summary[]
+  readonly messages_count: number
+  readonly start: number
+  readonly total: number
+}
 interface Detail {
   readonly ID: string
   readonly MessageID: string
@@ -88,7 +94,21 @@ export function mailpitStore(options: MailpitOptions): MailpitStore {
     return (await response.json()) as T
   }
   const read = async (summary: Summary): Promise<StoreRecord> => {
-    const detail = await call<Detail>(`/api/v1/message/${encodeURIComponent(summary.ID)}`)
+    const detail = await call<Detail | null>(`/api/v1/message/${encodeURIComponent(summary.ID)}`)
+    const addresses = (value: Detail["To"]) =>
+      value === null ||
+      (Array.isArray(value) && value.every((item) => typeof item?.Address === "string"))
+    if (
+      detail?.ID !== summary.ID ||
+      typeof detail.From?.Address !== "string" ||
+      ![detail.MessageID, detail.Subject, detail.Text, detail.HTML].every(
+        (value) => typeof value === "string",
+      ) ||
+      !addresses(detail.To) ||
+      !addresses(detail.Cc)
+    ) {
+      throw new Error(`[seam-mailpit] incomplete message detail for ${summary.ID}`)
+    }
     return Object.freeze({
       id: detail.ID,
       messageId: detail.MessageID,
@@ -105,16 +125,35 @@ export function mailpitStore(options: MailpitOptions): MailpitStore {
   // complete scope or an absence it should fail.
   const pageSize = options.pageSize ?? 500
   const maxMessages = options.maxMessages ?? 500
+  if (!Number.isSafeInteger(pageSize) || pageSize < 1) {
+    throw new Error(`[seam-mailpit] pageSize must be a positive integer`)
+  }
   if (!Number.isSafeInteger(maxMessages) || maxMessages < 0) {
     throw new Error(`[seam-mailpit] maxMessages must be 0 (unlimited) or a positive integer`)
   }
   const list = async (): Promise<Summary[]> => {
     const all: Summary[] = []
-    for (let start = 0; ; start += pageSize) {
-      const { messages, messages_count: total } = await call<{
-        messages: Summary[]
-        messages_count: number
-      }>(`/api/v1/messages?limit=${pageSize}&start=${start}`)
+    const seen = new Set<string>()
+    let previousTotal: number | undefined
+    for (;;) {
+      // MailPit's offset counts messages. A short page advances by what it returned.
+      const start = all.length
+      const page = await call<MessagePage | null>(
+        `/api/v1/messages?limit=${pageSize}&start=${start}`,
+      )
+      const invalid = (reason: string) =>
+        new Error(`[seam-mailpit] cannot list messages at offset ${start}: ${reason}`)
+      if (
+        !page ||
+        page.start !== start ||
+        !Array.isArray(page.messages) ||
+        !Number.isSafeInteger(page.total) ||
+        page.total < 0 ||
+        page.total !== page.messages_count
+      ) {
+        throw invalid("invalid offset or mailbox totals")
+      }
+      const { messages, total } = page
       // A full mailbox may have pruned the message a verification looks for.
       // 0 means unlimited, as MailPit's own --max 0.
       if (maxMessages > 0 && total >= maxMessages) {
@@ -122,8 +161,25 @@ export function mailpitStore(options: MailpitOptions): MailpitStore {
           `[seam-mailpit] the mailbox holds ${total} messages, its capacity (maxMessages ${maxMessages}): older messages may have been pruned; clear it between runs`,
         )
       }
-      all.push(...messages)
-      if (messages.length === 0 || all.length >= total) return all
+      if (previousTotal !== undefined && total !== previousTotal) {
+        throw invalid("the message count changed between pages")
+      }
+      previousTotal = total
+      if (messages.length > pageSize || messages.length > total - start) {
+        throw invalid("more messages than the limit or remaining mailbox count")
+      }
+      if (messages.length === 0 && start < total) {
+        throw invalid("an empty page arrived before all messages were listed")
+      }
+      for (const message of messages) {
+        if (typeof message?.ID !== "string" || message.ID === "") {
+          throw invalid("missing message ID")
+        }
+        if (seen.has(message.ID)) throw invalid(`duplicate message ID ${message.ID}`)
+        seen.add(message.ID)
+        all.push(message)
+      }
+      if (all.length === total) return all
     }
   }
   const checkResource = (resource: string) => {
@@ -165,9 +221,7 @@ export function mailpitStore(options: MailpitOptions): MailpitStore {
       checkResource(resource)
       // Every message is listed: MailPit's search language rewrites some
       // addresses, so a pushed-down search could miss a matching message.
-      const summaries = await list()
-      const unique = [...new Map(summaries.map((s) => [s.ID, s])).values()]
-      return Promise.all(unique.map(read))
+      return Promise.all((await list()).map(read))
     },
     async clear() {
       await fetch(`${base}/api/v1/messages`, { method: "DELETE" })

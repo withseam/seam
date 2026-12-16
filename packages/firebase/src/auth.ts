@@ -26,9 +26,9 @@ export interface FirebaseAuthOptions {
    */
   readonly apiKey?: string
   /**
-   * The most users one query is trusted to return (default 500). The
-   * production API caps a query at 500 and may report the capped count, so a
-   * listing that reaches the cap is refused instead of trusted.
+   * The count at which a listing is refused (1–500, default 500). The
+   * production API caps a query at 500 and reports the returned count, so a
+   * listing that reaches the cap may be incomplete.
    */
   readonly listingCap?: number
 }
@@ -37,6 +37,8 @@ export interface FirebaseAuthStore extends StoreAdapter {
   /** Deletes every user (emulator only). */
   clear(): Promise<void>
 }
+
+const MAX_QUERY_USERS = 500
 
 const USERS: ResourceSpec = {
   key: ["uid"],
@@ -81,6 +83,10 @@ function checkId(value: string, what: string): string {
 
 export function firebaseAuthStore(options: FirebaseAuthOptions): FirebaseAuthStore {
   checkId(options.projectId, "projectId")
+  const cap = options.listingCap ?? MAX_QUERY_USERS
+  if (!Number.isSafeInteger(cap) || cap < 1 || cap > MAX_QUERY_USERS) {
+    throw new Error(`[seam-firebase] listingCap must be an integer from 1 to ${MAX_QUERY_USERS}`)
+  }
   const base = `${options.url.replace(/\/$/, "")}/identitytoolkit.googleapis.com/v1`
   const project = `${base}/projects/${options.projectId}`
   const headers = {
@@ -111,8 +117,7 @@ export function firebaseAuthStore(options: FirebaseAuthOptions): FirebaseAuthSto
       userInfo?: UserInfo[]
       recordsCount?: string
     }>(`${project}/accounts:query`, { returnUserInfo: true })
-    const cap = options.listingCap ?? 500
-    if (cap > 0 && userInfo.length >= cap) {
+    if (userInfo.length >= cap) {
       throw new Error(
         `[seam-firebase] the user query returned ${userInfo.length} users, its cap (listingCap ${cap}): the listing may be truncated`,
       )
