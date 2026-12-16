@@ -140,6 +140,7 @@ checks the guarantees of DESIGN.md §3 with generated manifests:
 - injectivity, no guessing
 - complete scopes
 - sandbox isolation
+- fixture cleanup and preservation of application data for resources declaring cleanup
 
 ```ts
 import { describe, test } from "vitest"
