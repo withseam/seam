@@ -131,9 +131,11 @@ Each of these turns "cannot tell" into an answer, so a verification can pass
 on state it never read. Each was found in a bundled adapter and is now tested
 there:
 
-- **Return fewer resources than match.** Read every page; refuse a read the
-  store cannot complete (MailPit refuses a full mailbox, which may have
-  pruned messages).
+- **Return fewer resources than match.** Read every page and refuse a read the
+  store cannot complete. MailPit refuses a full mailbox, which may have pruned
+  messages, and listings with inconsistent counts, offsets or IDs. Keep the
+  mailbox isolated during verification because MailPit uses offset pagination
+  without a consistent snapshot across requests.
 - **Turn an error into an empty result.** A failed read, an unknown field or
   a column missing from the result throws; it is never `NULL` or "not found".
 - **Lose information.** A value is read exactly or refused: JSON numbers a
