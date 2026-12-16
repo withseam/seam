@@ -21,13 +21,7 @@ export type {
   Snapshot,
   Verdict,
 } from "./snapshot.js"
-export {
-  defineManifest,
-  type Handles,
-  type HandlesOf,
-  type Manifest,
-  type ManifestBuilder,
-} from "./manifest.js"
+export { defineManifest, type Manifest, type ManifestBuilder } from "./manifest.js"
 export {
   defineStore,
   resource,

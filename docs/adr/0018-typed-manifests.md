@@ -30,7 +30,7 @@ const rows = resource("db", "rows") // no static types: any field, checked at bi
 
 At run time a handle is only `{ store, resource }`. `defineStore` refuses values that are not resource types.
 
-An unparameterized `Resource`, `EntryHandle` or `Manifest` has no fields and publishes no handles, so a helper typed with the bare names cannot silently switch checking off. Generic signatures use `AnyResource` as their constraint only. The field types and the generated fields are phantom. A schema package supplies the descriptions, such as seam-drizzle's `drizzleSchema`, or an adapter's own schema such as `mailpitSchema`. The core only defines the shape.
+An unparameterized `Resource`, `EntryHandle` or `Manifest` has no fields and publishes no handles, so a helper typed with the bare names cannot silently switch checking off. Generic signatures use `AnyResource` as their constraint only, and the constraint for published handles is not exported. A resource type declared without fields (`{}`) accepts no fields at the type level; `resource(store, name)` is the way to get an untyped handle. The field types and the generated fields are phantom. A schema package supplies the descriptions, such as seam-drizzle's `drizzleSchema`, or an adapter's own schema such as `mailpitSchema`. The core only defines the shape.
 
 ### 2. Entry handles and declaration identity
 
