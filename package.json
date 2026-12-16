@@ -14,6 +14,8 @@
     "url": "https://github.com/yoshinoriishii/seam/issues"
   },
   "scripts": {
+    "pack:packages": "node scripts/pack-packages.mjs",
+    "test:packages": "node scripts/test-packages.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "typecost": "node scripts/check-type-cost.mjs",
     "test": "vitest run"

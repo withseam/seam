@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "packages",
+    "outDir": "dist/build",
+    "declaration": true,
+    "noEmit": false,
+    "noEmitOnError": true
+  },
+  "include": ["packages/*/src/**/*.ts"],
+  "exclude": ["**/__tests__/**"]
+}

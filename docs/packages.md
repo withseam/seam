@@ -1,0 +1,36 @@
+# Build and install the packages locally
+
+Run `vp run pack:packages` at the repository root. It produces a tarball for
+each package in `dist/packages/`. Pass a directory as an argument to write
+the tarballs somewhere else.
+
+Tarballs contain ESM for Node 22 or newer, `.d.ts` files, the README and the
+license. The main paths and the `seam-core/testkit`, `seam-sql/mysql` and
+`seam-sql/postgres` subpaths resolve to those built files. Workspace
+dependencies use the exact versions of the corresponding tarballs. The
+tarballs are private.
+
+Install the tarballs you need together in a project outside this repository.
+The following examples assume the tarballs are under `./packages` in that
+project and use the workspace's current `0.0.0` version:
+
+```sh
+# Memory store, with no database or ORM
+vp add ./packages/seam-core-0.0.0.tgz
+
+# PostgreSQL, with no ORM
+vp add ./packages/seam-core-0.0.0.tgz ./packages/seam-sql-0.0.0.tgz pg
+
+# MySQL with Drizzle schema types
+vp add ./packages/seam-core-0.0.0.tgz ./packages/seam-sql-0.0.0.tgz \
+  ./packages/seam-drizzle-0.0.0.tgz mysql2 drizzle-orm
+```
+
+`seam-core` has no runtime dependencies. `seam-sql` has optional driver
+peers, so install `mysql2` or `pg` according to the dialect you import.
+`seam-drizzle` uses your installed `drizzle-orm` and the SQL package.
+
+Run `vp run test:packages` to build the tarballs and check npm installation,
+TypeScript declarations and ordinary Node ESM execution in fresh external
+projects. Set `SEAM_TEST_MYSQL_URL` and `SEAM_TEST_POSTGRES_URL` to test
+databases to run the SQL examples against those databases. CI requires both.
