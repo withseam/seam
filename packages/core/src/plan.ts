@@ -114,6 +114,11 @@ export function bind(env: PlanEnvironment, manifest: Manifest): void {
         `[seam] ${used.store}.${used.resource} declares no key fields; Seam needs them to locate resources`,
       )
     }
+    if (spec.secrets?.some((field) => spec.key.includes(field))) {
+      throw new Error(
+        `[seam] ${used.store}.${used.resource}: a secret field cannot be part of its key`,
+      )
+    }
     if (spec.kind === "event" && !spec.occurredAt) {
       throw new Error(
         `[seam] ${used.store}.${used.resource} is an event type without an occurredAt field`,
@@ -187,6 +192,14 @@ function checkFieldType(
   path: string,
   entries: ReadonlyMap<string, EntryDef>,
 ): void {
+  for (const ref of refsOf(expr)) {
+    const target = entries.get(ref.entry)
+    if (target && specOf(env, target).secrets?.includes(ref.field)) {
+      throw new Error(
+        `[seam] ${path}: cannot reference the secret field "${ref.entry}.${ref.field}"`,
+      )
+    }
+  }
   if (!spec.fields) return
   const declared = spec.fields[field]
   if (!declared) {

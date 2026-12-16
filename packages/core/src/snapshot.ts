@@ -66,7 +66,7 @@ export interface Snapshot {
   /** The sandbox object's unique id: what `before` is checked against. */
   readonly sandboxId: string
   readonly entries: Readonly<Record<string, EntryObservation>>
-  /** Read a field using the declaration handle from this manifest or an ancestor. */
+  /** Read through the declaration handle. Its field types describe the adapter's values. */
   get<R extends AnyResource, K extends keyof FieldsOf<R> & string>(
     entry: EntryHandle<R>,
     field: K,

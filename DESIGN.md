@@ -642,6 +642,7 @@ interface StoreAdapter<Types extends ResourceTypes> {
   - Verification asks the adapter (`checkSecret`). Firebase Auth answers by
     signing in.
   - They never appear in observations.
+  - A secret cannot supply a key or a reference. Both would turn it into observable data.
   - Only a literal can be written to one.
   - A store that declares one without `checkSecret` is refused when the manifest
     is bound.

@@ -115,6 +115,8 @@ checks the manifest when it is bound.
 An observed `null` is a value. The other statuses are `unobserved` (the field
 was not read), `ambiguous` (more than one identity fits), `absent` (the
 snapshot has no such declaration), and `secret` (the field is private).
+When you describe a resource by hand, its field types must match the values
+the adapter returns, including fields that the manifest leaves unconstrained.
 
 Runnable examples:
 
