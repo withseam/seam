@@ -9,7 +9,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@redis/client": "^5.12.5"
+    "@redis/client": "^6.4.0"
   },
   "devDependencies": {
     "@withseam/sql": "workspace:*",
