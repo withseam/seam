@@ -16,6 +16,20 @@ to cover application actions when checking events or time-based rules.
 Coverage describes the identities, fields and scopes checked without
 including stored values.
 
+For example, a failing assertion might report:
+
+```text
+[seam] verification of "submitted": violated
+  line.sku: the observed field does not satisfy the manifest
+```
+
+The path points to the manifest field. Inspect the expectation and the app
+or test store to determine which value needs correction. Use `verify` when
+you need structured diagnostic detail for a reporter. Its failure messages
+can include values from non-secret fields. A violated or inconclusive
+snapshot has no observations, so `snapshot.get` cannot recover the actual
+SKU from that run.
+
 ## Snapshots
 
 `snapshot.get(handle, field)` returns a typed observation with provenance.

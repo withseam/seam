@@ -1,6 +1,24 @@
 # Install Seam packages
 
-The npm beta is pending. Use the source checkout and local tarballs today.
+The npm beta is pending. If you have a set of candidate archives, install
+them as shown below. Building them yourself requires a source checkout.
+
+## Use candidate tarballs you already have
+
+In a fresh Node 24 project, copy the archives and the
+[standalone Memory script](../examples/getting-started.mjs) into the
+project, then run:
+
+```sh
+npm init -y
+npm install -D ./withseam-core-0.2.0-beta.0.tgz
+node getting-started.mjs
+node getting-started.mjs --wrong
+```
+
+The last command deliberately fails at `shipment.status`. For an existing
+Drizzle test project, add the matching SQL and Drizzle archives and a driver
+as in the [install command below](#install-in-an-existing-test-project).
 
 ## Run the quickstarts
 
@@ -57,6 +75,12 @@ npm install -D ./packages/withseam-core-*.tgz ./packages/withseam-sql-*.tgz \
   [Prisma generator guide](../packages/prisma/README.md).
 - See the [example index](../examples/README.md) for other adapters and
   their dependencies.
+
+For TypeScript tests in a Node ESM project, use `strict`, `module: "NodeNext"`
+and `noEmit` in `tsconfig.json`. Check with the TypeScript compiler in addition
+to running the tests. Node can strip TypeScript syntax without checking it.
+With a minimal Drizzle install, `skipLibCheck: true` avoids type errors from
+Drizzle's optional driver declarations while keeping checks on your test code.
 
 ## Check the tarballs
 
