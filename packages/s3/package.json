@@ -1,6 +1,6 @@
 {
   "name": "@withseam/s3",
-  "version": "0.0.0",
+  "version": "0.2.0-beta.0",
   "private": true,
   "description": "Seam adapter for S3-compatible object storage.",
   "license": "MIT",
@@ -9,7 +9,12 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@aws-sdk/client-s3": "3.1190.0",
+    "@aws-sdk/client-s3": "3.1190.0"
+  },
+  "devDependencies": {
+    "@withseam/core": "workspace:*"
+  },
+  "peerDependencies": {
     "@withseam/core": "workspace:*"
   }
 }

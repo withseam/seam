@@ -12,34 +12,34 @@ tarballs are private.
 
 Install the tarballs you need together in a project outside this repository.
 The following examples assume the tarballs are under `./packages` in that
-project and use the workspace's current `0.0.0` version:
+project and use the workspace's current `0.2.0-beta.0` version:
 
 ```sh
 # Memory store, with no database or ORM
-npm install ./packages/withseam-core-0.0.0.tgz
+npm install ./packages/withseam-core-0.2.0-beta.0.tgz
 
 # SQLite, with no driver or Docker (Node 22.13+ or 24)
-npm install ./packages/withseam-core-0.0.0.tgz ./packages/withseam-sql-0.0.0.tgz
+npm install ./packages/withseam-core-0.2.0-beta.0.tgz ./packages/withseam-sql-0.2.0-beta.0.tgz
 
 # PostgreSQL, with no ORM
-npm install ./packages/withseam-core-0.0.0.tgz ./packages/withseam-sql-0.0.0.tgz pg
+npm install ./packages/withseam-core-0.2.0-beta.0.tgz ./packages/withseam-sql-0.2.0-beta.0.tgz pg
 
 # MySQL with Drizzle schema types
-npm install ./packages/withseam-core-0.0.0.tgz ./packages/withseam-sql-0.0.0.tgz \
-  ./packages/withseam-drizzle-0.0.0.tgz mysql2 drizzle-orm
+npm install ./packages/withseam-core-0.2.0-beta.0.tgz ./packages/withseam-sql-0.2.0-beta.0.tgz \
+  ./packages/withseam-drizzle-0.2.0-beta.0.tgz mysql2 drizzle-orm
 
 # PostgreSQL with Prisma 7 schema types
-npm install --save-dev ./packages/withseam-core-0.0.0.tgz ./packages/withseam-sql-0.0.0.tgz \
-  ./packages/withseam-prisma-0.0.0.tgz pg prisma@7.10.1
+npm install --save-dev ./packages/withseam-core-0.2.0-beta.0.tgz ./packages/withseam-sql-0.2.0-beta.0.tgz \
+  ./packages/withseam-prisma-0.2.0-beta.0.tgz pg prisma@7.10.1
 
 # Redis or Valkey, with the client used by the runnable example
-npm install ./packages/withseam-core-0.0.0.tgz ./packages/withseam-redis-0.0.0.tgz @redis/client@^5.12.5
+npm install ./packages/withseam-core-0.2.0-beta.0.tgz ./packages/withseam-redis-0.2.0-beta.0.tgz @redis/client@^5.12.5
 
 # S3-compatible object storage, with the SDK used by the example
-npm install ./packages/withseam-core-0.0.0.tgz ./packages/withseam-s3-0.0.0.tgz @aws-sdk/client-s3
+npm install ./packages/withseam-core-0.2.0-beta.0.tgz ./packages/withseam-s3-0.2.0-beta.0.tgz @aws-sdk/client-s3
 
 # Chromium browser storage and the application Runtime Bridge
-npm install ./packages/withseam-core-0.0.0.tgz ./packages/withseam-playwright-0.0.0.tgz playwright@^1.66.0
+npm install ./packages/withseam-core-0.2.0-beta.0.tgz ./packages/withseam-playwright-0.2.0-beta.0.tgz playwright@^1.66.0
 vp exec playwright install chromium
 ```
 

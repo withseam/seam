@@ -32,3 +32,4 @@ ADRs are not edited after acceptance; a later ADR supersedes an earlier one.
 | [0026](0026-app-runtime-bridge.md)            | App-owned runtime state through a browser test entry point                                     |
 | [0027](0027-reject-overlapping-store-registrations.md) | Reject overlapping physical resource registrations before fixture writes and discovery |
 | [0028](0028-bind-drizzle-schema-once.md)       | Derive typed handles and named SQL bindings from one Drizzle schema module                      |
+| [0029](0029-lockstep-scoped-packages.md)     | Scoped public release artifacts with one version and a private workspace                         |
