@@ -17,6 +17,7 @@ import {
   resourceType,
 } from "seam-core"
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest"
+import { resourceConformanceSuite } from "seam-core/testkit"
 import { s3Schema, s3Store } from "../index.js"
 
 const endpoint = process.env.SEAM_TEST_S3_URL
@@ -47,6 +48,29 @@ describe.skipIf(!endpoint)("S3 store against RustFS", () => {
         Metadata: { purpose: "fixture" },
       }),
     )
+
+  resourceConformanceSuite(
+    "RustFS objects",
+    {
+      store: () => store,
+      resource: "objects",
+      where: { bucket },
+      fixture: { bucket, key: "sample", content: bytes },
+      changed: { content: new Bytes(Uint8Array.of(1, 2, 3)) },
+      extra: { key: "second" },
+      async insert({ key, content }) {
+        await client.send(
+          new PutObjectCommand({
+            Bucket: bucket,
+            Key: key as string,
+            Body: (content as Bytes).toUint8Array(),
+            ContentType: "application/octet-stream",
+          }),
+        )
+      },
+    },
+    { describe, test },
+  )
 
   beforeAll(async () => {
     await client.send(new CreateBucketCommand({ Bucket: bucket }))

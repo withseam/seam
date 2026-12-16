@@ -10,7 +10,7 @@ import {
   Bytes,
   Instant,
   resourceType,
-  type Record_,
+  type StoreRecord,
   type ResourceSpec,
   type StoreAdapter,
 } from "seam-core"
@@ -110,7 +110,7 @@ export function s3Store(options: S3Options): S3Store {
     credentials: options.credentials,
     forcePathStyle: options.forcePathStyle,
   })
-  const read = async (bucket: string, key: string, etag: string): Promise<Record_> => {
+  const read = async (bucket: string, key: string, etag: string): Promise<StoreRecord> => {
     const object = await client.send(
       new GetObjectCommand({ Bucket: bucket, Key: key, IfMatch: etag }),
     )
@@ -230,7 +230,7 @@ export function s3Store(options: S3Options): S3Store {
         }
         byBucket.set(bucket, objects)
       }
-      const found: Record_[] = []
+      const found: StoreRecord[] = []
       for (const [bucket, objects] of byBucket)
         for (const [key, etag] of objects) found.push(await read(bucket, key, etag))
       return found
