@@ -26,6 +26,7 @@ test("rejects ambiguous namespaces and invalid connection URLs", () => {
 test("invalid keys and inexact expiry cannot make it to the store", async () => {
   const store = redisStore({ url: "redis://127.0.0.1:1", namespace: "app-test" })
   const value = new Bytes([1])
+  await expect(store.discover("strings", [])).rejects.toThrow(/requires a key filter/)
   await expect(store.discover("strings", [{}])).rejects.toThrow(/Unicode key/)
   await expect(store.materialize("strings", { key: "\ud800", value })).rejects.toThrow(
     /Unicode key/,

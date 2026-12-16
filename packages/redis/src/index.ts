@@ -170,6 +170,7 @@ export function redisStore({ url, namespace }: RedisOptions): RedisStore {
     },
     async discover(resource, filters) {
       checkResource(resource)
+      if (filters.length === 0) throw new Error("[seam-redis] discovery requires a key filter")
       const keys = new Set(filters.map((filter) => keyOf(filter.key)))
       const found: StoreRecord[] = []
       for (const key of keys) {
