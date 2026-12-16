@@ -88,7 +88,7 @@ await signUpThroughTheApi("kim@example.test")
 const result = await seam.verify(signedUp, { window: { start, end: now() } })
 expect(result.passed).toBe(true)
 
-// Scenario B: start from the same state without replaying A.
+// Scenario B: in a separate test with fresh stores, build the fixture directly.
 const fixture = await seam.setup(signedUp)
 const id = fixture.get(signedUp.handles.user, "id")
 if (id.status === "observed") console.log(id.value)
@@ -104,8 +104,8 @@ const upgraded = signedUp.extend("upgraded", (m) => {
 
 What the pieces mean:
 
-- **`expr.generated()`**: a value the store assigns. Setup lets the store
-  assign it; verification accepts any value and records it.
+- **`expr.generated()`**: a value the store assigns at setup. Verification
+  cannot predict it and records the observed value when the entry is bound.
 - **`rule.*`**: a set of acceptable values. Setup picks one member;
   verification checks membership. See [built-in and custom rules](./docs/rules.md).
 - **`expr.ref(entry, field)`**: the value of another entry's field. Setup

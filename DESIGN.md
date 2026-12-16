@@ -140,9 +140,10 @@ concrete use case whose need has been shown (AGENTS.md).
    verification requires one resource per entry. Register a physical resource
    once. The engine does not currently detect when different registrations
    expose the same backing data (#43).
-3. **Declared completeness.** For every declared complete scope, the resources
-   that satisfy the scope's predicate are exactly the entries declared in it.
-4. **Declared absence.** No resource matches an absence constraint.
+3. **Declared completeness.** The same assignment accounts for every eligible
+   resource matching each declared complete scope. For events, eligibility and
+   reserved carried history follow §11.
+4. **Declared absence.** No eligible resource matches an absence constraint.
 5. **No guessing.** An entry is bound only when every solution gives it the
    same resource (the backbone). Otherwise it is reported as ambiguous, and
    nothing about it is recorded or carried to a later run.
@@ -212,8 +213,8 @@ Seam guarantees less than the formal concept, the difference is stated.
 - **Open world and local closed world.** Seam makes the open-world
   assumption: a resource or field the manifest does not mention may exist and
   may change. `complete(resource, where)` closes the world over one predicate:
-  the resources that satisfy it are exactly the declared entries.
-  `absent(resource, where)` closes it with no entries.
+  every eligible resource that satisfies it is accounted for.
+  `absent(resource, where)` requires no eligible matches.
 - **References: lookup in setup, constraint in verification.**
   `expr.ref(entry, field)` means two things, one per direction:
   - **Setup** looks the value up: it writes the referenced entry first and
