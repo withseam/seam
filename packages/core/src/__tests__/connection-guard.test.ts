@@ -145,3 +145,38 @@ describe("the connection guard", () => {
     }
   })
 })
+
+describe("review of #111", () => {
+  test("the refusal suggests the exact names, never an endpoint that would allow any database there", async () => {
+    const { store } = external(pg(["app_dev"]))
+    const error = await createSeam({ stores: { db: store } })
+      .setup(manifest)
+      .catch((e: Error) => e)
+    expect(String(error)).toContain('names: ["app_dev"]')
+    expect(String(error)).not.toContain("endpoint: ")
+    // The suggestion allows app_dev, and not production behind the same local proxy.
+    const targets = [testTargets, { system: "postgresql", names: ["app_dev"] }]
+    const dev = external(pg(["app_dev"]))
+    await expect(
+      createSeam({ stores: { db: dev.store }, targets }).setup(manifest),
+    ).resolves.toBeDefined()
+    const prod = external(pg(["app_production"]))
+    await expect(
+      createSeam({ stores: { db: prod.store }, targets }).setup(manifest),
+    ).rejects.toThrow()
+  })
+
+  test("a list of exact names allows a target whose every name is listed", async () => {
+    const buckets = (names: string[]) =>
+      external({ kind: "external", system: "gcs", endpoint: "storage.googleapis.com", names })
+    const targets = [{ system: "gcs", names: ["uploads-dev", "avatars-dev"] }]
+    const both = buckets(["uploads-dev", "avatars-dev"])
+    await expect(
+      createSeam({ stores: { db: both.store }, targets }).setup(manifest),
+    ).resolves.toBeDefined()
+    const extra = buckets(["uploads-dev", "billing"])
+    await expect(
+      createSeam({ stores: { db: extra.store }, targets }).setup(manifest),
+    ).rejects.toThrow()
+  })
+})

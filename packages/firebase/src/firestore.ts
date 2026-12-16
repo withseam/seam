@@ -127,9 +127,16 @@ export function fromFirestore(value: Value, path: string): SeamValue {
 
 const DOCUMENT: ResourceSpec = { key: ["id"], generated: ["id"] }
 
+/** Project and database ids go into request paths and the guard's names, so they must be plain ids. */
+function checkId(value: string, what: string): string {
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(value) && value !== "(default)")
+    throw new Error(`[seam-firebase] ${what} "${value}" is not a valid id`)
+  return value
+}
+
 export function firestoreStore(options: FirestoreOptions): FirestoreStore {
   const base = options.url.replace(/\/$/, "")
-  const root = `projects/${options.projectId}/databases/${options.database ?? "(default)"}`
+  const root = `projects/${checkId(options.projectId, "projectId")}/databases/${checkId(options.database ?? "(default)", "database")}`
   const headers = {
     "content-type": "application/json",
     authorization: `Bearer ${options.token ?? "owner"}`,

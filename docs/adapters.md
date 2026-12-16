@@ -49,6 +49,9 @@ process. Otherwise return `{ kind: "external", system, endpoint, names }`:
 The guard catches configuration mistakes. It does not replace separate
 credentials for test environments.
 
+A wrapper around an adapter (for metering, fault injection) must forward
+`target()` unchanged.
+
 ### `materialize`
 
 Write one resource and return it **as stored**, generated fields included.

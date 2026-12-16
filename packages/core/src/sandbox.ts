@@ -33,8 +33,14 @@ export interface SandboxOptions {
 export interface TargetPattern {
   readonly system?: string | RegExp
   readonly endpoint?: string | RegExp
-  /** Every one of the target's names must match; a target without names never does. */
-  readonly names?: string | RegExp
+  /**
+   * Every one of the target's names must match: a string exactly, a regular
+   * expression, or a list of exact names. A target without names never
+   * matches. A pattern without `names` allows every namespace at its system
+   * and endpoint, which gives up the guard's main protection; use it only for
+   * targets that have no names.
+   */
+  readonly names?: string | RegExp | readonly string[]
 }
 
 /** The default policy: every namespace contains "test" or "tests" as a word. */
@@ -97,7 +103,10 @@ function allowed(target: StoreTarget, patterns: readonly TargetPattern[]): boole
       (p.system === undefined || matches(p.system, target.system)) &&
       (p.endpoint === undefined || matches(p.endpoint, target.endpoint)) &&
       (p.names === undefined ||
-        (target.names.length > 0 && target.names.every((n) => matches(p.names!, n)))),
+        (target.names.length > 0 &&
+          target.names.every((n) =>
+            Array.isArray(p.names) ? p.names.includes(n) : matches(p.names as string | RegExp, n),
+          ))),
   )
 }
 
@@ -125,9 +134,10 @@ export function guard(sandbox: Sandbox): Promise<void> {
       throw new Error(
         `[seam] store "${name}" is connected to ${what}, which the sandbox's targets do not allow. ` +
           (t.names.length
-            ? 'Test targets are allowed by default when every name contains the word "test"; '
-            : "A target without names needs an explicit pattern; ") +
-          `to allow this one, pass targets: [testTargets, { system: ${JSON.stringify(t.system)}, endpoint: ${JSON.stringify(t.endpoint)} }]. ` +
+            ? 'Test targets are allowed by default when every name contains the word "test". ' +
+              `If this one really is a test target, allow exactly its names: targets: [testTargets, { system: ${JSON.stringify(t.system)}, names: ${JSON.stringify(t.names)} }]. `
+            : "A target without names needs an explicit pattern: " +
+              `targets: [testTargets, { system: ${JSON.stringify(t.system)}, endpoint: ${JSON.stringify(t.endpoint)} }]. `) +
           "The guard catches mistakes; it does not replace separate credentials (ADR 0017).",
       )
     }
