@@ -10,6 +10,7 @@ import {
   fixedClock,
   memoryStore,
   seededRandom,
+  resource,
   type Sandbox,
   type StoreAdapter,
 } from "../index.js"
@@ -22,7 +23,7 @@ describe("a sandbox owns its stores; sandboxes are identified by object", () => 
   test("a snapshot from a different sandbox with the same name is refused", async () => {
     const db = memoryStore({ rows: { key: ["id"], generated: ["id"] } })
     const root = defineManifest("root", (m) =>
-      m.entry("a", "db", "rows", { id: expr.generated(), x: 1 }),
+      m.entry("a", resource("db", "rows"), { id: expr.generated(), x: 1 }),
     )
     const next = root.extend("next", () => {})
     const fixture = await createSeam({
@@ -53,7 +54,7 @@ describe("a sandbox owns its stores; sandboxes are identified by object", () => 
       materialize: async (r, v) => db.insert(r, { sentAt: t("10:00:00"), ...v }),
     })
     const sent = defineManifest("sent", (m) =>
-      m.entry("mail", "db", "mails", {
+      m.entry("mail", resource("db", "mails"), {
         id: expr.generated(),
         sentAt: expr.generated(),
         to: "a@x.test",
@@ -91,7 +92,7 @@ describe("keys", () => {
     }
     const seam = createSeam({ stores: { db: store } })
     await expect(
-      seam.setup(defineManifest("s", (m) => m.entry("a", "db", "rows", { x: 1 }))),
+      seam.setup(defineManifest("s", (m) => m.entry("a", resource("db", "rows"), { x: 1 }))),
     ).rejects.toThrow(/no key fields/)
     expect(rows).toEqual([])
   })
@@ -108,7 +109,7 @@ test("a very large number of failures is returned, not thrown", async () => {
   const db = memoryStore({ rows: { key: ["id"], generated: ["id"] } })
   for (let i = 0; i < 150_000; i++) db.insert("rows", { status: "deleted" })
   const result = await createSeam({ stores: { db } }).verify(
-    defineManifest("s", (m) => m.absent("db", "rows", { status: "deleted" })),
+    defineManifest("s", (m) => m.absent(resource("db", "rows"), { status: "deleted" })),
     { explain: false },
   )
   expect(result.passed).toBe(false)

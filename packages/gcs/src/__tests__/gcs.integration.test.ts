@@ -5,6 +5,7 @@ import {
   defineManifest,
   expr,
   memoryStore,
+  resource,
   type Seam,
   type StoreAdapter,
 } from "seam-core"
@@ -15,6 +16,9 @@ const url = process.env.SEAM_TEST_GCS_URL
 if (!url && process.env.SEAM_REQUIRE_INTEGRATION === "1") {
   throw new Error("[test] GCS (SEAM_TEST_GCS_URL) is required but not configured")
 }
+
+const users = resource("db", "users")
+const objects = resource("gcs", "objects")
 
 const text = (s: string) => new Bytes(Buffer.from(s))
 
@@ -44,15 +48,15 @@ describe.skipIf(!url)("GCS adapter", () => {
   })
 
   const uploaded = defineManifest("uploaded", (s) => {
-    s.entry("user", "db", "users", { id: expr.generated(), name: "alice" })
-    s.entry("avatar", "gcs", "objects", {
+    const user = s.entry("user", users, { id: expr.generated(), name: "alice" })
+    s.entry("avatar", objects, {
       bucket,
       name: "avatars/alice.png",
       content: new Bytes([0x89, 0x50, 0x4e, 0x47, 0xff]),
       contentType: "image/png",
-      metadata: expr.object({ owner: expr.ref("user", "name") }),
+      metadata: expr.object({ owner: expr.ref(user, "name") }),
     })
-    s.complete("gcs", "objects", { bucket })
+    s.complete(objects, { bucket })
   })
 
   test("setup and verification round-trip bytes, content type and metadata", async () => {
@@ -102,7 +106,7 @@ describe.skipIf(!url)("GCS adapter", () => {
 
   test("an object entry without a bucket is refused, never scanned silently", async () => {
     const manifest = defineManifest("s", (s) =>
-      s.entry("o", "gcs", "objects", { name: "x", content: text("x") }),
+      s.entry("o", objects, { name: "x", content: text("x") }),
     )
     await expect(seam.verify(manifest)).rejects.toThrow(/must declare its bucket/)
   })

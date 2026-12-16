@@ -16,6 +16,7 @@ import {
   memoryStore,
   rule,
   seededRandom,
+  resource,
   type Record_,
   type StoreAdapter,
 } from "../index.js"
@@ -25,11 +26,15 @@ const t = (s: string) => Instant.parse(`2026-06-01T${s}Z`)
 
 describe("references are live relations (ADR 0010 §1)", () => {
   const root = defineManifest("root", (m) => {
-    m.entry("p", "db", "rows", { id: 1, code: "old" })
-    m.entry("c", "db", "rows", { id: 2, code: expr.ref("p", "code") })
-    m.entry("n", "db", "rows", { id: 3, meta: expr.object({ code: expr.ref("p", "code") }) })
+    const p = m.entry("p", resource("db", "rows"), { id: 1, code: "old" })
+    m.entry("c", resource("db", "rows"), { id: 2, code: expr.ref(p, "code") })
+    m.entry("n", resource("db", "rows"), {
+      id: 3,
+      meta: expr.object({ code: expr.ref(p, "code") }),
+    })
+    return { p }
   })
-  const renamed = root.extend("renamed", (m) => m.update("p", { code: "new" }))
+  const renamed = root.extend("renamed", (m) => m.update(root.handles.p, { code: "new" }))
 
   test("an inherited reference follows a changed source", async () => {
     const db = memoryStore({ rows: { key: ["id"] } })
@@ -54,8 +59,10 @@ describe("references are live relations (ADR 0010 §1)", () => {
 })
 
 describe("a located persistent entry keeps its identity (ADR 0010 §2)", () => {
-  const root = defineManifest("root", (m) => m.entry("a", "db", "rows", { status: "old" }))
-  const updated = root.extend("updated", (m) => m.update("a", { status: "new" }))
+  const root = defineManifest("root", (m) => ({
+    a: m.entry("a", resource("db", "rows"), { status: "old" }),
+  }))
+  const updated = root.extend("updated", (m) => m.update(root.handles.a, { status: "new" }))
 
   test("an inserted look-alike never passes as an update", async () => {
     const db = memoryStore({ rows: { key: ["id"], generated: ["id"] } })
@@ -90,8 +97,8 @@ describe("a fixture is exactly what setup constructed, read back (ADR 0010 §3)"
     }
     const seam = createSeam({ stores: { db: store }, clock, random: seededRandom(4) })
     const manifest = defineManifest("s", (m) => {
-      m.entry("a", "db", "rows", { id: 1, kind: rule.oneOf(["a", "b"]) })
-      m.entry("log", "db", "logs", { id: 1, note: "x" })
+      m.entry("a", resource("db", "rows"), { id: 1, kind: rule.oneOf(["a", "b"]) })
+      m.entry("log", resource("db", "logs"), { id: 1, note: "x" })
     })
     const error = (await seam.setup(manifest).catch((e: unknown) => e)) as SetupError
     expect(error).toBeInstanceOf(SetupError)
@@ -102,7 +109,9 @@ describe("a fixture is exactly what setup constructed, read back (ADR 0010 §3)"
     const db = memoryStore({ rows: { key: ["id"], generated: ["id"] } })
     const seam = createSeam({ stores: { db }, clock, random: seededRandom(1) })
     const fixture = await seam.setup(
-      defineManifest("s", (m) => m.entry("a", "db", "rows", { id: expr.generated(), x: 1 })),
+      defineManifest("s", (m) =>
+        m.entry("a", resource("db", "rows"), { id: expr.generated(), x: 1 }),
+      ),
     )
     expect(fixture.entries.a!.fields.x!.provenance).toBe("materialized")
     expect(fixture.entries.a!.identity).toBe("bound")
@@ -110,14 +119,17 @@ describe("a fixture is exactly what setup constructed, read back (ADR 0010 §3)"
 })
 
 describe("event provenance belongs to the sandbox (ADR 0010 §4)", () => {
-  const signedUp = defineManifest("signedUp", (m) =>
-    m.entry("user", "db", "users", { id: expr.generated(), email: "a@example.test" }),
-  )
+  const signedUp = defineManifest("signedUp", (m) => ({
+    user: m.entry("user", resource("db", "users"), {
+      id: expr.generated(),
+      email: "a@example.test",
+    }),
+  }))
   const welcomed = signedUp.extend("welcomed", (m) =>
-    m.entry("welcome", "db", "mails", {
+    m.entry("welcome", resource("db", "mails"), {
       id: expr.generated(),
       sentAt: expr.generated(),
-      to: expr.ref("user", "email"),
+      to: expr.ref(signedUp.handles.user, "email"),
     }),
   )
   const stores = () => {
@@ -182,7 +194,7 @@ describe("locations are canonical (ADR 0010 §5)", () => {
       { id: { a: 1, b: 2 }, tag: "x" },
     ] as unknown as Record_[])
     const seam = createSeam({ stores: { db: store }, clock, random: seededRandom(1) })
-    const manifest = defineManifest("s", (m) => m.complete("db", "rows", { tag: "x" }))
+    const manifest = defineManifest("s", (m) => m.complete(resource("db", "rows"), { tag: "x" }))
     await expect(seam.verify(manifest)).rejects.toThrow(/key field "id" must be a scalar/)
   })
 
@@ -193,7 +205,7 @@ describe("locations are canonical (ADR 0010 §5)", () => {
       random: seededRandom(1),
     })
     await expect(
-      seam.verify(defineManifest("s", (m) => m.complete("db", "rows", { tag: "x" }))),
+      seam.verify(defineManifest("s", (m) => m.complete(resource("db", "rows"), { tag: "x" }))),
     ).rejects.toThrow(/key field "id"/)
   })
 
@@ -204,8 +216,8 @@ describe("locations are canonical (ADR 0010 §5)", () => {
     ])
     const seam = createSeam({ stores: { db: twins }, clock, random: seededRandom(1) })
     const one = defineManifest("s", (m) => {
-      m.entry("a", "db", "rows", { id: 1, tag: "x" })
-      m.complete("db", "rows", { tag: "x" })
+      m.entry("a", resource("db", "rows"), { id: 1, tag: "x" })
+      m.complete(resource("db", "rows"), { tag: "x" })
     })
     expect((await seam.verify(one)).failures).toEqual([])
     const conflicting = createSeam({
@@ -225,8 +237,8 @@ describe("locations are canonical (ADR 0010 §5)", () => {
     const store = fixed([{ b: 2, a: 1, tag: "x" }], ["a", "b"])
     const seam = createSeam({ stores: { db: store }, clock, random: seededRandom(1) })
     const manifest = defineManifest("s", (m) => {
-      m.entry("r", "db", "rows", { a: 1, b: 2, tag: "x" })
-      m.complete("db", "rows", { tag: "x" })
+      m.entry("r", resource("db", "rows"), { a: 1, b: 2, tag: "x" })
+      m.complete(resource("db", "rows"), { tag: "x" })
     })
     expect((await seam.verify(manifest)).failures).toEqual([])
   })
@@ -241,8 +253,8 @@ describe("diagnosis never changes a decision (ADR 0010 §7)", () => {
     db.insert("rows", { tag: "x" })
     db.insert("rows", { tag: "x" }) // an extra row breaks the complete scope
     const manifest = defineManifest("s", (m) => {
-      m.entry("a", "db", "rows", { id: expr.generated(), tag: "x" })
-      m.complete("db", "rows", { tag: "x" })
+      m.entry("a", resource("db", "rows"), { id: expr.generated(), tag: "x" })
+      m.complete(resource("db", "rows"), { tag: "x" })
     })
     const result = await createSeam({ stores: { db }, clock, random: seededRandom(1) }).verify(
       manifest,
@@ -258,9 +270,9 @@ describe("diagnosis never changes a decision (ADR 0010 §7)", () => {
     db.insert("rows", { tag: "y", n: 2 })
     db.insert("rows", { tag: "z", n: 3 })
     const manifest = defineManifest("s", (m) => {
-      m.entry("a", "db", "rows", { id: expr.generated(), tag: "x", n: 9 }) // fails; closest is row 1
-      m.entry("b", "db", "rows", { id: expr.generated(), n: 2 })
-      m.complete("db", "rows", {})
+      m.entry("a", resource("db", "rows"), { id: expr.generated(), tag: "x", n: 9 }) // fails; closest is row 1
+      m.entry("b", resource("db", "rows"), { id: expr.generated(), n: 2 })
+      m.complete(resource("db", "rows"), {})
     })
     const seam = createSeam({ stores: { db }, clock, random: seededRandom(1) })
     const explained = await seam.verify(manifest)

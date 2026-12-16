@@ -44,7 +44,8 @@ export interface ManifestBuilder {
   /** Declares a new entry and returns its handle. */
   entry<R extends AnyResource>(key: string, resource: R, fields: EntryFields<R>): EntryHandle<R>
   /** Changes fields of an inherited entry. */
-  update<R extends AnyResource>(entry: EntryHandle<R>, fields: FieldConditions<R>): void
+  // generated() re-declares a generated value in this layer (ADR 0013).
+  update<R extends AnyResource>(entry: EntryHandle<R>, fields: EntryFields<R>): void
   /** Removes an inherited entry: the resource must no longer exist. */
   remove(entry: EntryHandle<AnyResource>): void
   /** The resources matching `where` are exactly the manifest's entries among them. */

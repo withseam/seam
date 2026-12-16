@@ -5,7 +5,7 @@
 
 import { gzipSync } from "node:zlib"
 import { beforeEach, describe, expect, test } from "vitest"
-import { Bytes, createSeam, defineManifest } from "seam-core"
+import { Bytes, createSeam, defineManifest, resource } from "seam-core"
 import { gcsStore } from "../index.js"
 
 const url = process.env.SEAM_TEST_GCS_URL
@@ -68,7 +68,11 @@ describe.skipIf(!url)("GCS adapter read fidelity", () => {
     )
     const seam = createSeam({ stores: { gcs } })
     const m = defineManifest("plain", (s) =>
-      s.entry("o", "gcs", "objects", { bucket, name: "a.txt", content: new Bytes(plain) }),
+      s.entry("o", resource("gcs", "objects"), {
+        bucket,
+        name: "a.txt",
+        content: new Bytes(plain),
+      }),
     )
     await expect(seam.verify(m)).rejects.toThrow(/Content-Encoding/)
   })

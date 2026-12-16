@@ -8,6 +8,7 @@ import {
   fixedClock,
   memoryStore,
   seededRandom,
+  resource,
   type Clock,
   type StoreAdapter,
 } from "../index.js"
@@ -51,17 +52,20 @@ function world(name = "events") {
   }
 }
 
-const signedUp = defineManifest("signedUp", (s) =>
-  s.entry("user", "db", "users", { id: expr.generated(), email: "a@example.test" }),
-)
-const welcomed = signedUp.extend("welcomed", (s) =>
-  s.entry("welcome", "db", "mails", {
+const signedUp = defineManifest("signedUp", (s) => ({
+  user: s.entry("user", resource("db", "users"), {
+    id: expr.generated(),
+    email: "a@example.test",
+  }),
+}))
+const welcomed = signedUp.extend("welcomed", (s) => ({
+  welcome: s.entry("welcome", resource("db", "mails"), {
     id: expr.generated(),
     sentAt: expr.generated(),
-    to: expr.ref("user", "email"),
+    to: expr.ref(signedUp.handles.user, "email"),
     subject: "Welcome",
   }),
-)
+}))
 
 describe("events are evidence only when the application produced them during the run", () => {
   test("a mail the application sent inside the window satisfies the event", async () => {
@@ -96,10 +100,10 @@ describe("events are evidence only when the application produced them during the
     // A fixture that already contains a welcome mail, created by setup.
     const fixture = await w.seam.setup(welcomed)
     const resent = welcomed.extend("resent", (s) =>
-      s.entry("again", "db", "mails", {
+      s.entry("again", resource("db", "mails"), {
         id: expr.generated(),
         sentAt: expr.generated(),
-        to: expr.ref("user", "email"),
+        to: expr.ref(welcomed.handles.user, "email"),
         subject: "Welcome",
       }),
     )
@@ -130,7 +134,9 @@ describe("events are evidence only when the application produced them during the
       before: fixture,
       window: { start: t("10:00:01"), end: t("10:00:09") },
     })
-    const later = welcomed.extend("later", (s) => s.update("user", { email: "a@example.test" }))
+    const later = welcomed.extend("later", (s) =>
+      s.update(welcomed.handles.user, { email: "a@example.test" }),
+    )
     // A later run's window does not contain the old mail; it is carried.
     const result = await w.seam.verify(later, {
       before: step.snapshot,
@@ -164,8 +170,8 @@ describe("events are evidence only when the application produced them during the
     const w = world()
     const fixture = await w.seam.setup(signedUp)
     const onlyWelcome = welcomed.extend("onlyWelcome", (s) => {
-      s.complete("db", "mails", { to: "a@example.test" })
-      s.absent("db", "mails", { subject: "Password reset" })
+      s.complete(resource("db", "mails"), { to: "a@example.test" })
+      s.absent(resource("db", "mails"), { subject: "Password reset" })
     })
     w.at("10:00:05")
     w.send("a@example.test", "Welcome")
@@ -180,7 +186,7 @@ describe("events are evidence only when the application produced them during the
 
   test("an event cannot be removed", async () => {
     const w = world()
-    const removed = welcomed.extend("removed", (s) => s.remove("welcome"))
+    const removed = welcomed.extend("removed", (s) => s.remove(welcomed.handles.welcome))
     await expect(
       w.seam.verify(removed, { window: { start: t("10:00:00"), end: t("10:01:00") } }),
     ).rejects.toThrow(/cannot be removed/)
@@ -190,7 +196,7 @@ describe("events are evidence only when the application produced them during the
     const db = memoryStore({ mails: { key: ["id"], generated: ["id"], kind: "event" } })
     db.insert("mails", { subject: "x" })
     const seam = createSeam({ stores: { db } })
-    const manifest = defineManifest("s", (s) => s.absent("db", "mails", {}))
+    const manifest = defineManifest("s", (s) => s.absent(resource("db", "mails"), {}))
     await expect(
       seam.verify(manifest, { window: { start: t("10:00:00"), end: t("10:01:00") } }),
     ).rejects.toThrow(/event type without an occurredAt field/)
@@ -215,7 +221,7 @@ describe("events are evidence only when the application produced them during the
       // No instant in [.001100, .001800] truncates to .002, but one rounds to it.
       db.insert("mails", { subject: "x", sentAt: Instant.parse("2026-06-01T10:00:00.002Z") })
       const manifest = defineManifest("s", (s) =>
-        s.entry("m", "db", "mails", { id: expr.generated(), subject: "x" }),
+        s.entry("m", resource("db", "mails"), { id: expr.generated(), subject: "x" }),
       )
       const window = {
         start: Instant.parse("2026-06-01T10:00:00.0011Z"),

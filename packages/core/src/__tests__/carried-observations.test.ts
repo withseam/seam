@@ -8,6 +8,7 @@ import {
   expr,
   memoryStore,
   rule,
+  resource,
   type Clock,
 } from "../index.js"
 
@@ -19,14 +20,14 @@ describe("inherited observations carry until a change is declared (ADR 0013)", (
     const clock: Clock = { now: () => now }
     const db = memoryStore({ orders: { key: ["id"] } })
     const seam = createSeam({ stores: { db }, clock })
-    const placed = defineManifest("placed", (m) =>
-      m.entry("order", "db", "orders", {
+    const placed = defineManifest("placed", (m) => ({
+      order: m.entry("order", resource("db", "orders"), {
         id: 1,
         status: "new",
         created_at: rule.instantInWindow(),
       }),
-    )
-    const paid = placed.extend("paid", (m) => m.update("order", { status: "paid" }))
+    }))
+    const paid = placed.extend("paid", (m) => m.update(placed.handles.order, { status: "paid" }))
     const fixture = await seam.setup(placed) // created_at = 10:00:00
     db.update("orders", { id: 1 }, { status: "paid" })
     now = t("11:00:00")
@@ -43,12 +44,18 @@ describe("inherited observations carry until a change is declared (ADR 0013)", (
   test("a generated value changes only where a layer declares it again", async () => {
     const db = memoryStore({ orders: { key: ["id"], generated: ["updated_at"] } })
     const seam = createSeam({ stores: { db } })
-    const placed = defineManifest("placed", (m) =>
-      m.entry("order", "db", "orders", { id: 1, status: "new", updated_at: expr.generated() }),
+    const placed = defineManifest("placed", (m) => ({
+      order: m.entry("order", resource("db", "orders"), {
+        id: 1,
+        status: "new",
+        updated_at: expr.generated(),
+      }),
+    }))
+    const paidQuietly = placed.extend("paidQuietly", (m) =>
+      m.update(placed.handles.order, { status: "paid" }),
     )
-    const paidQuietly = placed.extend("paidQuietly", (m) => m.update("order", { status: "paid" }))
     const paidTouched = placed.extend("paidTouched", (m) =>
-      m.update("order", { status: "paid", updated_at: expr.generated() }),
+      m.update(placed.handles.order, { status: "paid", updated_at: expr.generated() }),
     )
     const fixture = await seam.setup(placed)
     db.update("orders", { id: 1 }, { status: "paid", updated_at: 999 }) // the store bumps updated_at

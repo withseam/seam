@@ -75,7 +75,7 @@ Field inputs are shallow per field, as ADR 0007 requires:
 
 - a field accepts its value type, an `Expr` of that type, or the JavaScript form a literal normalizes from (`Date`, `Uint8Array`);
 - `generated()` is accepted only on the resource's generated fields;
-- updates and scope conditions never accept `generated()`;
+- an update accepts `generated()` on generated fields, to re-declare a generated value in its layer (ADR 0013); scope conditions never accept it;
 - rules are checked by their value type (`rule.integer` is a `number`, not a `bigint`).
 
 Nothing is required at compile time: an entry may omit fields, because verification does not need them. Setup completeness stays a runtime check.
@@ -156,5 +156,6 @@ Nothing in the core changes per source.
 ## Consequences
 
 - Manifests are written with handles; the string builder is removed.
+- A reference can only name an entry declared earlier in the same definition or inherited, so forward references and self-references cannot be written. A self-reference is the only cycle a single entry could form. Properties such as "declaration order never changes a decided result" are tested over every order that can be written: orders in which each reference follows its target.
 - Mistakes that earlier runs caught only at binding or verification, such as a misspelled field, a wrong value type or `generated()` on a column the database never fills, are caught at compile time.
 - Type-checking cost grows with the tables a test suite uses. The bench keeps it visible.

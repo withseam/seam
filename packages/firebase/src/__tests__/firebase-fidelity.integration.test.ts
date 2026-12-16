@@ -4,7 +4,7 @@
 
 import { createServer } from "node:http"
 import { beforeEach, describe, expect, test } from "vitest"
-import { SetupError, createSeam, defineManifest, expr } from "seam-core"
+import { SetupError, createSeam, defineManifest, expr, resource } from "seam-core"
 
 // Firebase "demo-" projects exist only in the emulator; allowed explicitly (ADR 0017).
 const emulatorProjects = [{ names: /^projects\/demo-[a-z0-9-]+(\/databases\/\(default\))?$/ }]
@@ -90,7 +90,7 @@ describe.skipIf(!firestoreUrl || !authUrl)("Firebase adapters audit", () => {
   test("a disabled user's password cannot be checked: refused, never a mismatch", async () => {
     const seam = createSeam({ stores: { auth }, targets: emulatorProjects })
     const m = defineManifest("disabled", (s) =>
-      s.entry("u", "auth", "users", {
+      s.entry("u", resource("auth", "users"), {
         uid: expr.generated(),
         email: "off@example.test",
         password: "correct horse",
@@ -131,7 +131,10 @@ describe.skipIf(!firestoreUrl || !authUrl)("Firebase adapters audit", () => {
     }
     const capped = firebaseAuthStore({ url: authUrl!, projectId, listingCap: 6 })
     const m = defineManifest("sixth", (s) =>
-      s.entry("u", "auth", "users", { uid: expr.generated(), email: "sixth@example.test" }),
+      s.entry("u", resource("auth", "users"), {
+        uid: expr.generated(),
+        email: "sixth@example.test",
+      }),
     )
     const error = await createSeam({ stores: { auth: capped }, targets: emulatorProjects })
       .setup(m)

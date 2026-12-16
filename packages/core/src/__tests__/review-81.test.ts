@@ -10,6 +10,7 @@ import {
   defineManifest,
   expr,
   memoryStore,
+  resource,
   rule,
   type StoreAdapter,
 } from "../index.js"
@@ -21,7 +22,7 @@ test("an event created by a concurrent setup cannot satisfy an already running v
   const at = Instant.parse("2026-01-01T00:00:00Z")
   const window = { start: at, end: at }
   const m = defineManifest("sent", (m) =>
-    m.entry("mail", "db", "mail", { id: expr.generated(), at, subject: "welcome" }),
+    m.entry("mail", resource("db", "mail"), { id: expr.generated(), at, subject: "welcome" }),
   )
   // Pause the first read after planning, before it has observed any rows.
   // Allow the in-memory writer to run. A sandbox queue may defer it until
@@ -65,9 +66,11 @@ const tables = () => memoryStore({ p: { key: ["id"] }, c: { key: ["id"] } })
 test("policy: a new child must match the current value of its persistent parent", async () => {
   const db = tables(),
     seam = createSeam({ stores: { db } })
-  const before = defineManifest("before", (m) => m.entry("p", "db", "p", { id: 1, code: "old" }))
+  const before = defineManifest("before", (m) => ({
+    p: m.entry("p", resource("db", "p"), { id: 1, code: "old" }),
+  }))
   const after = before.extend("after", (m) =>
-    m.entry("c", "db", "c", { id: 2, code: expr.ref("p", "code") }),
+    m.entry("c", resource("db", "c"), { id: 2, code: expr.ref(before.handles.p, "code") }),
   )
   const precondition = await seam.setup(before)
   db.update("p", { id: 1 }, { code: "new" })
@@ -80,13 +83,14 @@ test("policy: changing a live JSON reference preserves its sampled sibling", asy
   const db = tables(),
     seam = createSeam({ stores: { db }, random: { next: () => 0 } })
   const before = defineManifest("before", (m) => {
-    m.entry("p", "db", "p", { id: 1, code: "old" })
-    m.entry("c", "db", "c", {
+    const p = m.entry("p", resource("db", "p"), { id: 1, code: "old" })
+    m.entry("c", resource("db", "c"), {
       id: 2,
-      obj: expr.object({ code: expr.ref("p", "code"), nonce: rule.oneOf(["a", "b"]) }),
+      obj: expr.object({ code: expr.ref(p, "code"), nonce: rule.oneOf(["a", "b"]) }),
     })
+    return { p }
   })
-  const after = before.extend("after", (m) => m.update("p", { code: "new" }))
+  const after = before.extend("after", (m) => m.update(before.handles.p, { code: "new" }))
   const precondition = await seam.setup(before)
   expect(precondition.entries.c!.fields.obj!.value).toEqual({ code: "old", nonce: "a" })
   db.update("p", { id: 1 }, { code: "new" })

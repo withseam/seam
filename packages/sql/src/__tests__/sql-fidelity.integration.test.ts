@@ -5,7 +5,7 @@
 
 import { afterAll, beforeAll, describe, expect, test } from "vitest"
 import pg from "pg"
-import { Decimal, createSeam, defineManifest, expr, memoryStore } from "seam-core"
+import { Decimal, createSeam, defineManifest, expr, memoryStore, resource } from "seam-core"
 import type { Dialect } from "../dialect.js"
 import { postgresDialect } from "../postgres.js"
 import { sqlStore } from "../store.js"
@@ -52,7 +52,10 @@ for (const database of databases) {
         // contract that "matches" is the string; on PostgreSQL, the rounded number.
         const expected = database.name === "mysql" ? "9007199254740993" : 9007199254740992
         const m = defineManifest("doc", (s) =>
-          s.entry("d", "db", "audit_json", { id: expr.generated(), doc: { n: expected } }),
+          s.entry("d", resource("db", "audit_json"), {
+            id: expr.generated(),
+            doc: { n: expected },
+          }),
         )
         await seam.setup(m)
         // The application stores the JSON number 9007199254740993.
@@ -119,9 +122,15 @@ for (const database of databases) {
         const m =
           database.name === "mysql"
             ? // `userId = 5` is pushed down and matches; the value is then read as null.
-              defineManifest("noUser5", (s) => s.absent("db", "audit_case", { userId: 5 }))
+              defineManifest("noUser5", (s) =>
+                s.absent(resource("db", "audit_case"), { userId: 5 }),
+              )
             : defineManifest("nick", (s) =>
-                s.entry("r", "db", "audit_case", { id: expr.generated(), userid: 5, meta: null }),
+                s.entry("r", resource("db", "audit_case"), {
+                  id: expr.generated(),
+                  userid: 5,
+                  meta: null,
+                }),
               )
         await expect(seam.verify(m)).rejects.toThrow(/the result has no column/)
       })
@@ -188,8 +197,8 @@ describe.skipIf(!required("postgres (SEAM_TEST_POSTGRES_URL)", postgresUrl))(
         const seam = createSeam({ stores: { db: store, mem } })
         // A reference, so no pushed-down literal lets the database compare exactly.
         const m = defineManifest("floats", (s) => {
-          s.entry("src", "mem", "m", { id: expr.generated(), v: 0.3 })
-          s.entry("row", "db", "f", { id: expr.generated(), x: expr.ref("src", "v") })
+          const src = s.entry("src", resource("mem", "m"), { id: expr.generated(), v: 0.3 })
+          s.entry("row", resource("db", "f"), { id: expr.generated(), x: expr.ref(src, "v") })
         })
         await seam.setup(m)
         await dialect.query("UPDATE f SET x = $1", ["0.30000000000000004"])

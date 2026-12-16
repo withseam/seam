@@ -142,7 +142,7 @@ export type EntryFields<R extends AnyResource> = [keyof FieldsOf<R>] extends [ne
         | (K extends GeneratedOf<R> ? GeneratedExpr : never)
     }
 
-/** Fields of an update, or of a scope's condition: no `generated()`. */
+/** A scope's condition: no `generated()`. */
 export type FieldConditions<R extends AnyResource> = [keyof FieldsOf<R>] extends [never]
   ? never
   : { readonly [K in keyof FieldsOf<R>]?: Input<FieldsOf<R>[K]> }

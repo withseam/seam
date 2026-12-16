@@ -10,6 +10,7 @@ import {
   memoryStore,
   rule,
   seededRandom,
+  resource,
   type MemoryStore,
   type RoundingMode,
   type Sandbox,
@@ -48,7 +49,7 @@ describe("setup satisfies its own contract", () => {
     }
     const { seam } = world(db, undefined, lossy)
     const manifest = defineManifest("s", (s) =>
-      s.entry("a", "db", "authors", { id: expr.generated(), name: "Alice" }),
+      s.entry("a", resource("db", "authors"), { id: expr.generated(), name: "Alice" }),
     )
     const error = await seam.setup(manifest).catch((e: unknown) => e)
     expect(error).toBeInstanceOf(SetupError)
@@ -59,9 +60,9 @@ describe("setup satisfies its own contract", () => {
     const { db, seam } = world()
     db.insert("posts", { author_id: 1, title: "old" })
     const manifest = defineManifest("s", (s) => {
-      s.entry("a", "db", "authors", { id: 1, name: "alice" })
-      s.entry("p", "db", "posts", { id: expr.generated(), author_id: 1, title: "new" })
-      s.complete("db", "posts", { author_id: 1 })
+      s.entry("a", resource("db", "authors"), { id: 1, name: "alice" })
+      s.entry("p", resource("db", "posts"), { id: expr.generated(), author_id: 1, title: "new" })
+      s.complete(resource("db", "posts"), { author_id: 1 })
     })
     const error = await seam.setup(manifest).catch((e: unknown) => e)
     expect((error as SetupError).failures.map((f) => f.kind)).toEqual(["unexpected"])
@@ -71,8 +72,8 @@ describe("setup satisfies its own contract", () => {
     const { db, seam } = world()
     db.insert("posts", { status: "deleted" })
     const manifest = defineManifest("s", (s) => {
-      s.entry("a", "db", "authors", { id: expr.generated(), name: "alice" })
-      s.absent("db", "posts", { status: "deleted" })
+      s.entry("a", resource("db", "authors"), { id: expr.generated(), name: "alice" })
+      s.absent(resource("db", "posts"), { status: "deleted" })
     })
     await expect(seam.setup(manifest)).rejects.toBeInstanceOf(SetupError)
   })
@@ -99,7 +100,10 @@ describe("setup satisfies its own contract", () => {
       }
       const { seam } = world(db, undefined, seconds)
       const manifest = defineManifest("s", (s) =>
-        s.entry("e", "db", "events", { id: expr.generated(), at: rule.instantInWindow() }),
+        s.entry("e", resource("db", "events"), {
+          id: expr.generated(),
+          at: rule.instantInWindow(),
+        }),
       )
       const fixture = await seam.setup(manifest)
       const expected = mode === "round" ? "2026-06-01T10:00:01Z" : "2026-06-01T10:00:00Z"
@@ -115,11 +119,11 @@ describe("setup satisfies its own contract", () => {
 
 describe("preconditions are matched by identity", () => {
   test("a sibling manifest with the same name as an ancestor is not that ancestor", async () => {
-    const root = defineManifest("root", (s) =>
-      s.entry("a", "db", "authors", { id: expr.generated(), name: "alice" }),
-    )
-    const left = root.extend("left", (s) => s.update("a", { name: "left" }))
-    const right = root.extend("right", (s) => s.update("a", { name: "right" }))
+    const root = defineManifest("root", (s) => ({
+      a: s.entry("a", resource("db", "authors"), { id: expr.generated(), name: "alice" }),
+    }))
+    const left = root.extend("left", (s) => s.update(root.handles.a, { name: "left" }))
+    const right = root.extend("right", (s) => s.update(root.handles.a, { name: "right" }))
     const leftX = left.extend("x", () => {})
     const rightX = right.extend("x", () => {})
     const leftLeaf = leftX.extend("leaf", () => {})
@@ -133,7 +137,7 @@ describe("preconditions are matched by identity", () => {
 
   test("a snapshot from another sandbox is rejected; a shared sandbox name accepts it", async () => {
     const manifest = defineManifest("s", (s) =>
-      s.entry("a", "db", "authors", { id: expr.generated(), name: "alice" }),
+      s.entry("a", resource("db", "authors"), { id: expr.generated(), name: "alice" }),
     )
     const next = manifest.extend("next", () => {})
     const db = memoryStore(resources)
@@ -154,10 +158,11 @@ describe("preconditions are matched by identity", () => {
 
 describe("removals are never verified silently", () => {
   const root = defineManifest("root", (s) => {
-    s.entry("a", "db", "authors", { id: expr.generated(), name: "alice" })
-    s.entry("b", "db", "authors", { id: expr.generated(), name: "alice" })
+    const a = s.entry("a", resource("db", "authors"), { id: expr.generated(), name: "alice" })
+    s.entry("b", resource("db", "authors"), { id: expr.generated(), name: "alice" })
+    return { a }
   })
-  const gone = root.extend("gone", (s) => s.remove("a"))
+  const gone = root.extend("gone", (s) => s.remove(root.handles.a))
 
   test("without a precondition, a removal is refused", async () => {
     const { seam } = world()
@@ -177,12 +182,12 @@ describe("removals are never verified silently", () => {
 
   test("a removal verified by the precondition's own run is not re-checked", async () => {
     const { db, seam } = world()
-    const root2 = defineManifest("root", (s) =>
-      s.entry("a", "db", "authors", { id: 1, name: "alice" }),
-    )
-    const gone2 = root2.extend("gone", (s) => s.remove("a"))
+    const root2 = defineManifest("root", (s) => ({
+      a: s.entry("a", resource("db", "authors"), { id: 1, name: "alice" }),
+    }))
+    const gone2 = root2.extend("gone", (s) => s.remove(root2.handles.a))
     const later = gone2.extend("later", (s) =>
-      s.entry("c", "db", "posts", { id: expr.generated(), title: "t" }),
+      s.entry("c", resource("db", "posts"), { id: expr.generated(), title: "t" }),
     )
     const fixture = await seam.setup(root2)
     db.delete("authors", {})

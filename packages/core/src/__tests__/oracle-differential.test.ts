@@ -17,8 +17,10 @@ import {
   expr,
   fixedClock,
   memoryStore,
+  resource,
   rule,
   seededRandom,
+  type EntryHandle,
   type Expr,
   type Manifest,
   type ManifestBuilder,
@@ -32,6 +34,7 @@ const TYPES = [
   ["db", "b"],
   ["cache", "c"],
 ] as const
+const HANDLES = TYPES.map(([store, name]) => resource(store, name))
 
 type Value =
   | { kind: "lit"; v: string | number }
@@ -127,32 +130,59 @@ const world: fc.Arbitrary<World> = fc.integer({ min: 1, max: 4 }).chain((count) 
 )
 
 const key = (i: number) => `e${i}`
-const toExpr = (v: Value, field: "label" | "n"): Expr | string | number =>
+/** Entry handles by index: a reference resolves to the handle of the entry it names. */
+type Handles = ReadonlyMap<number, EntryHandle<(typeof HANDLES)[number]>>
+const toExpr = (v: Value, field: "label" | "n", handles: Handles): Expr | string | number =>
   v.kind === "lit"
     ? field === "n" && typeof v.v === "string"
       ? 1
       : v.v
     : v.kind === "rule"
       ? rule.integer({ min: 1, max: 2 })
-      : expr.ref(key(v.to), v.field)
+      : expr.ref(handles.get(v.to)!, v.field)
+
+/** The entries an entry references. */
+const dependencies = (e: EntrySpec): number[] =>
+  [e.label, e.n, e.nested].flatMap((v) => (v?.kind === "ref" ? [v.to] : []))
+
+/**
+ * `order` as a declaration order: an entry is declared once every entry it
+ * references is, otherwise in the order given. A handle exists only once its
+ * entry is declared, so a reference names an earlier declaration (or an
+ * inherited one); references point to lower indices, so this always exists.
+ */
+function declarationOrder(w: World, order: readonly number[]): number[] {
+  const declared = new Set<number>()
+  const result: number[] = []
+  while (result.length < order.length) {
+    const next = order.find(
+      (i) => !declared.has(i) && dependencies(w.entries[i]!).every((d) => declared.has(d)),
+    )!
+    declared.add(next)
+    result.push(next)
+  }
+  return result
+}
 
 function manifestOf(w: World, order: readonly number[], name = "m"): Manifest {
   return defineManifest(name, (m: ManifestBuilder) => {
-    for (const i of order) {
+    const handles = new Map<number, EntryHandle<(typeof HANDLES)[number]>>()
+    for (const i of declarationOrder(w, order)) {
       const e = w.entries[i]!
-      const [store, resource] = TYPES[e.type]!
-      m.entry(key(i), store, resource, {
-        id: expr.generated(),
-        label: toExpr(e.label, "label"),
-        n: toExpr(e.n, "n"),
-        ...(e.nested ? { nested: expr.object({ v: toExpr(e.nested, "label") }) } : {}),
-      })
+      handles.set(
+        i,
+        m.entry(key(i), HANDLES[e.type]!, {
+          id: expr.generated(),
+          label: toExpr(e.label, "label", handles),
+          n: toExpr(e.n, "n", handles),
+          ...(e.nested ? { nested: expr.object({ v: toExpr(e.nested, "label", handles) }) } : {}),
+        }),
+      )
     }
     for (const s of w.scopes) {
-      const [store, resource] = TYPES[s.type]!
-      const where = { [s.field]: toExpr(s.value, s.field) }
-      if (s.kind === "complete") m.complete(store, resource, where)
-      else m.absent(store, resource, where)
+      const where = { [s.field]: toExpr(s.value, s.field, handles) }
+      if (s.kind === "complete") m.complete(HANDLES[s.type]!, where)
+      else m.absent(HANDLES[s.type]!, where)
     }
   })
 }
@@ -252,9 +282,15 @@ describe("the engine agrees with the reference oracle (ADR 0011)", () => {
         if (first.snapshot.verdict !== "satisfied") return
         // A newer layer adds one entry referencing an inherited one.
         const child = root.extend("child", (m) =>
-          m.entry("late", "db", "b", {
+          m.entry("late", resource("db", "b"), {
             id: expr.generated(),
-            label: expr.ref(key(extra % w.entries.length), "label"),
+            label: expr.ref(
+              m.inherited(
+                key(extra % w.entries.length),
+                HANDLES[w.entries[extra % w.entries.length]!.type]!,
+              ),
+              "label",
+            ),
             n: rule.integer({ min: 1, max: 2 }),
           }),
         )

@@ -140,8 +140,10 @@ describe("typed manifests from Drizzle", () => {
       m.update(customer, { plan: "pro" })
       // @ts-expect-error update takes the resource's fields
       m.update(customer, { plan: "gold" })
-      // @ts-expect-error update never takes generated()
-      m.update(customer, { id: expr.generated() })
+      // An update may re-declare a generated value (ADR 0013), only where the database generates.
+      m.update(customer, { joined_at: expr.generated() })
+      // @ts-expect-error not a generated field
+      m.update(customer, { email: expr.generated() })
       m.remove(order)
       const typed = m.inherited("customer", app.customers)
       m.update(typed, { nickname: "kim" })

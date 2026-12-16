@@ -8,7 +8,9 @@ import {
   SetupError,
   createSeam,
   defineManifest,
+  defineStore,
   expr,
+  resourceType,
   rule,
   valueEquals,
   type Seam,
@@ -19,6 +21,31 @@ import { sqlStore, type SqlStore } from "../store.js"
 import { databases, required } from "./dialects.js"
 
 const TABLES = ["blog_authors", "blog_posts", "blog_post_tags", "blog_events"]
+
+// The fixture schema (dialects.ts), described by hand; binding checks it against introspection.
+const db = defineStore("db", {
+  blog_authors: resourceType<
+    {
+      id: bigint
+      name: string
+      balance: Decimal
+      avatar: Bytes | null
+      profile: SeamValue
+      birthday: LocalDate | null
+      last_seen: LocalDateTime | null
+      created_at: Instant
+      big: bigint | null
+      active: boolean
+    },
+    "id" | "balance" | "created_at" | "active"
+  >(),
+  blog_posts: resourceType<
+    { id: number; author_id: bigint; title: string; status: string },
+    "id" | "status"
+  >(),
+  blog_post_tags: resourceType<{ post_id: number; tag: string }>(),
+  blog_events: resourceType<{ id: string; kind: string }, "id">(),
+})
 
 for (const database of databases) {
   const name = `${database.name} (SEAM_TEST_${database.name.toUpperCase()}_URL)`
@@ -49,17 +76,18 @@ for (const database of databases) {
     })
 
     const blog = defineManifest("draft", (s) => {
-      s.entry("author", "db", "blog_authors", { id: expr.generated(), name: "alice" })
-      s.entry("post", "db", "blog_posts", {
+      const author = s.entry("author", db.blog_authors, { id: expr.generated(), name: "alice" })
+      const post = s.entry("post", db.blog_posts, {
         id: expr.generated(),
-        author_id: expr.ref("author", "id"),
+        author_id: expr.ref(author, "id"),
         title: "hello",
         status: "draft",
       })
-      s.entry("tagA", "db", "blog_post_tags", { post_id: expr.ref("post", "id"), tag: "a" })
-      s.entry("tagB", "db", "blog_post_tags", { post_id: expr.ref("post", "id"), tag: "b" })
-      s.complete("db", "blog_post_tags", { post_id: expr.ref("post", "id") })
-      s.absent("db", "blog_posts", { status: "deleted" })
+      s.entry("tagA", db.blog_post_tags, { post_id: expr.ref(post, "id"), tag: "a" })
+      s.entry("tagB", db.blog_post_tags, { post_id: expr.ref(post, "id"), tag: "b" })
+      s.complete(db.blog_post_tags, { post_id: expr.ref(post, "id") })
+      s.absent(db.blog_posts, { status: "deleted" })
+      return { post }
     })
 
     test("introspection maps column types, keys and generated columns", () => {
@@ -126,8 +154,9 @@ for (const database of databases) {
 
     test("a later state verifies what the application did, from the fixture", async () => {
       const published = blog.extend("published", (s) => {
-        s.update("post", { status: "published" })
-        s.entry("tagC", "db", "blog_post_tags", { post_id: expr.ref("post", "id"), tag: "c" })
+        const { post } = blog.handles
+        s.update(post, { status: "published" })
+        s.entry("tagC", db.blog_post_tags, { post_id: expr.ref(post, "id"), tag: "c" })
       })
       const fixture = await seam.setup(blog)
       const postId = fixture.entries.post!.fields.id!.value as number
@@ -150,7 +179,7 @@ for (const database of databases) {
         big: 9007199254740993n,
       }
       const manifest = defineManifest("typed", (s) =>
-        s.entry("author", "db", "blog_authors", { id: expr.generated(), name: "typed", ...values }),
+        s.entry("author", db.blog_authors, { id: expr.generated(), name: "typed", ...values }),
       )
       const fixture = await seam.setup(manifest)
       for (const [field, value] of Object.entries(values)) {
@@ -165,7 +194,7 @@ for (const database of databases) {
 
     test("a database timestamp written by the application is in the window", async () => {
       const manifest = defineManifest("stamped", (s) =>
-        s.entry("author", "db", "blog_authors", {
+        s.entry("author", db.blog_authors, {
           id: expr.generated(),
           name: "t",
           created_at: rule.instantInWindow(),
@@ -178,16 +207,18 @@ for (const database of databases) {
     })
 
     test("literals of another type are refused before any I/O", async () => {
+      // The types refuse it too; the runtime check must not rely on them.
       const manifest = defineManifest("typed", (s) =>
-        s.entry("author", "db", "blog_authors", { id: 1, name: "x" }),
+        // @ts-expect-error -- id is a bigint: write 1n
+        s.entry("author", db.blog_authors, { id: 1, name: "x" }),
       )
       await expect(seam.verify(manifest)).rejects.toThrow(/the literal is a number \(write 1n\)/)
     })
 
     test("existing rows in a complete scope fail setup", async () => {
       const manifest = defineManifest("s", (s) => {
-        s.entry("author", "db", "blog_authors", { id: 1n, name: "alice" })
-        s.complete("db", "blog_authors", { name: "alice" })
+        s.entry("author", db.blog_authors, { id: 1n, name: "alice" })
+        s.complete(db.blog_authors, { name: "alice" })
       })
       await sql("INSERT INTO blog_authors (id, name) VALUES (?, ?)", ["2", "alice"])
       await expect(seam.setup(manifest)).rejects.toBeInstanceOf(SetupError)
@@ -195,7 +226,7 @@ for (const database of databases) {
 
     test("a JSON string value is a string, not parsed again", async () => {
       const manifest = defineManifest("j", (s) =>
-        s.entry("author", "db", "blog_authors", {
+        s.entry("author", db.blog_authors, {
           id: expr.generated(),
           name: "j",
           profile: "hello",
@@ -235,7 +266,7 @@ for (const database of databases) {
 
       test("a database-generated UUID key is observed", async () => {
         const manifest = defineManifest("e", (s) =>
-          s.entry("event", "db", "blog_events", { id: expr.generated(), kind: "signup" }),
+          s.entry("event", db.blog_events, { id: expr.generated(), kind: "signup" }),
         )
         const fixture = await seam.setup(manifest)
         expect(fixture.entries.event!.fields.id!.value).toMatch(/^[0-9a-f-]{36}$/)
@@ -244,7 +275,7 @@ for (const database of databases) {
     } else {
       test("a generated key MySQL cannot report is refused", async () => {
         const manifest = defineManifest("e", (s) =>
-          s.entry("event", "db", "blog_events", { id: expr.generated(), kind: "signup" }),
+          s.entry("event", db.blog_events, { id: expr.generated(), kind: "signup" }),
         )
         await expect(seam.setup(manifest)).rejects.toThrow(/cannot report the generated key/)
         // Refused before the insert: nothing was written.

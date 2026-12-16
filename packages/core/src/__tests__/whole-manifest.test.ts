@@ -10,11 +10,13 @@ import {
   expr,
   fixedClock,
   memoryStore,
+  resource,
   rule,
   seededRandom,
 } from "../index.js"
 import { SEARCH_BUDGET } from "../decide.js"
 
+const table = (name: string) => resource("db", name)
 const clock = fixedClock(Instant.parse("2026-06-01T10:00:00Z"))
 
 describe("the manifest is verified as a whole (ADR 0011 §1)", () => {
@@ -25,11 +27,14 @@ describe("the manifest is verified as a whole (ADR 0011 §1)", () => {
     })
     const seam = createSeam({ stores: { db }, clock, random: seededRandom(1) })
     const m = defineManifest("billing", (m) => {
-      m.entry("contractA", "db", "contracts", { id: expr.generated(), status: "active" })
-      m.entry("contractB", "db", "contracts", { id: expr.generated(), status: "active" })
-      m.entry("invoice", "db", "invoices", {
+      const contractA = m.entry("contractA", table("contracts"), {
         id: expr.generated(),
-        contractId: expr.ref("contractA", "id"),
+        status: "active",
+      })
+      m.entry("contractB", table("contracts"), { id: expr.generated(), status: "active" })
+      m.entry("invoice", table("invoices"), {
+        id: expr.generated(),
+        contractId: expr.ref(contractA, "id"),
       })
     })
     const fixture = await seam.setup(m)
@@ -43,15 +48,15 @@ describe("the manifest is verified as a whole (ADR 0011 §1)", () => {
     const db = memoryStore({ users: { key: ["id"], generated: ["id"] }, cards: { key: ["id"] } })
     const seam = createSeam({ stores: { db }, clock, random: seededRandom(1) })
     // No declared id: the pin is the only thing that tells the users apart.
-    const root = defineManifest("root", (m) =>
-      m.entry("u", "db", "users", { name: rule.oneOf(["a"]) }),
-    )
+    const root = defineManifest("root", (m) => ({
+      u: m.entry("u", table("users"), { name: rule.oneOf(["a"]) }),
+    }))
     const fixture = await seam.setup(root)
     const other = db.insert("users", { name: "a" })
     // The card references the look-alike, but u is pinned to the first one.
     db.insert("cards", { id: 1, owner: other.id! })
     const child = root.extend("card", (m) =>
-      m.entry("card", "db", "cards", { id: 1, owner: expr.ref("u", "id") }),
+      m.entry("card", table("cards"), { id: 1, owner: expr.ref(root.handles.u, "id") }),
     )
     const result = await seam.verify(child, { before: fixture })
     expect(result.snapshot.verdict).toBe("violated")
@@ -65,10 +70,10 @@ describe("references inside structures", () => {
     db.insert("users", { name: "n" })
     db.insert("docs", { id: 9, meta: {} })
     const m = defineManifest("m", (m) => {
-      m.entry("u", "db", "users", { id: expr.generated(), name: "n" })
-      m.entry("d", "db", "docs", {
+      const u = m.entry("u", table("users"), { id: expr.generated(), name: "n" })
+      m.entry("d", table("docs"), {
         id: 9,
-        meta: expr.object(Object.fromEntries([["__proto__", expr.ref("u", "name")]])),
+        meta: expr.object(Object.fromEntries([["__proto__", expr.ref(u, "name")]])),
       })
     })
     expect((await seam.verify(m)).passed).toBe(false)
@@ -88,10 +93,10 @@ describe("inconclusive is not violated (ADR 0011 §3)", () => {
     // Many indistinguishable parents, each with a child: N^N branches.
     const m = defineManifest("many", (m) => {
       for (let i = 0; i < N; i++) {
-        m.entry(`p${i}`, "db", "parents", { id: expr.generated(), kind: "p" })
-        m.entry(`c${i}`, "db", "children", {
+        const p = m.entry(`p${i}`, table("parents"), { id: expr.generated(), kind: "p" })
+        m.entry(`c${i}`, table("children"), {
           id: expr.generated(),
-          parent: expr.ref(`p${i}`, "id"),
+          parent: expr.ref(p, "id"),
         })
       }
     })
@@ -115,10 +120,10 @@ describe("inconclusive is not violated (ADR 0011 §3)", () => {
 })
 
 describe("continuity needs a bound identity (ADR 0011 §2)", () => {
-  const twins = defineManifest("twins", (m) => {
-    m.entry("a", "db", "orders", { id: expr.generated(), status: "new" })
-    m.entry("b", "db", "orders", { id: expr.generated(), status: "new" })
-  })
+  const twins = defineManifest("twins", (m) => ({
+    a: m.entry("a", table("orders"), { id: expr.generated(), status: "new" }),
+    b: m.entry("b", table("orders"), { id: expr.generated(), status: "new" }),
+  }))
   const world = () => {
     const db = memoryStore({ orders: { key: ["id"], generated: ["id"] } })
     db.insert("orders", { status: "new" })
@@ -132,7 +137,7 @@ describe("continuity needs a bound identity (ADR 0011 §2)", () => {
     expect(before.snapshot.entries.a!.identity).toBe("ambiguous")
     // The false pass this prevents: an insert would satisfy the "update".
     db.insert("orders", { status: "paid" })
-    const paid = twins.extend("paid", (m) => m.update("a", { status: "paid" }))
+    const paid = twins.extend("paid", (m) => m.update(twins.handles.a, { status: "paid" }))
     await expect(seam.verify(paid, { before: before.snapshot })).rejects.toThrow(
       /"a" is updated in "paid", but the before snapshot did not bind it/,
     )
@@ -141,7 +146,7 @@ describe("continuity needs a bound identity (ADR 0011 §2)", () => {
   test("removing an entry the before snapshot left ambiguous is refused", async () => {
     const { seam } = world()
     const before = await seam.verify(twins)
-    const gone = twins.extend("gone", (m) => m.remove("a"))
+    const gone = twins.extend("gone", (m) => m.remove(twins.handles.a))
     await expect(seam.verify(gone, { before: before.snapshot })).rejects.toThrow(
       /no before snapshot located it/,
     )
@@ -153,10 +158,10 @@ describe("continuity needs a bound identity (ADR 0011 §2)", () => {
     const first = db.all("orders")[0]!
     db.insert("orders", { status: "paid", parent: first.id! })
     const child = twins.extend("child", (m) =>
-      m.entry("c", "db", "orders", {
+      m.entry("c", table("orders"), {
         id: expr.generated(),
         status: "paid",
-        parent: expr.ref("a", "id"),
+        parent: expr.ref(twins.handles.a, "id"),
       }),
     )
     const result = await seam.verify(child, { before: before.snapshot })
@@ -177,8 +182,8 @@ describe("review of #98", () => {
     db.insert("p", { id: 1, code: null })
     db.insert("c", { id: 2, code: null })
     const m = defineManifest("m", (m) => {
-      m.entry("parent", "db", "p", { id: 1, code: null })
-      m.entry("child", "db", "c", { id: 2, code: expr.ref("parent", "code") })
+      const parent = m.entry("parent", table("p"), { id: 1, code: null })
+      m.entry("child", table("c"), { id: 2, code: expr.ref(parent, "code") })
     })
     expect((await seam.verify(m)).failures).toEqual([])
     db.update("c", { id: 2 }, { code: "x" })
@@ -186,14 +191,14 @@ describe("review of #98", () => {
     // An absence with a null reference finds the matching row.
     db.update("c", { id: 2 }, { code: null })
     const none = defineManifest("none", (m) => {
-      m.entry("parent", "db", "p", { id: 1, code: null })
-      m.absent("db", "c", { code: expr.ref("parent", "code") })
+      const parent = m.entry("parent", table("p"), { id: 1, code: null })
+      m.absent(table("c"), { code: expr.ref(parent, "code") })
     })
     expect((await seam.verify(none)).passed).toBe(false)
     // A referenced field the row does not have never matches.
     const missing = defineManifest("missing", (m) => {
-      m.entry("parent", "db", "p", { id: 1 })
-      m.entry("child", "db", "c", { id: 2, code: expr.ref("parent", "other") })
+      const parent = m.entry("parent", table("p"), { id: 1 })
+      m.entry("child", table("c"), { id: 2, code: expr.ref(parent, "other") })
     })
     expect((await seam.verify(missing)).passed).toBe(false)
   })
@@ -208,10 +213,13 @@ describe("review of #98", () => {
       }
       const m = defineManifest("m", (m) => {
         for (let i = 0; i < 8; i++) {
-          m.entry(`p${i}`, "db", "p", { id: rule.integer({ min: 1, max: 8 }), kind: "x" })
-          m.entry(`c${i}`, "db", "c", {
+          const p = m.entry(`p${i}`, table("p"), {
+            id: rule.integer({ min: 1, max: 8 }),
+            kind: "x",
+          })
+          m.entry(`c${i}`, table("c"), {
             id: rule.integer({ min: 101, max: 108 }),
-            parent: expr.ref(`p${i}`, "id"),
+            parent: expr.ref(p, "id"),
           })
         }
       })
@@ -233,13 +241,13 @@ describe("review of #98", () => {
       gone: { key: ["id"] },
     })
     const seam = createSeam({ stores: { db }, clock, random: seededRandom(1) })
-    const root = defineManifest("root", (m) => m.entry("g", "db", "gone", { id: 1 }))
+    const root = defineManifest("root", (m) => ({ g: m.entry("g", table("gone"), { id: 1 }) }))
     const fixture = await seam.setup(root)
     const child = root.extend("child", (m) => {
-      m.remove("g")
+      m.remove(root.handles.g)
       for (let i = 0; i < 60; i++) {
-        m.entry(`p${i}`, "db", "p", { id: expr.generated(), kind: "p" })
-        m.entry(`c${i}`, "db", "c", { id: expr.generated(), parent: expr.ref(`p${i}`, "id") })
+        const p = m.entry(`p${i}`, table("p"), { id: expr.generated(), kind: "p" })
+        m.entry(`c${i}`, table("c"), { id: expr.generated(), parent: expr.ref(p, "id") })
       }
     })
     for (let i = 0; i < 60; i++) {
@@ -259,10 +267,10 @@ describe("review of #98", () => {
     db.insert("c", { id: 2, at })
     db.insert("c", { id: 3, at })
     const m = defineManifest("m", (m) => {
-      m.entry("parent", "db", "p", { id: 1 })
-      m.entry("a", "db", "c", {
+      const parent = m.entry("parent", table("p"), { id: 1 })
+      m.entry("a", table("c"), {
         id: rule.integer({ min: 2, max: 3 }),
-        at: expr.ref("parent", "at"),
+        at: expr.ref(parent, "at"),
       })
     })
     const result = await seam.verify(m)
@@ -275,7 +283,7 @@ describe("review of #98", () => {
     db.insert("p", { id: 1, kind: "x" })
     db.insert("p", { id: 2, kind: "x" })
     const m = defineManifest("m", (m) =>
-      m.entry("a", "db", "p", { id: rule.integer({ min: 1, max: 2 }), kind: "x" }),
+      m.entry("a", table("p"), { id: rule.integer({ min: 1, max: 2 }), kind: "x" }),
     )
     const result = await createSeam({ stores: { db }, clock, random: seededRandom(1) }).verify(m)
     const a = result.snapshot.entries.a!
