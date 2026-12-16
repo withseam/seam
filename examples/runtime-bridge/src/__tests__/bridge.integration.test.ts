@@ -57,12 +57,15 @@ const state = (page: Parameters<typeof runtimeStore>[0]["page"]) =>
     },
   })
 
-async function assets(entries: readonly string[]) {
+async function assets(entries?: readonly string[]) {
   const built = await build({
-    configFile: false,
+    configFile: entries ? false : root + "vite.config.ts",
     root,
     logLevel: "silent",
-    build: { write: false, rollupOptions: { input: entries.map((name) => root + name) } },
+    build: {
+      write: false,
+      ...(entries && { rollupOptions: { input: entries.map((name) => root + name) } }),
+    },
   })
   if (Array.isArray(built) || !("output" in built)) throw new Error("Unexpected Vite build output")
   return built.output.map((file) => {
@@ -83,7 +86,7 @@ describe.skipIf(!enabled)("App-owned runtime state in Chromium", () => {
 
   beforeAll(async () => {
     const testFiles = await assets(["test-pinia.html", "test-zustand.html"])
-    production = await assets(["pinia.html", "zustand.html"])
+    production = await assets()
     files = new Map([...testFiles, ...production])
     browser = await chromium.launch()
   }, 25_000)
