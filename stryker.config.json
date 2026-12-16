@@ -3,7 +3,7 @@
   "_comment": "Mutation testing of seam-core. Run with scripts/mutation.sh; see docs/mutation-testing.md.",
   "testRunner": "vitest",
   "plugins": ["@stryker-mutator/vitest-runner"],
-  "vitest": { "configFile": "vitest.mutation.config.ts" },
+  "vitest": { "configFile": "vitest.mutation.config.ts", "related": false },
   "mutate": ["packages/core/src/*.ts"],
   "coverageAnalysis": "perTest",
   "concurrency": 6,
