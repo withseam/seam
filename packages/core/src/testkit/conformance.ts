@@ -227,29 +227,37 @@ export function conformanceSuite(
         check(!(await seam.verify(manifestOf(decls))).passed, `a removed ${target.key} passed`)
       }))
 
-    const cleanupResources = KIT_RESOURCES.filter(
-      (resource) => harness.store.resources[resource]?.capabilities.cleanup === true,
-    )
-    if (cleanupResources.length) {
-      test("declared cleanup removes fixtures and preserves resources the application created", async () => {
-        await harness.reset()
-        const seam = seamFor()
-        for (const resource of cleanupResources) {
-          await harness.insert(resource, { label: "application" })
-          const application = defineManifest("application", (m) =>
-            m.entry("keep", kit[resource], { label: "application" }),
-          )
-          const owned = defineManifest("owned", (m) =>
-            m.entry("remove", kit[resource], { id: expr.generated(), label: "fixture" }),
-          )
-          const fixture = await seam.setup(owned)
-          check((await seam.cleanup(fixture)).complete, `${resource} did not clean its fixture`)
+    test("cleanup honors the declaration and preserves resources the application created", async () => {
+      await harness.reset()
+      const seam = seamFor()
+      for (const resource of KIT_RESOURCES) {
+        await harness.insert(resource, { label: "application" })
+        const application = defineManifest("application", (m) =>
+          m.entry("keep", kit[resource], { label: "application" }),
+        )
+        const owned = defineManifest("owned", (m) =>
+          m.entry("remove", kit[resource], { id: expr.generated(), label: "fixture" }),
+        )
+        const fixture = await seam.setup(owned)
+        const result = await seam.cleanup(fixture)
+        const supported = harness.store.resources[resource]!.capabilities.cleanup === true
+        if (supported) {
+          check(result.complete, `${resource} did not clean its fixture`)
           check(!(await seam.verify(owned)).passed, `${resource} retained its fixture`)
-          check((await seam.verify(application)).passed, `${resource} removed application data`)
           check((await seam.cleanup(fixture)).complete, `${resource} cleanup could not be retried`)
+        } else {
+          check(
+            !result.complete && result.items[0]?.status === "unsupported",
+            `${resource} did not report unsupported cleanup`,
+          )
+          check(
+            (await seam.verify(owned)).passed,
+            `${resource} removed a fixture without declaring cleanup`,
+          )
         }
-      })
-    }
+        check((await seam.verify(application)).passed, `${resource} removed application data`)
+      }
+    })
 
     test("the verdict and identities do not depend on declaration order", () =>
       forEachCase(async (random) => {
