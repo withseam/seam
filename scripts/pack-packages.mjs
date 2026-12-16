@@ -1,0 +1,110 @@
+import { execFileSync } from "node:child_process"
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
+import { tmpdir } from "node:os"
+import { join, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+
+const root = fileURLToPath(new URL("../", import.meta.url))
+const output = resolve(process.argv[2] ?? join(root, "dist/packages"))
+const readJson = (file) => JSON.parse(readFileSync(file, "utf8"))
+const { engines, homepage, repository, bugs } = readJson(join(root, "package.json"))
+const packages = readdirSync(join(root, "packages"), { withFileTypes: true })
+  .filter((entry) => entry.isDirectory())
+  .map(({ name }) => ({
+    directory: name,
+    manifest: readJson(join(root, "packages", name, "package.json")),
+  }))
+const versions = new Map(packages.map(({ manifest }) => [manifest.name, manifest.version]))
+const staging = mkdtempSync(join(tmpdir(), "seam-package-build-"))
+
+try {
+  execFileSync(
+    process.execPath,
+    [
+      join(root, "node_modules/typescript/bin/tsc"),
+      "-p",
+      "tsconfig.build.json",
+      "--outDir",
+      staging,
+    ],
+    { cwd: root, stdio: "inherit" },
+  )
+  mkdirSync(output, { recursive: true })
+  for (const { directory, manifest } of packages) {
+    const dest = join(staging, directory)
+    renameSync(join(dest, "src"), join(dest, "dist"))
+
+    const exports = Object.fromEntries(
+      Object.entries(manifest.exports).map(([name, source]) => {
+        if (typeof source !== "string" || !/^\.\/src\/.+\.ts$/.test(source)) {
+          throw new Error(`${manifest.name} has an unsupported source export ${name}`)
+        }
+        const base = `./dist/${source.slice("./src/".length, -".ts".length)}`
+        const entry = { types: `${base}.d.ts`, import: `${base}.js` }
+        if (!Object.values(entry).every((path) => existsSync(join(dest, path)))) {
+          throw new Error(`${manifest.name} did not emit both ESM and declarations for ${name}`)
+        }
+        return [name, entry]
+      }),
+    )
+
+    const dependencies = Object.fromEntries(
+      Object.entries(manifest.dependencies ?? {}).map(([name, range]) => {
+        if (!range.startsWith("workspace:")) return [name, range]
+        const version = versions.get(name)
+        if (range !== "workspace:*" || !version) {
+          throw new Error(
+            `${manifest.name} has an unsupported workspace dependency ${name}@${range}`,
+          )
+        }
+        return [name, version]
+      }),
+    )
+
+    const packaged = {
+      name: manifest.name,
+      version: manifest.version,
+      private: true,
+      description: manifest.description,
+      license: manifest.license,
+      type: "module",
+      sideEffects: false,
+      engines,
+      homepage,
+      repository,
+      bugs,
+      files: ["dist"],
+      exports,
+      ...(Object.keys(dependencies).length > 0 && { dependencies }),
+      peerDependencies: manifest.peerDependencies,
+      peerDependenciesMeta: manifest.peerDependenciesMeta,
+    }
+    writeFileSync(join(dest, "package.json"), `${JSON.stringify(packaged, null, 2)}\n`)
+    copyFileSync(join(root, "LICENSE"), join(dest, "LICENSE"))
+    const packageReadme = join(root, "packages", directory, "README.md")
+    copyFileSync(
+      existsSync(packageReadme) ? packageReadme : join(root, "README.md"),
+      join(dest, "README.md"),
+    )
+    execFileSync(
+      "npm",
+      ["pack", "--ignore-scripts", "--pack-destination", output, "--loglevel=error"],
+      {
+        cwd: dest,
+        stdio: "inherit",
+      },
+    )
+  }
+} finally {
+  rmSync(staging, { recursive: true, force: true })
+}

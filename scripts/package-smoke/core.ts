@@ -1,0 +1,19 @@
+import { createSeam, defineManifest, defineStore, expr, memoryStore, resourceType } from "seam-core"
+import { memoryHarness } from "seam-core/testkit"
+
+const rows = defineStore("db", { rows: resourceType<{ id: number; status: string }, "id">() }).rows
+const initial = defineManifest("initial", (m) => ({
+  row: m.entry("row", rows, { id: expr.generated(), status: "open" }),
+}))
+const closed = initial.extend("closed", (m) => m.update(initial.handles.row, { status: "closed" }))
+
+export async function main() {
+  const harness = memoryHarness()
+  await harness.reset()
+  const db = memoryStore({ rows: { key: ["id"], generated: ["id"] } })
+  const seam = createSeam({ stores: { db } })
+  const before = await seam.setup(initial)
+  if ((await seam.verify(closed, { before })).passed) throw new Error("The update was not checked")
+  db.update("rows", {}, { status: "closed" })
+  if (!(await seam.verify(closed, { before })).passed) throw new Error("The update was not found")
+}
