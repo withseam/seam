@@ -15,7 +15,7 @@ generator seam {
 }
 ```
 
-Run `vp exec prisma generate` (select `--generator seam` if you want to emit
+Run `npm exec -- prisma generate` (select `--generator seam` if you want to emit
 only the Seam schema). Import the two exports from the generated file:
 
 ```ts
@@ -34,8 +34,7 @@ const signedUp = defineManifest("signedUp", (m) =>
 
 try {
   await seam.setup(signedUp)
-  const result = await seam.verify(signedUp)
-  if (!result.passed) throw new Error("The user fixture is missing or incorrect")
+  await seam.assert(signedUp)
 } finally {
   await dialect.close()
 }

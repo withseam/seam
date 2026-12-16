@@ -17,7 +17,8 @@ Use a fresh browser context per test. Setup preserves existing keys and
 refuses cookie writes at 180 cookies across the context to prevent Chromium
 eviction. IndexedDB restoration remains a separate investigation.
 
-[Runnable cart example](https://github.com/withseam/seam/tree/main/examples/playwright-browser-state)
+[Package installation](https://github.com/withseam/seam/blob/main/docs/packages.md)
+· [Runnable cart example](https://github.com/withseam/seam/tree/main/examples/playwright-browser-state)
 · [Adapter guarantees and limits](https://github.com/withseam/seam/blob/main/docs/adapters.md#playwright)
 
 ## Application runtime state

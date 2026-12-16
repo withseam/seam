@@ -1,4 +1,3 @@
-import assert from "node:assert/strict"
 import { createSeam, defineManifest, memoryStore, resource } from "@withseam/core"
 
 const shipments = resource("db", "shipments")
@@ -13,8 +12,9 @@ const db = memoryStore({ shipments: { key: ["id"] } })
 const seam = createSeam({ stores: { db } })
 const before = await seam.setup(open)
 
-db.update("shipments", { id: 1 }, { status: "shipped" }) // Your application runs here.
+// Stand-in for the application action.
+const status = process.argv.includes("--wrong") ? "cancelled" : "shipped"
+db.update("shipments", { id: 1 }, { status })
 
-const result = await seam.verify(shipped, { before })
-assert.ok(result.passed, JSON.stringify(result.failures))
+await seam.assert(shipped, { before })
 console.log("Shipment verified.")

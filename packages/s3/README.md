@@ -25,6 +25,6 @@ Configure `buckets` and use test credentials. In CI, RustFS is pinned by image
 digest, and `SEAM_TEST_S3_URL` must point to that local test service.
 
 For a local example, install the `@withseam/core` and `@withseam/s3` tarballs in a new
-project. Create a `seam-test` bucket on the local RustFS service, then run
-[`s3.mjs`](../../examples/s3.mjs) from that project. The example writes one
+project using the [local build guide](https://github.com/withseam/seam/blob/main/docs/packages.md). Create a `seam-test` bucket on the local RustFS service, then run
+[`s3.mjs`](https://github.com/withseam/seam/blob/main/examples/s3.mjs) from that project. The example writes one
 object with a unique key.

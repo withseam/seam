@@ -1,72 +1,99 @@
-# Build and install the packages locally
+# Install Seam packages
 
-Run `vp run pack:packages` at the repository root. It produces a tarball for
-each package in `dist/packages/`. Pass a directory as an argument to write
-the tarballs somewhere else.
+The npm beta is pending. If you have a set of candidate archives, install
+them as shown below. Building them yourself requires a source checkout.
 
-Tarballs contain ESM for Node 22 or newer, `.d.ts` files, the README and the
-license. Public entry points such as `@withseam/core/testkit`, `@withseam/sql/sqlite`
-and `@withseam/playwright/runtime` resolve to those built files. Workspace
-dependencies use the exact versions of the corresponding tarballs. The
-tarballs are private.
+## Use candidate tarballs you already have
 
-Install the tarballs you need together in a project outside this repository.
-The following examples assume the tarballs are under `./packages` in that
-project and use the workspace's current `0.2.0-beta.0` version:
+In a fresh Node 24 project, copy the archives and the
+[standalone Memory script](../examples/getting-started.mjs) into the
+project, then run:
 
 ```sh
-# Memory store, with no database or ORM
-npm install ./packages/withseam-core-0.2.0-beta.0.tgz
-
-# SQLite, with no driver or Docker (Node 22.13+ or 24)
-npm install ./packages/withseam-core-0.2.0-beta.0.tgz ./packages/withseam-sql-0.2.0-beta.0.tgz
-
-# PostgreSQL, with no ORM
-npm install ./packages/withseam-core-0.2.0-beta.0.tgz ./packages/withseam-sql-0.2.0-beta.0.tgz pg
-
-# MySQL with Drizzle schema types
-npm install ./packages/withseam-core-0.2.0-beta.0.tgz ./packages/withseam-sql-0.2.0-beta.0.tgz \
-  ./packages/withseam-drizzle-0.2.0-beta.0.tgz mysql2 drizzle-orm
-
-# PostgreSQL with Prisma 7 schema types
-npm install --save-dev ./packages/withseam-core-0.2.0-beta.0.tgz ./packages/withseam-sql-0.2.0-beta.0.tgz \
-  ./packages/withseam-prisma-0.2.0-beta.0.tgz pg prisma@7.10.1
-
-# Redis or Valkey, with the client used by the runnable example
-npm install ./packages/withseam-core-0.2.0-beta.0.tgz ./packages/withseam-redis-0.2.0-beta.0.tgz @redis/client@^5.12.5
-
-# S3-compatible object storage, with the SDK used by the example
-npm install ./packages/withseam-core-0.2.0-beta.0.tgz ./packages/withseam-s3-0.2.0-beta.0.tgz @aws-sdk/client-s3
-
-# Chromium browser storage and the application Runtime Bridge
-npm install ./packages/withseam-core-0.2.0-beta.0.tgz ./packages/withseam-playwright-0.2.0-beta.0.tgz playwright@^1.66.0
-vp exec playwright install chromium
+npm init -y
+npm install -D ./withseam-core-0.2.0-beta.0.tgz
+node getting-started.mjs
+node getting-started.mjs --wrong
 ```
 
-`@withseam/core` has no runtime dependencies. `@withseam/sql` has optional driver
-peers, so install `mysql2` or `pg` according to the dialect you import.
-`@withseam/drizzle` uses your installed `drizzle-orm` and the SQL package.
-See the [Prisma generator guide](../packages/prisma/README.md) for generation
-and the supported schema constructs.
+The last command deliberately fails at `shipment.status`. For an existing
+Drizzle test project, add the matching SQL and Drizzle archives and a driver
+as in the [install command below](#install-in-an-existing-test-project).
 
-The `@withseam/sql/sqlite` entry point uses Node's own SQLite driver. See the
-[SQLite example](../examples/sqlite/README.md). TypeScript projects using
-that entry point need `@types/node` as a development dependency and `"node"`
-in their TypeScript `types` option.
+## Run the quickstarts
 
-After installing the core tarball, copy [`getting-started.mjs`](../examples/getting-started.mjs)
-to the same project and run `node getting-started.mjs`. It sets up an open
-shipment in memory, simulates the application shipping it, and checks the
-result against the next contract. It needs no external services.
-See [the example index](../examples/README.md) for the S3, browser storage
-and Runtime Bridge examples and the services each one needs.
+Use Node 22.13 or newer to run both examples, and run these commands from a
+checkout of [withseam/seam](https://github.com/withseam/seam) with Vite+
+(`vp`) installed. The commands create a fresh project outside the checkout.
 
-Run `vp run test:packages` to build the tarballs and check npm installation,
-TypeScript declarations and ordinary Node ESM execution in fresh external
-projects. Set `SEAM_TEST_MYSQL_URL` and `SEAM_TEST_POSTGRES_URL` to test
-databases to run the SQL and Prisma examples. Set `SEAM_TEST_REDIS_URL` for
-the Redis example and `SEAM_TEST_PLAYWRIGHT=1` for Chromium. Set
-`SEAM_TEST_S3_URL` to a disposable test endpoint to exercise the S3 package
-with real requests. Without it, the local S3 check covers imports and types
-only. CI runs both the package check and the S3 integration suite against
-RustFS.
+```sh
+demo="$(mktemp -d)"
+vp install
+vp run pack:packages "$demo/packages"
+cp examples/getting-started.mjs examples/sqlite/invoice.mjs "$demo/"
+
+cd "$demo"
+npm init -y
+npm install -D ./packages/withseam-core-*.tgz
+node getting-started.mjs
+node getting-started.mjs --wrong
+```
+
+The first run prints `Shipment verified.` The second exits with a
+`VerificationError` at `shipment.status`. Now try SQLite in the same project:
+
+```sh
+npm install -D ./packages/withseam-sql-*.tgz
+node invoice.mjs
+node invoice.mjs --wrong
+```
+
+The first run prints `Invoice 1 verified.` The second exits with a
+`VerificationError` at `invoice.status`.
+
+## Install in an existing test project
+
+Run `vp run pack:packages` at the repository root to build all the tarballs
+into `dist/packages/`. You can pass a fresh output directory as an argument.
+Use matching tarballs from the same build, and install an adapter and its
+Seam dependencies together from that directory. For example, for
+PostgreSQL with Drizzle and tarballs copied under `./packages`:
+
+```sh
+npm install -D ./packages/withseam-core-*.tgz ./packages/withseam-sql-*.tgz \
+  ./packages/withseam-drizzle-*.tgz 'pg@^8.23.1' drizzle-orm
+```
+
+- Core provides ESM and declarations for Node 22 or newer and has no
+  runtime dependencies.
+- SQL uses optional driver peers. Install `pg@^8.23.1` for PostgreSQL or `mysql2`
+  for MySQL. SQLite uses `node:sqlite`. TypeScript projects that import
+  `@withseam/sql/sqlite` need `@types/node` and `"node"` in their configured
+  TypeScript `types` list if they set one.
+- For Prisma, install the Prisma tarball with the core and SQL tarballs,
+  the appropriate driver, and Prisma CLI. See the
+  [Prisma generator guide](../packages/prisma/README.md).
+- See the [example index](../examples/README.md) for other adapters and
+  their dependencies.
+
+For TypeScript tests in a Node ESM project, use `strict`, `module: "NodeNext"`
+and `noEmit` in `tsconfig.json`. Check with the TypeScript compiler in addition
+to running the tests. Node can strip TypeScript syntax without checking it.
+Set `allowImportingTsExtensions: true` if tests use explicit `.ts` import
+paths and you run them directly on Node 24.
+With a minimal Drizzle install, `skipLibCheck: true` avoids type errors from
+Drizzle's optional driver declarations while keeping checks on your test code.
+
+## Check the tarballs
+
+`vp run test:packages` builds tarballs, installs them into fresh projects,
+checks their TypeScript declarations, and executes the consumers with
+Node. For live adapter checks, set `SEAM_TEST_MYSQL_URL`,
+`SEAM_TEST_POSTGRES_URL`, `SEAM_TEST_REDIS_URL` and `SEAM_TEST_S3_URL` to
+disposable services. The GCS, Firestore, Firebase Auth and Mailpit package
+checks use `SEAM_TEST_GCS_URL`, `SEAM_TEST_FIRESTORE_URL`,
+`SEAM_TEST_FIREBASE_AUTH_URL` and `SEAM_TEST_MAILPIT_URL` on loopback.
+Set `SEAM_TEST_PLAYWRIGHT=1` to exercise Chromium.
+
+For release candidates and the isolated registry audit, see
+[Preparing the first beta](releasing.md).
