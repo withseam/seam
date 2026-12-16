@@ -99,6 +99,8 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Install Chromium for Playwright integration
+        run: node packages/playwright/node_modules/playwright/cli.js install --with-deps --only-shell chromium
       - run: pnpm run typecheck
       - run: pnpm run typecost
       - run: node scripts/type-bench.mjs --tables 200 --entries 1000 --check

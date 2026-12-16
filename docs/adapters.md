@@ -284,3 +284,47 @@ a savepoint, including changes made by AFTER triggers. A trigger that
 moves the row's primary key causes the insert to roll back.
 
 The [SQLite example](../examples/sqlite/README.md) runs without Docker.
+
+### Playwright
+
+`seam-playwright` uses Playwright 1.66 and Chromium. Pass the active Page, its
+exact HTTP(S) origin, and a key prefix such as `seam-`. The origin is the
+adapter's connection target. Allow the endpoint explicitly for local
+origins without a test hostname. Use a fresh browser context per test.
+
+| Resource | Setup and verification scope |
+| --- | --- |
+| `cookies` | Host-only, unpartitioned cookies at `/` in the Page's browser context. Cookie attributes include `httpOnly`, `secure`, `sameSite` (`null` when omitted) and `expires` (Unix seconds or `-1` for a session cookie). |
+| `localStorage` | The Page's origin in its browser context. Other tabs at that origin in the same context share this storage. |
+| `sessionStorage` | The Page's origin in that tab. |
+
+All three resources use `name` as their key and support setup, discovery,
+removal verification, `complete`, and `absent` within the prefix. Setup
+inserts missing keys and refuses to replace an existing key. Cookies at
+other paths are outside the resource. A parent-domain cookie or any
+partitioned cookie, including one with an opaque partition, causes a read
+error if it matches the host, root path and configured prefix.
+Cookie scope is host-based, so ports do not isolate cookies. The adapter
+checks the current document's origin for every Web Storage operation.
+Dispose of the test context to clean up its browser state.
+
+Chromium can evict unrelated cookies when a domain's cookie limit is
+exceeded. Setup conservatively refuses a cookie insert when the context
+already contains 180 cookies across all domains, paths and namespaces.
+Use a fresh context and finish application activity that writes cookies
+before running setup. [Chromium cookie limits](https://chromium.googlesource.com/chromium/src/+/main/net/cookies/cookie_monster.cc)
+
+Cookie values are secret. Web Storage values are secret by default. If the
+entire Web Storage prefix contains non-secret data, set
+`exposeWebStorageValues: true` to make its values available to references,
+observations and diagnostics. Secret values can be checked with literals.
+
+IndexedDB, OPFS and in-memory application stores are outside the adapter's
+scope. Playwright can capture IndexedDB in a context snapshot, but restoring
+it to an existing context can clear unrelated browser state. Use a fresh
+Playwright context if you need the snapshot workflow.
+[Playwright BrowserContext storage state](https://playwright.dev/docs/api/class-browsercontext#browser-context-storage-state)
+
+The [Playwright example](../examples/playwright-browser-state/README.md) runs
+against Chromium. The shared resource conformance suite also runs against
+all three browser resources in CI.

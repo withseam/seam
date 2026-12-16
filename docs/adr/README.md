@@ -28,3 +28,4 @@ ADRs are not edited after acceptance; a later ADR supersedes an earlier one.
 | [0021](0021-sqlite-dialect.md)                 | SQLite through the SQL adapter with lossless storage reads and exact fixture readback           |
 | [0022](0022-prisma-schema-generator.md)        | Prisma ORM 7 generator for typed relational schemas                                             |
 | [0024](0024-s3-object-evidence.md)             | S3 object reads use buckets and conditional requests                                           |
+| [0025](0025-playwright-browser-state.md)      | Scope browser state by Chromium context, page, origin and key prefix                           |

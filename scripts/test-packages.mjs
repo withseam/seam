@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
 import {
   copyFileSync,
+  existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -23,16 +24,18 @@ function archive(name) {
   return `file:${join(archives, `${name}-${version}.tgz`)}`
 }
 
-function installedVersion(name) {
-  const workspace = name === "@redis/client" ? join(root, "packages", "redis") : root
-  return readJson(join(workspace, "node_modules", name, "package.json")).version
+function installedVersion(name, owner) {
+  const directory = owner.slice("seam-".length)
+  const local = join(root, "packages", directory, "node_modules", name, "package.json")
+  return readJson(existsSync(local) ? local : join(root, "node_modules", name, "package.json"))
+    .version
 }
 
 function checkConsumer(name, packages, peers = [], database = undefined, { tools, prepare } = {}) {
   const cwd = join(work, name)
   const dependencies = Object.fromEntries([
     ...packages.map((name) => [name, archive(name)]),
-    ...peers.map((name) => [name, installedVersion(name)]),
+    ...peers.map((name) => [name, installedVersion(name, packages.at(-1))]),
   ])
   mkdirSync(cwd)
   writeFileSync(
@@ -120,7 +123,12 @@ function checkConsumer(name, packages, peers = [], database = undefined, { tools
   const connected = database || (name === "prisma" && process.env.SEAM_TEST_POSTGRES_URL)
   const databaseResult = connected ? " with a database" : " (imports and types only)"
   const needsService = ["mysql", "postgres", "prisma", "redis"].includes(name)
-  console.log(`Packed ${name} consumer passed${needsService ? databaseResult : ""}`)
+  const chromium =
+    process.env.SEAM_REQUIRE_INTEGRATION === "1" || process.env.SEAM_TEST_PLAYWRIGHT === "1"
+  const browserResult = chromium ? " with Chromium" : " (imports and types only)"
+  console.log(
+    `Packed ${name} consumer passed${needsService ? databaseResult : name === "playwright" ? browserResult : ""}`,
+  )
 }
 
 function generatePrismaFixtures(cwd) {
@@ -187,6 +195,7 @@ try {
     prepare: generatePrismaFixtures,
   })
   checkConsumer("redis", ["seam-core", "seam-redis"], ["@redis/client"], redisUrl)
+  checkConsumer("playwright", ["seam-core", "seam-playwright"], ["playwright", "@types/node"])
 } finally {
   rmSync(work, { recursive: true, force: true })
 }
