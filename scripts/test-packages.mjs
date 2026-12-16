@@ -181,6 +181,7 @@ try {
   checkConsumer("core", ["seam-core"])
   checkConsumer("sqlite", ["seam-core", "seam-sql"], ["@types/node"])
   checkConsumer("adapters", ["seam-core", "seam-firebase", "seam-gcs", "seam-mailpit"])
+  checkConsumer("s3", ["seam-core", "seam-s3"], ["@types/node"])
   checkConsumer(
     "mysql",
     ["seam-core", "seam-sql", "seam-drizzle"],

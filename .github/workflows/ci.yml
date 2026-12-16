@@ -61,6 +61,7 @@ jobs:
     env:
       SEAM_TEST_MAILPIT_URL: http://127.0.0.1:8025
       SEAM_TEST_GCS_URL: http://127.0.0.1:4443
+      SEAM_TEST_S3_URL: http://127.0.0.1:9000
       SEAM_TEST_FIRESTORE_URL: http://127.0.0.1:8080
       SEAM_TEST_FIREBASE_AUTH_URL: http://127.0.0.1:9099
       SEAM_TEST_REDIS_URL: redis://127.0.0.1:6379
@@ -76,6 +77,11 @@ jobs:
         run: >-
           docker run -d --name fake-gcs -p 4443:4443
           fsouza/fake-gcs-server:1.56.1 -scheme http -public-host 127.0.0.1:4443
+      - name: Start RustFS
+        run: >-
+          docker run -d --name rustfs -p 9000:9000
+          -e RUSTFS_ACCESS_KEY=seam-rustfs-test -e RUSTFS_SECRET_KEY=seam-rustfs-test-secret
+          rustfs/rustfs@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
@@ -103,6 +109,7 @@ jobs:
         run: |
           for i in $(seq 1 90); do
             curl -sf http://127.0.0.1:4443/storage/v1/b >/dev/null \
+              && curl -sf http://127.0.0.1:9000/health >/dev/null \
               && curl -s -o /dev/null http://127.0.0.1:9099/ \
               && curl -s -o /dev/null http://127.0.0.1:8080/ && exit 0
             sleep 2

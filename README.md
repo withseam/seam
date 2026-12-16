@@ -170,6 +170,7 @@ See [DESIGN.md](./DESIGN.md) §12.
 | `seam-mailpit`  | MailPit messages, as event resources.                                                                                                         |
 | `seam-playwright` | Chromium cookies, localStorage and sessionStorage in a [scoped browser context](examples/playwright-browser-state/README.md).                  |
 | `seam-gcs`      | Google Cloud Storage objects.                                                                                                                 |
+| `seam-s3`       | S3-compatible object storage, verified against RustFS.                                                                                         |
 | `seam-firebase` | Firestore documents and Firebase Auth users.                                                                                                  |
 | `seam-redis`    | Namespaced Redis and Valkey string keys with exact expiry. [Example](./examples/redis-cache.mjs).                                             |
 
