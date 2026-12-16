@@ -29,6 +29,8 @@ jobs:
       SEAM_EXEC: pnpm exec
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # Inspect the measurement scripts at old baseline commits.
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 12.29.0
@@ -50,12 +52,19 @@ jobs:
           for f in "${list[@]}"; do
             [[ "$f" =~ ^packages/core/src/[A-Za-z0-9_-]+\.ts$ && -f "$f" ]] || { echo "not a core source file: $f"; exit 1; }
           done
-          [ ${#list[@]} -eq 0 ] && list=(packages/core/src/*.ts)
+          scope=partial
+          reports=mutation-reports-partial
+          if [ ${#list[@]} -eq 0 ]; then
+            list=(packages/core/src/*.ts)
+            scope=full
+            reports=mutation-reports
+          fi
           files="${list[*]}"
-          echo "FILES=$files" >> "$GITHUB_ENV"
+          printf '%s\n' "FILES=$files" "MUTATION_SCOPE=$scope" "MUTATION_REPORTS=$reports" >> "$GITHUB_ENV"
           jq -n --arg commit "$GITHUB_SHA" --arg files "$files" --arg started "$(date -u +%FT%TZ)" \
+            --arg scope "$scope" \
             --slurpfile config stryker.config.json \
-            '{commit: $commit, files: ($files | split(" ") | map(select(. != ""))), started: $started, config: $config[0]}' \
+            '{commit: $commit, files: ($files | split(" ") | map(select(. != ""))), started: $started, scope: $scope, config: $config[0]}' \
             > reports/mutation/meta.json
       - name: Run StrykerJS, one file at a time
         id: run
@@ -63,11 +72,28 @@ jobs:
         run: scripts/mutation.sh $FILES | tee reports/mutation/summary.txt
         continue-on-error: true
       - name: Fetch the previous run's reports
+        if: env.MUTATION_SCOPE == 'full'
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          previous=$(gh run list --workflow mutation.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
-          if [ -n "$previous" ]; then gh run download "$previous" --name mutation-reports --dir previous || true; fi
+          if ! candidates=$(gh api --method GET --paginate \
+            "repos/$GITHUB_REPOSITORY/actions/workflows/mutation.yml/runs" \
+            -f branch=main -f status=success -f per_page=100 \
+            -f "created=>=$(date -u -d '90 days ago' +%FT%TZ)" --jq '.workflow_runs[].id'); then
+            echo 'Could not list previous successful runs.'
+            exit 0
+          fi
+          for id in $candidates; do
+            candidate=$(mktemp -d)
+            if gh run download "$id" --name mutation-reports --dir "$candidate" &&
+              node scripts/mutation-compare.mjs --compatible "$candidate" reports/mutation; then
+              mv "$candidate" previous
+              echo "Mutation baseline: $id"
+              break
+            fi
+            rm -rf -- "$candidate"
+          done
       - name: Compare with the previous run
         shell: bash
         run: node scripts/mutation-compare.mjs previous reports/mutation | tee reports/mutation/comparison.md >> "$GITHUB_STEP_SUMMARY"
@@ -75,7 +101,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: mutation-reports
+          name: ${{ env.MUTATION_REPORTS }}
           path: reports/mutation/
           retention-days: 90
       - name: Fail when a run failed or a report is missing
