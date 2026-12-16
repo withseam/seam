@@ -3,7 +3,7 @@
  * Generated fields are assigned as increasing integers per resource type.
  */
 
-import type { Filter, Record_, ResourceSpec, StoreAdapter } from "./store.js"
+import type { Filter, Record_, ResourceCapabilities, ResourceSpec, StoreAdapter } from "./store.js"
 import { locate } from "./location.js"
 import { toSeamValue, valueEquals, type SeamValue } from "./values.js"
 
@@ -15,7 +15,16 @@ export interface MemoryStore extends StoreAdapter {
   all(resource: string): Record_[]
 }
 
-export function memoryStore(resources: Record<string, ResourceSpec>): MemoryStore {
+const capabilities: ResourceCapabilities = Object.freeze({ setup: true, discover: "all" })
+
+export function memoryStore(
+  schema: Record<string, Omit<ResourceSpec, "capabilities">>,
+): MemoryStore {
+  const resources = Object.freeze(
+    Object.fromEntries(
+      Object.entries(schema).map(([name, spec]) => [name, { ...spec, capabilities }]),
+    ),
+  )
   const tables = new Map<string, Record_[]>(Object.keys(resources).map((name) => [name, []]))
   const counters = new Map<string, number>()
   // Keys present per table, so a duplicate is found without scanning rows.

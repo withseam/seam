@@ -21,7 +21,7 @@ import { locate, type Located } from "./location.js"
 import type { ConstraintDef, EntryDef, Manifest, RemovalDef } from "./manifest.js"
 import type { SandboxLedger } from "./sandbox.js"
 import { isIssued, type EntryObservation, type Snapshot } from "./snapshot.js"
-import type { Record_, ResourceSpec, StoreAdapter } from "./store.js"
+import type { Filter, Record_, ResourceSpec, StoreAdapter } from "./store.js"
 import { valueKind, type Instant, type SeamObject, type SeamValue } from "./values.js"
 
 export interface PlanEnvironment {
@@ -72,11 +72,30 @@ export function typeKey(e: { store: string; resource: string }): string {
 }
 
 export function specOf(env: PlanEnvironment, e: { store: string; resource: string }): ResourceSpec {
-  const store = env.stores[e.store]
+  const store = own(env.stores, e.store)
   if (!store) throw new Error(`[seam] unknown store "${e.store}"`)
-  const spec = store.resources[e.resource]
+  const spec = own(store.resources, e.resource)
   if (!spec) throw new Error(`[seam] store "${e.store}" has no resource type "${e.resource}"`)
   return spec
+}
+
+export function requireDiscovery(
+  env: PlanEnvironment,
+  used: { store: string; resource: string },
+  filters: readonly Filter[],
+): void {
+  const { discover } = specOf(env, used).capabilities
+  const name = `${used.store}.${used.resource}`
+  if (discover === false || typeof env.stores[used.store]!.discover !== "function")
+    throw new Error(`[seam] ${name} does not support discovery`)
+  if (discover === "all") return
+  for (const filter of filters) {
+    const missing = discover.partition.filter((field) => own(filter, field) === undefined)
+    if (missing.length)
+      throw new Error(
+        `[seam] ${name}: discovery requires a concrete value for ${missing.join(", ")}`,
+      )
+  }
 }
 
 /** Own-property read: an inherited property never stands in for a missing one. */
@@ -113,6 +132,22 @@ export function bind(env: PlanEnvironment, manifest: Manifest): void {
       throw new Error(
         `[seam] ${used.store}.${used.resource} declares no key fields; Seam needs them to locate resources`,
       )
+    }
+    const capability = spec.capabilities?.discover
+    if (
+      typeof spec.capabilities?.setup !== "boolean" ||
+      (capability !== "all" &&
+        capability !== false &&
+        (!Array.isArray(capability?.partition) ||
+          capability.partition.length === 0 ||
+          !Array.from(capability.partition).every(
+            (field) =>
+              typeof field === "string" &&
+              spec.key.includes(field) &&
+              !spec.secrets?.includes(field),
+          )))
+    ) {
+      throw new Error(`[seam] ${used.store}.${used.resource} has invalid resource capabilities`)
     }
     if (spec.kind === "event" && !spec.occurredAt) {
       throw new Error(

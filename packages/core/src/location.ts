@@ -49,7 +49,7 @@ export interface Located {
 export function locate(
   store: string,
   resource: string,
-  spec: ResourceSpec,
+  spec: Pick<ResourceSpec, "key">,
   record: Record_,
 ): Located {
   if (spec.key.length === 0) throw new Error(`[seam] ${store}.${resource} declares no key fields`)

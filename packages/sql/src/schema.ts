@@ -43,6 +43,7 @@ export function resourceSpec(table: SqlTable): ResourceSpec {
     table.columns.filter((c) => c.precision).map((c) => [c.name, c.precision!]),
   )
   return {
+    capabilities: { setup: true, discover: "all" },
     key: [...table.primaryKey],
     generated: table.columns.filter((c) => c.generated).map((c) => c.name),
     precision,

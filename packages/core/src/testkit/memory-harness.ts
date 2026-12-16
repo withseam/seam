@@ -3,7 +3,7 @@ import type { ResourceSpec } from "../store.js"
 import { KIT_RESOURCES, type ConformanceHarness } from "./conformance.js"
 
 /** The kit's resource types, as a store declares them. */
-export const KIT_RESOURCE_SPEC: ResourceSpec = {
+export const KIT_RESOURCE_SPEC: Omit<ResourceSpec, "capabilities"> = {
   key: ["id"],
   generated: ["id"],
   fields: {

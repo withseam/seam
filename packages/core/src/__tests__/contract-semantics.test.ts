@@ -183,7 +183,7 @@ describe("locations are canonical (ADR 0010 §5)", () => {
   /** A store whose discovery returns exactly the given records. */
   const fixed = (records: Record_[], key = ["id"]): StoreAdapter => ({
     target: async () => ({ kind: "memory" as const }),
-    resources: { rows: { key } },
+    resources: { rows: { key, capabilities: { setup: true, discover: "all" } } },
     discover: async () => records,
     materialize: async (_r, v) => v,
   })

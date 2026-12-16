@@ -125,7 +125,11 @@ export function fromFirestore(value: Value, path: string): SeamValue {
   )
 }
 
-const DOCUMENT: ResourceSpec = { key: ["id"], generated: ["id"] }
+const DOCUMENT: ResourceSpec = {
+  capabilities: { setup: true, discover: "all" },
+  key: ["id"],
+  generated: ["id"],
+}
 
 /** Project and database ids go into request paths and the guard's names, so they must be plain ids. */
 function checkId(value: string, what: string): string {

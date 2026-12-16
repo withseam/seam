@@ -9,7 +9,15 @@ import type { SeamValue } from "./values.js"
 
 export type Record_ = Readonly<Record<string, SeamValue>>
 
+/** The writes and exhaustive reads a resource supports. */
+export interface ResourceCapabilities {
+  readonly setup: boolean
+  /** A partitioned resource needs concrete equalities on these key fields in every filter. */
+  readonly discover: "all" | false | { readonly partition: readonly string[] }
+}
+
 export interface ResourceSpec {
+  readonly capabilities: ResourceCapabilities
   /** Fields that identify a resource. Its location is their values. */
   readonly key: readonly string[]
   /** Fields the store assigns when the manifest marks them `generated()`. */
