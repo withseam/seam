@@ -1,19 +1,21 @@
-# SQLite getting started
+# SQLite without Docker
 
-This example creates an invoice fixture in an in-memory SQLite database.
-The application marks the invoice paid, then Seam verifies the payment
-against a child manifest.
+[`invoice.mjs`](invoice.mjs) creates a draft invoice fixture in an in-memory
+SQLite database, reads its generated ID, and checks that the application
+marked that invoice paid. The application and Seam share one connection.
 
-From the repository root, with Node 22.13 or later in the Node 22 line or
-Node 24:
+Use Node 22.13 or newer. Follow the [local tarball quickstart](../../docs/packages.md#run-the-quickstarts)
+to build and run it today. Once the beta is published, you can copy
+`invoice.mjs` into a project and install from npm:
 
 ```sh
-vp install
-vp run test packages/sql/src/__tests__/sqlite-getting-started.integration.test.ts
+npm install -D @withseam/core@0.2.0-beta.0 @withseam/sql@0.2.0-beta.0
+node invoice.mjs
+node invoice.mjs --wrong
 ```
 
-The example reuses one SQLite connection for the application and Seam.
-`createSeam` allows this in-memory connection by default.
+The first run prints `Invoice 1 verified.` The second exits with a
+`VerificationError` at `invoice.status`.
 
-See the [runnable test](../../packages/sql/src/__tests__/sqlite-getting-started.integration.test.ts)
-and the [SQLite adapter guarantees](../../docs/adapters.md#sqlite).
+See the [SQLite adapter guarantees](../../docs/adapters.md#sqlite) for
+supported schemas and file databases.

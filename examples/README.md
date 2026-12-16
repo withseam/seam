@@ -1,14 +1,15 @@
 # Runnable Seam examples
 
 Start with [the local tarball instructions](../docs/packages.md). Each example
-uses the same Manifest for fixture setup and verification.
+uses the same manifest for fixture setup and verification.
 
 | Start with | Example |
 | --- | --- |
-| No database | [Memory shipment](getting-started.mjs) |
+| No database | [Memory shipment quickstart](../docs/packages.md#run-the-quickstarts) |
 | SQL without Docker | [SQLite invoice](sqlite/README.md) |
 | MySQL with Drizzle | [Typed MySQL table](../scripts/package-smoke/mysql.ts) |
 | PostgreSQL without an ORM | [SQL introspection](../scripts/package-smoke/postgres.ts) |
+| PostgreSQL with Drizzle | [Bind an application schema](../docs/recipes.md#reuse-a-drizzle-schema) |
 | Prisma | [Generate schema types for MySQL or PostgreSQL](../packages/prisma/README.md) |
 | Redis or Valkey | [Cache entry and its expiration](redis-cache.mjs) |
 | S3-compatible object storage | [Upload a receipt against RustFS](../packages/s3/README.md) |

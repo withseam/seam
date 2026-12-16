@@ -34,8 +34,7 @@ const signedUp = defineManifest("signedUp", (m) =>
 
 try {
   await seam.setup(signedUp)
-  const result = await seam.verify(signedUp)
-  if (!result.passed) throw new Error("The user fixture is missing or incorrect")
+  await seam.assert(signedUp)
 } finally {
   await dialect.close()
 }

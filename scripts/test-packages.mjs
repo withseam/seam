@@ -69,9 +69,16 @@ function checkConsumer(name, packages, peers = [], database = undefined, { tools
     assert.deepEqual(installed.sort(), packages.map((pkg) => `node_modules/${pkg}`).sort())
   }
 
-  if (name === "core") {
-    copyFileSync(join(root, "examples/getting-started.mjs"), join(cwd, "getting-started.mjs"))
-    execFileSync(process.execPath, ["getting-started.mjs"], { cwd, stdio: "inherit" })
+  if (name === "core" || name === "sqlite") {
+    const example = name === "core" ? "getting-started.mjs" : "sqlite/invoice.mjs"
+    const field = name === "core" ? /shipment\.status:/ : /invoice\.status:/
+    const script = join(cwd, "quickstart.mjs")
+    copyFileSync(join(root, "examples", example), script)
+    execFileSync(process.execPath, [script], { cwd, stdio: "inherit" })
+    const wrong = spawnSync(process.execPath, [script, "--wrong"], { cwd, encoding: "utf8" })
+    assert.equal(wrong.status, 1)
+    assert.match(wrong.stderr, /VerificationError:/)
+    assert.match(wrong.stderr, field)
   }
   if (name === "redis" && database) {
     copyFileSync(join(root, "examples/redis-cache.mjs"), join(cwd, "redis-cache.mjs"))

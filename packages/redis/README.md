@@ -7,14 +7,14 @@ Valkey). CI runs against Valkey 8.1.6.
 ## Run the example
 
 In a clean project, install the local `@withseam/core` and `@withseam/redis` tarballs
-together. The example also uses `@redis/client` to play the application.
+together using the [local build guide](https://github.com/withseam/seam/blob/main/docs/packages.md). The example also uses `@redis/client` to play the application.
 
 ```sh
-npm install ./packages/withseam-core-0.2.0-beta.0.tgz ./packages/withseam-redis-0.2.0-beta.0.tgz @redis/client@^5.12.5
+npm install ./packages/withseam-core-*.tgz ./packages/withseam-redis-*.tgz @redis/client@^5.12.5
 SEAM_TEST_REDIS_URL=redis://127.0.0.1:6379 node redis-cache.mjs
 ```
 
-Copy [`examples/redis-cache.mjs`](../../examples/redis-cache.mjs) into the
+Copy [`examples/redis-cache.mjs`](https://github.com/withseam/seam/blob/main/examples/redis-cache.mjs) into the
 project before running it. It creates a session fixture in a fresh test
 namespace and verifies the application's update to its value.
 
