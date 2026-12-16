@@ -10,7 +10,7 @@ In a clean project, install the local `@withseam/core` and `@withseam/redis` tar
 together. The example also uses `@redis/client` to play the application.
 
 ```sh
-npm install ./packages/withseam-core-0.0.0.tgz ./packages/withseam-redis-0.0.0.tgz @redis/client@^5.12.5
+npm install ./packages/withseam-core-0.2.0-beta.0.tgz ./packages/withseam-redis-0.2.0-beta.0.tgz @redis/client@^5.12.5
 SEAM_TEST_REDIS_URL=redis://127.0.0.1:6379 node redis-cache.mjs
 ```
 
