@@ -82,10 +82,8 @@ export function sqlStore({ dialect, tables }: SqlStoreOptions): SqlStore {
         clauses.push(terms.join(" AND "))
       }
       const where = scan ? "" : ` WHERE ${clauses.map((c) => `(${c})`).join(" OR ")}`
-      const rows = await dialect.query(
-        `SELECT * FROM ${dialect.quote(table.name)}${where}`,
-        scan ? [] : params,
-      )
+      const select = dialect.select?.(table) ?? `SELECT * FROM ${dialect.quote(table.name)}`
+      const rows = await dialect.query(`${select}${where}`, scan ? [] : params)
       return rows.map((row) => read(table, row))
     },
   }
