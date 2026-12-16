@@ -7,7 +7,7 @@
 import { solveAssignment, type AssignmentProblem } from "./assignment.js"
 import { ArrayExpr, Expr, GeneratedExpr, Literal, ObjectExpr, RuleExpr } from "./expr.js"
 import { evaluateMembership, type RuleContext } from "./rules.js"
-import type { Filter, Record_, ResourceSpec } from "./store.js"
+import type { Filter, StoreRecord, ResourceSpec } from "./store.js"
 import { formatValue, valueEquals, valueKind, type SeamObject, type SeamValue } from "./values.js"
 
 /** Why `actual` does not satisfy `expr`; empty when it does. */
@@ -58,7 +58,7 @@ export function mismatches(
 export function satisfies(
   spec: ResourceSpec,
   fields: ReadonlyMap<string, Expr>,
-  record: Record_,
+  record: StoreRecord,
   path: string,
   context: (field: string) => RuleContext,
 ): string[] {

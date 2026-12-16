@@ -7,7 +7,7 @@
 import {
   Instant,
   type Filter,
-  type Record_,
+  type StoreRecord,
   type ResourceSpec,
   type SeamValue,
   type StoreAdapter,
@@ -102,7 +102,7 @@ export function firebaseAuthStore(options: FirebaseAuthOptions): FirebaseAuthSto
       )
     return (await response.json()) as T
   }
-  const read = (user: UserInfo): Record_ =>
+  const read = (user: UserInfo): StoreRecord =>
     Object.freeze({
       uid: user.localId,
       email: user.email ?? null,

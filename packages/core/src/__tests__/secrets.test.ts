@@ -41,6 +41,31 @@ const manifest = (password: string) =>
   )
 
 describe("secret fields are written by setup, checked by the store, never observed", () => {
+  test("a secret cannot be a key, since the snapshot records locations", async () => {
+    const db = memoryStore({ users: { key: ["password"], secrets: ["password"] } })
+    const seam = createSeam({ stores: { db: { ...db, checkSecret: async () => true } } })
+    const state = defineManifest("s", (s) =>
+      s.entry("u", resource("db", "users"), { name: "Kim", password: "private" }),
+    )
+    await expect(seam.setup(state)).rejects.toThrow(/secret field.*key/)
+    expect(db.all("users")).toEqual([])
+  })
+
+  test("a secret cannot supply a reference even if the adapter returns it", async () => {
+    const db = memoryStore({
+      users: { key: ["id"], secrets: ["password"] },
+      notes: { key: ["id"] },
+    })
+    db.insert("users", { id: 1, password: "private" })
+    db.insert("notes", { id: 2, text: "private" })
+    const seam = createSeam({ stores: { db: { ...db, checkSecret: async () => true } } })
+    const state = defineManifest("s", (s) => {
+      const user = s.entry("u", resource("db", "users"), { id: 1 })
+      s.entry("n", resource("db", "notes"), { id: 2, text: expr.ref(user, "password") })
+    })
+    await expect(seam.verify(state)).rejects.toThrow(/cannot reference the secret field/)
+  })
+
   test("round trip, without the secret in any observation", async () => {
     const { store } = withSecrets()
     const seam = createSeam({ stores: { db: store } })

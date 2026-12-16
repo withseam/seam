@@ -12,11 +12,11 @@ identity; the core does all of that, the same way for every store
 interface StoreAdapter {
   readonly resources: Record<string, ResourceSpec>
   target(): Promise<StoreTarget>
-  materialize(resource: string, values: Record_): Promise<Record_>
-  discover(resource: string, filters: readonly Filter[]): Promise<Record_[]>
+  materialize(resource: string, values: StoreRecord): Promise<StoreRecord>
+  discover(resource: string, filters: readonly Filter[]): Promise<StoreRecord[]>
   checkSecret?(
     resource: string,
-    location: Record_,
+    location: StoreRecord,
     field: string,
     value: SeamValue,
   ): Promise<boolean>

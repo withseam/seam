@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest"
-import type { Record_, SeamValue, StoreAdapter } from "seam-core"
+import type { StoreRecord, SeamValue, StoreAdapter } from "seam-core"
 import { KIT_RESOURCES, conformanceSuite, type ConformanceHarness } from "seam-core/testkit"
 import type { Dialect } from "../dialect.js"
 import { sqlStore } from "../store.js"
@@ -22,7 +22,7 @@ for (const database of databases) {
     verb: "insert" | "update" | "delete",
     resource: string,
     values: Record<string, SeamValue>,
-    where: Record_ = {},
+    where: StoreRecord = {},
   ) => {
     const { dialect } = connected()
     const table = (await dialect.introspect([resource]))[0]!

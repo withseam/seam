@@ -8,7 +8,7 @@ import {
   Bytes,
   Instant,
   type Filter,
-  type Record_,
+  type StoreRecord,
   type ResourceSpec,
   type SeamValue,
   type StoreAdapter,
@@ -80,7 +80,7 @@ export function gcsStore(options: GcsOptions): StoreAdapter {
   }
   const objectPath = (bucket: string, name: string) =>
     `/storage/v1/b/${encodeURIComponent(bucket)}/o/${encodeURIComponent(name)}`
-  const read = async (object: GcsObject): Promise<Record_> => {
+  const read = async (object: GcsObject): Promise<StoreRecord> => {
     // A download of such an object is transcoded (decompressed), so the bytes
     // read are not the bytes stored: refused rather than compared.
     if (object.contentEncoding) {

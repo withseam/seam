@@ -587,6 +587,9 @@ type EntryObservation =
   bound in the `before` snapshot is a pin.
 - Snapshots are immutable values. Secret fields never become observations,
   whatever a store returns.
+- `snapshot.get(entry, field)` reads a typed observation through the exact
+  declaration handle. It distinguishes observed values (including `null`),
+  unobserved fields, ambiguous identity, absent entries and secret fields.
 - `VerifyResult.coverage` (ADR 0015) states what a run checked: identities
   common to every solution, pins, how each field was checked, scopes,
   removals and the resource types read. It is derived from the decision, holds
@@ -636,6 +639,7 @@ interface StoreAdapter {
   - Verification asks the adapter (`checkSecret`). Firebase Auth answers by
     signing in.
   - They never appear in observations.
+  - A secret cannot supply a key or a reference. Both would turn it into observable data.
   - Only a literal can be written to one.
   - A store that declares one without `checkSecret` is refused when the manifest
     is bound.
