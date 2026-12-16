@@ -12,7 +12,11 @@ identity; the core does all of that, the same way for every store
 interface StoreAdapter {
   readonly resources: Record<string, ResourceSpec>
   target(): Promise<StoreTarget>
-  materialize(resource: string, values: StoreRecord): Promise<StoreRecord>
+  materialize(
+    resource: string,
+    values: StoreRecord,
+    recordOwnership?: (token: object) => void,
+  ): Promise<StoreRecord>
   discover(resource: string, filters: readonly Filter[]): Promise<StoreRecord[]>
   checkSecret?(
     resource: string,
@@ -20,6 +24,7 @@ interface StoreAdapter {
     field: string,
     value: SeamValue,
   ): Promise<boolean>
+  cleanup?(resource: string, token: object): Promise<OwnedCleanupOutcome>
 }
 ```
 
@@ -73,6 +78,23 @@ Write one resource and return it **as stored**, generated fields included.
 Setup compares every value it wrote with what you return. If the store keeps
 a different value, setup fails, so return the truth rather than the input.
 
+### `cleanup`
+
+Declare `capabilities.cleanup: true` for persistent resources that can atomically
+delete a setup-owned insertion without side effects on other resources.
+Call the optional `recordOwnership` callback once after a proven creation,
+before any later lookup or conversion can fail. The token belongs to this
+adapter and identifies a particular insertion, even if another resource
+later exists at the same location. Adapters that overwrite existing data or
+only know the key omit the capability.
+
+Implement `cleanup(resource, token)` with an atomic ownership precondition.
+Return `"deleted"` after deleting the original insertion, `"gone"` after
+proving that it is absent, or `"not-owned"` when ownership cannot be proved.
+An I/O failure rejects and can be retried. A wrapper that declares cleanup
+forwards both the ownership callback and the conditional operation. See
+[ADR 0020](./adr/0020-setup-owned-cleanup.md).
+
 ### `discover`
 
 Return the resources that match **at least** one filter. A filter is a
@@ -118,6 +140,7 @@ checks the guarantees of DESIGN.md §3 with generated manifests:
 - injectivity, no guessing
 - complete scopes
 - sandbox isolation
+- fixture cleanup and preservation of application data for resources declaring cleanup
 
 ```ts
 import { describe, test } from "vitest"
@@ -201,7 +224,7 @@ there:
 | `complete` / `absent`           | yes                                              | yes                                                                                                                     | yes (window)                         | yes, within a bucket                                    | yes                                                                          | yes                                                            |
 | Removal checks                  | yes                                              | yes                                                                                                                     | no (events cannot be removed)        | yes                                                     | yes                                                                          | yes                                                            |
 | Event window                    | when declared as event                           | no events                                                                                                               | yes                                  | no events                                               | no events                                                                    | no events                                                      |
-| Cleanup                         | no (the core has no cleanup capability yet, #45) | no                                                                                                                      | `clear()` helper for tests           | no                                                      | test helper                                                                  | `clear()` helper for tests                                     |
+| Setup cleanup                   | owned persistent resources with insertion tokens | unsupported                                                                                                             | unsupported                          | unsupported                                             | unsupported                                                                  | unsupported                                                    |
 | Target names (connection guard) | in-process, always allowed                       | the database the server reports                                                                                         | none: allow explicitly               | the configured `buckets`; others refused                | `projects/<id>/databases/<db>`                                               | `projects/<id>`                                                |
 | Kinds                           | persistent, event                                | persistent                                                                                                              | event (`created`)                    | persistent                                              | persistent                                                                   | persistent                                                     |
 | Unfiltered scan                 | yes                                              | yes                                                                                                                     | always lists everything              | needs a bucket                                          | full listing                                                                 | always lists everything                                        |

@@ -9,11 +9,13 @@ import type { SeamValue } from "./values.js"
 
 export type StoreRecord = Readonly<Record<string, SeamValue>>
 
-/** The writes and exhaustive reads a resource supports. */
+/** The operations a resource supports. */
 export interface ResourceCapabilities {
   readonly setup: boolean
   /** A partitioned resource needs concrete equalities on these key fields in every filter. */
   readonly discover: "all" | false | { readonly partition: readonly string[] }
+  /** Can conditionally delete a setup-owned insertion using its private token. */
+  readonly cleanup?: true
 }
 
 export interface ResourceSpec {
@@ -73,12 +75,30 @@ export type StoreTarget =
       readonly names: readonly string[]
     }
 
+export type OwnedCleanupOutcome = "deleted" | "gone" | "not-owned"
+
 export interface StoreAdapter {
   readonly resources: Readonly<Record<string, ResourceSpec>>
   /** What the adapter is connected to, for the sandbox's connection guard. */
   target(): Promise<StoreTarget>
-  /** Writes a resource and returns it as stored, generated fields included. */
-  materialize(resource: string, values: StoreRecord): Promise<StoreRecord>
+  /**
+   * Writes a resource and returns it as stored, generated fields included.
+   * For a resource that supports cleanup, invoke `recordOwnership` once with
+   * the opaque token of the newly created resource, before any later work
+   * that could fail. Never report a matched, replaced or existing resource.
+   */
+  materialize(
+    resource: string,
+    values: StoreRecord,
+    recordOwnership?: (token: object) => void,
+  ): Promise<StoreRecord>
+  /**
+   * Conditionally deletes the original insertion identified by this token,
+   * without affecting other resources. Checking ownership and deleting must
+   * be one atomic operation. `gone` proves the original insertion is absent;
+   * `not-owned` leaves it unresolved. I/O failures reject.
+   */
+  cleanup?(resource: string, token: object): Promise<OwnedCleanupOutcome>
   /**
    * The resources of the type that match at least one filter. An adapter may
    * return more (a filter it cannot push down, such as equality on a JSON

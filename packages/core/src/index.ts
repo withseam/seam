@@ -43,6 +43,7 @@ export type {
   FieldSpec,
   FieldType,
   Filter,
+  OwnedCleanupOutcome,
   StoreRecord,
   ResourceCapabilities,
   ResourceSpec,
@@ -58,6 +59,7 @@ export {
   type TargetPattern,
 } from "./sandbox.js"
 export { createSeam, type Seam, type SeamOptions } from "./seam.js"
+export type { CleanupItem, CleanupResult } from "./cleanup.js"
 export { SetupError, type VerifyOptions, type VerifyResult } from "./engine.js"
 export type { Coverage, EntryCoverage, FieldCoverage, ScopeCoverage } from "./coverage.js"
 

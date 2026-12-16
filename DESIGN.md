@@ -496,6 +496,16 @@ is an error. It is never silently omitted.
    Setup and verification therefore cannot disagree about what a manifest
    means.
 
+**Cleanup** (ADR 0020). `seam.cleanup(fixture)` or `seam.cleanup(error)` uses
+the original setup snapshot or `SetupError` on its sandbox. It deletes
+only setup-owned insertions that the adapter can prove atomically. It works
+in reverse order of the manifest's references and retains an entry when a
+dependent write cannot be resolved. Adapters enforce constraints outside
+the manifest. The result covers every attempted write, so unsupported
+resources and uncertain writes remain visible. Repeating cleanup retries
+unresolved operations without repeating successful deletions. There is no
+shared transaction across stores.
+
 **Verification**:
 
 - The **new layers** are every layer after the `before` snapshot's manifest,
@@ -578,9 +588,10 @@ type EntryObservation =
   the absence of an observation, distinct from a literal `null`.
 - Setup's snapshot binds every entry at the location setup wrote, with
   provenance `materialized`; later runs recognise setup-created events by it.
-  When setup fails, `SetupError.materialized` is a plain write receipt for
-  cleanup, not a snapshot: on its own check, and when a store throws during a
-  write (the store's error is the `cause`).
+  When setup fails after a write attempt, `SetupError.materialized` describes
+  the observed writes for diagnosis. Cleanup takes the original error and
+  uses its private ownership receipt. Only a satisfied snapshot serves as
+  `before`.
 - A carried event keeps its earlier observation and `run`. The run's report
   lists it as carried.
 - An entry bound in a later run is not bound retroactively: only an identity
@@ -604,9 +615,19 @@ The core talks to stores only through this protocol (ADR 0006):
 interface StoreAdapter {
   readonly resources: Readonly<Record<string, ResourceSpec>>
   target(): Promise<StoreTarget>
-  materialize(resource: string, values: Record_): Promise<Record_>
+  materialize(
+    resource: string,
+    values: Record_,
+    recordOwnership?: (token: object) => void,
+  ): Promise<Record_>
   discover(resource: string, filters: readonly Filter[]): Promise<Record_[]>
-  checkSecret?(resource: string, location: Record_, field: string, value: SeamValue): Promise<boolean>
+  checkSecret?(
+    resource: string,
+    location: Record_,
+    field: string,
+    value: SeamValue,
+  ): Promise<boolean>
+  cleanup?(resource: string, token: object): Promise<OwnedCleanupOutcome>
 }
 ```
 
@@ -648,6 +669,10 @@ interface StoreAdapter {
   reads within a named key partition, or unavailable discovery. The same
   exhaustive contract underlies identity, completeness and absence. Setup
   checks support before writing, and verification checks each discovery request.
+- **Cleanup** (ADR 0020). `capabilities.cleanup: true` authorizes calls to an
+  implemented `cleanup` method for a persistent resource. The adapter reports
+  ownership when it creates the insertion and uses that token for an atomic,
+  conditional deletion. A key or record supplied by discovery is insufficient.
 - **Values in, values out.** Adapters receive `SeamValue`s and return
   `SeamValue`s. Pushed-down predicates are plain equalities on concrete values;
   everything else (rules, references, scopes) is evaluated by the core.
