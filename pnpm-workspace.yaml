@@ -1,3 +1,7 @@
 packages:
   - "packages/*"
   - "examples/*"
+
+# Nuxt uses esbuild's platform package. Its install script is unnecessary.
+allowBuilds:
+  esbuild@0.28.2: false

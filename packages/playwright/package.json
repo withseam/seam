@@ -6,7 +6,9 @@
   "license": "MIT",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./runtime": "./src/runtime.ts",
+    "./runtime-bridge": "./src/runtime-bridge.ts"
   },
   "dependencies": {
     "seam-core": "workspace:*"

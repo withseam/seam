@@ -1,0 +1,15 @@
+{
+  "name": "seam-example-runtime-nuxt",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "nuxt generate"
+  },
+  "devDependencies": {
+    "nuxt": "4.7.1",
+    "playwright": "1.66.0",
+    "seam-core": "workspace:*",
+    "seam-playwright": "workspace:*",
+    "vue": "3.5.47"
+  }
+}
