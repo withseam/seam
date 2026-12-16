@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test } from "vitest"
 import { Bytes, Instant, createSeam, defineManifest, expr, resource, type Seam } from "seam-core"
+import { resourceConformanceSuite } from "seam-core/testkit"
 
 // Firebase "demo-" projects exist only in the emulator; allowed explicitly (ADR 0017).
 const emulatorProjects = [{ names: /^projects\/demo-[a-z0-9-]+(\/databases\/\(default\))?$/ }]
@@ -34,6 +35,61 @@ describe.skipIf(!firestoreUrl || !authUrl)("Firestore and Firebase Auth adapters
     await auth.clear()
     seam = createSeam({ stores: { docs, auth }, targets: emulatorProjects })
   })
+
+  const post = async (url: string, body: unknown) => {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: "Bearer owner" },
+      body: JSON.stringify(body),
+    })
+    expect(response.ok).toBe(true)
+  }
+
+  resourceConformanceSuite(
+    "Firestore documents",
+    {
+      store: () => docs,
+      resource: "profiles",
+      targets: emulatorProjects,
+      where: { plan: "free" },
+      fixture: { plan: "free", displayName: "Expected" },
+      changed: { displayName: "Changed" },
+      extra: { displayName: "Extra" },
+      async insert({ plan, displayName }) {
+        await post(
+          `${firestoreUrl}/v1/projects/${projectId}/databases/(default)/documents/profiles`,
+          {
+            fields: { plan: { stringValue: plan }, displayName: { stringValue: displayName } },
+          },
+        )
+      },
+    },
+    { describe, test },
+  )
+
+  resourceConformanceSuite(
+    "Firebase Auth users",
+    {
+      store: () => auth,
+      resource: "users",
+      targets: emulatorProjects,
+      where: {},
+      fixture: {
+        email: "conformance@example.test",
+        displayName: "Expected",
+        password: "conformance password",
+      },
+      changed: { displayName: "Changed" },
+      extra: { email: "extra@example.test" },
+      async insert(values) {
+        await post(
+          `${authUrl}/identitytoolkit.googleapis.com/v1/projects/${projectId}/accounts`,
+          values,
+        )
+      },
+    },
+    { describe, test },
+  )
 
   const registered = defineManifest("registered", (s) => {
     const user = s.entry("user", users, {

@@ -137,6 +137,35 @@ with:
 It also implements `reset`, `insert`, `update` and `remove` to play the
 application. See `packages/sql/src/__tests__/conformance.integration.test.ts`.
 
+For a resource with a different shape, use `resourceConformanceSuite`.
+It checks setup and observations, detects a changed value, and checks
+absence and exact completeness before and after writes to the backing store.
+For events, the suite uses a time window and checks that application
+verification excludes events created during setup.
+
+```ts
+import { describe, test } from "vitest"
+import { resourceConformanceSuite } from "seam-core/testkit"
+
+resourceConformanceSuite(
+  "my object store",
+  {
+    store: () => adapter,
+    resource: "objects",
+    where: { bucket: "seam-test" },
+    fixture: { bucket: "seam-test", name: "sample", contents: "hello" },
+    changed: { contents: "changed" },
+    extra: { name: "extra" },
+    insert: writeObjectDirectly,
+  },
+  { describe, test },
+)
+```
+
+Use a test runner hook to start each case with an empty scope, and write
+through the backing service in `insert`. The suite exercises generated
+fields declared by the adapter when the fixture leaves them out.
+
 Integration tests must skip only when their service is not configured.
 Under `SEAM_REQUIRE_INTEGRATION=1`, which CI sets, they must fail instead.
 
@@ -182,8 +211,9 @@ there:
 | Generated keys                  | counter                                          | identity / `RETURNING`; MySQL: one auto-increment key, otherwise refused                                                | id, messageId, created               | contentType, metadata, size, generation, created        | id                                                                           | uid, emailVerified, disabled, createdAt                        |
 | Refused                         | —                                                | unsupported column types, tables without a primary key, single-precision float keys, a column named `__proto__` (MySQL) | —                                    | objects with `Content-Encoding`; reads without a bucket | a field named `id`; references and geo points                                | fields beyond the listed ones; a disabled user's password      |
 
-The conformance kit runs on memory, MySQL and PostgreSQL. The other adapters
-have their own integration tests. The gaps are tracked in #34 and #45.
+The generated conformance suite runs on memory, MySQL and PostgreSQL. The
+single-resource suite runs against GCS, Firestore, Firebase Auth and MailPit
+emulators in CI. Each adapter also runs store-specific integration tests.
 
 Firebase Auth refuses a listing that reaches `listingCap`. Configure an
 integer from 1 to 500 (the default). The service may report only the capped
