@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest"
-import { Bytes } from "seam-core"
+import { Bytes } from "@withseam/core"
 import { gcsStore } from "../index.js"
 
 describe("GCS reads", () => {

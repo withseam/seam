@@ -8,8 +8,8 @@ import {
   resource,
   type Seam,
   type StoreAdapter,
-} from "seam-core"
-import { resourceConformanceSuite } from "seam-core/testkit"
+} from "@withseam/core"
+import { resourceConformanceSuite } from "@withseam/core/testkit"
 import { gcsStore } from "../index.js"
 
 const url = process.env.SEAM_TEST_GCS_URL

@@ -10,8 +10,8 @@ import {
   rule,
   testTargets,
   type Seam,
-} from "seam-core"
-import { resourceConformanceSuite } from "seam-core/testkit"
+} from "@withseam/core"
+import { resourceConformanceSuite } from "@withseam/core/testkit"
 import { mailpitSchema, mailpitStore, type MailpitStore } from "../index.js"
 
 const url = process.env.SEAM_TEST_MAILPIT_URL

@@ -1,6 +1,6 @@
 import { defineNuxtPlugin, onNuxtReady, useState } from "#imports"
 import { nextTick } from "vue"
-import { installRuntimeBridge, type RuntimePort } from "seam-playwright/runtime-bridge"
+import { installRuntimeBridge, type RuntimePort } from "@withseam/playwright/runtime-bridge"
 import { proposalStatusKey, type ProposalStatus } from "../app/editor"
 
 export default defineNuxtPlugin(() => {

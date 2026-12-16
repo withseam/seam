@@ -1,7 +1,7 @@
 /**
  * The Drizzle schema adapter: Drizzle table definitions to Seam's relational
  * schema. Drizzle supplies the schema only; reads and writes go through a
- * seam-sql dialect, so the same tables work with either engine's dialect.
+ * @withseam/sql dialect, so the same tables work with either engine's dialect.
  */
 
 import { getTableColumns, getTableName, is, type Column, type Table } from "drizzle-orm"
@@ -12,7 +12,7 @@ import {
   PgTable,
   getTableConfig as pgConfig,
 } from "drizzle-orm/pg-core"
-import { fractionalPrecision, type SqlColumn, type SqlTable } from "seam-sql"
+import { fractionalPrecision, type SqlColumn, type SqlTable } from "@withseam/sql"
 
 type Engine = "mysql" | "postgres"
 
@@ -72,7 +72,7 @@ function fieldType(sqlType: string, engine: Engine): SqlColumn["type"] {
       return "localDate"
     default:
       if (/^enum/.test(base)) return "string"
-      throw new Error(`[seam-drizzle] column type "${sqlType}" is not supported yet`)
+      throw new Error(`[@withseam/drizzle] column type "${sqlType}" is not supported yet`)
   }
 }
 
@@ -128,7 +128,7 @@ export function drizzleTables(tables: readonly Table[]): SqlTable[] {
         ? "postgres"
         : (() => {
             throw new Error(
-              `[seam-drizzle] ${getTableName(table)}: only MySQL and PostgreSQL tables are supported`,
+              `[@withseam/drizzle] ${getTableName(table)}: only MySQL and PostgreSQL tables are supported`,
             )
           })()
     const columns = Object.values(getTableColumns(table))
@@ -136,7 +136,7 @@ export function drizzleTables(tables: readonly Table[]): SqlTable[] {
       engine === "mysql" ? mysqlConfig(table as MySqlTable) : pgConfig(table as PgTable)
     if (config.schema !== undefined) {
       throw new Error(
-        `[seam-drizzle] ${getTableName(table)}: tables in an explicit schema ("${config.schema}") are not supported yet`,
+        `[@withseam/drizzle] ${getTableName(table)}: tables in an explicit schema ("${config.schema}") are not supported yet`,
       )
     }
     const composite = config.primaryKeys[0]?.columns.map((c) => c.name)

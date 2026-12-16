@@ -38,11 +38,11 @@ import {
   expr,
   rule,
   testTargets,
-} from "seam-core"
-import { drizzleSchema, drizzleTables } from "seam-drizzle"
-import { mailpitSchema, mailpitStore } from "seam-mailpit"
-import { sqlStore } from "seam-sql"
-import { postgresDialect } from "seam-sql/postgres"
+} from "@withseam/core"
+import { drizzleSchema, drizzleTables } from "@withseam/drizzle"
+import { mailpitSchema, mailpitStore } from "@withseam/mailpit"
+import { sqlStore } from "@withseam/sql"
+import { postgresDialect } from "@withseam/sql/postgres"
 import * as schema from "./db/schema" // your Drizzle tables
 
 // What manifests may name: your tables and the mailbox, with their types.
@@ -170,16 +170,16 @@ See [DESIGN.md](./DESIGN.md) §12.
 
 | Package         | What it is                                                                                                                                    |
 | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `seam-core`     | Manifests, values, rules, setup and verification; a memory store; the adapter conformance kit (`seam-core/testkit`). No runtime dependencies. |
-| `seam-sql`      | Relational stores and schema introspection (`seam-sql/mysql`, `seam-sql/postgres`, `seam-sql/sqlite`).                                        |
-| `seam-drizzle`  | Typed resources and the relational schema from Drizzle tables.                                                                                |
-| `seam-prisma`   | [Prisma 7 generator](./packages/prisma/README.md) for typed resources and SQL metadata for MySQL and PostgreSQL.                               |
-| `seam-mailpit`  | MailPit messages, as event resources.                                                                                                         |
-| `seam-playwright` | [Scoped Chromium cookies and Web Storage](./examples/playwright-browser-state/README.md), plus a [test-only Runtime Bridge](./docs/adapters.md#application-runtime-state). |
-| `seam-gcs`      | Google Cloud Storage objects.                                                                                                                 |
-| `seam-s3`       | S3-compatible object storage, verified against RustFS.                                                                                         |
-| `seam-firebase` | Firestore documents and Firebase Auth users.                                                                                                  |
-| `seam-redis`    | Namespaced Redis and Valkey string keys with exact expiry. [Example](./examples/redis-cache.mjs).                                             |
+| `@withseam/core`     | Manifests, values, rules, setup and verification; a memory store; the adapter conformance kit (`@withseam/core/testkit`). No runtime dependencies. |
+| `@withseam/sql`      | Relational stores and schema introspection (`@withseam/sql/mysql`, `@withseam/sql/postgres`, `@withseam/sql/sqlite`).                                        |
+| `@withseam/drizzle`  | Typed resources and the relational schema from Drizzle tables.                                                                                |
+| `@withseam/prisma`   | [Prisma 7 generator](./packages/prisma/README.md) for typed resources and SQL metadata for MySQL and PostgreSQL.                               |
+| `@withseam/mailpit`  | MailPit messages, as event resources.                                                                                                         |
+| `@withseam/playwright` | [Scoped Chromium cookies and Web Storage](./examples/playwright-browser-state/README.md), plus a [test-only Runtime Bridge](./docs/adapters.md#application-runtime-state). |
+| `@withseam/gcs`      | Google Cloud Storage objects.                                                                                                                 |
+| `@withseam/s3`       | S3-compatible object storage, verified against RustFS.                                                                                         |
+| `@withseam/firebase` | Firestore documents and Firebase Auth users.                                                                                                  |
+| `@withseam/redis`    | Namespaced Redis and Valkey string keys with exact expiry. [Example](./examples/redis-cache.mjs).                                             |
 
 Seam is not an ORM, a test runner or an environment provisioner. It works next
 to them, and its core depends on none of them. The architecture is in
@@ -189,11 +189,11 @@ guide for writing adapters in [docs/adapters.md](./docs/adapters.md).
 ## Status
 
 Seam has not been released, and its packages are not published yet. The
-roadmap is [#19](https://github.com/yoshinoriishii/seam/issues/19).
+roadmap is [#19](https://github.com/withseam/seam/issues/19).
 
 Seam was formerly **drizzle-seam**, redesigned from first principles without
 backward compatibility. The drizzle-seam implementation is frozen on the
-[`legacy/drizzle-seam`](https://github.com/yoshinoriishii/seam/tree/legacy/drizzle-seam)
+[`legacy/drizzle-seam`](https://github.com/withseam/seam/tree/legacy/drizzle-seam)
 branch; the `drizzle-seam` npm package (0.1.x) stays published but receives no
 new versions.
 

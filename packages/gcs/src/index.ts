@@ -12,7 +12,7 @@ import {
   type ResourceSpec,
   type SeamValue,
   type StoreAdapter,
-} from "seam-core"
+} from "@withseam/core"
 
 export interface GcsOptions {
   /** e.g. https://storage.googleapis.com or http://127.0.0.1:4443 (fake-gcs-server). */
@@ -75,7 +75,7 @@ export function gcsStore(options: GcsOptions): StoreAdapter {
       headers: headers(init.headers as Record<string, string>),
     })
     if (!response.ok)
-      throw new Error(`[seam-gcs] ${init.method ?? "GET"} ${path}: HTTP ${response.status}`)
+      throw new Error(`[@withseam/gcs] ${init.method ?? "GET"} ${path}: HTTP ${response.status}`)
     return response
   }
   const objectPath = (bucket: string, name: string) =>
@@ -85,7 +85,7 @@ export function gcsStore(options: GcsOptions): StoreAdapter {
     // read are not the bytes stored: refused rather than compared.
     if (object.contentEncoding) {
       throw new Error(
-        `[seam-gcs] ${object.bucket}/${object.name} has Content-Encoding "${object.contentEncoding}", which seam-gcs does not support`,
+        `[@withseam/gcs] ${object.bucket}/${object.name} has Content-Encoding "${object.contentEncoding}", which @withseam/gcs does not support`,
       )
     }
     // Read the generation that was listed: if the object was overwritten in
@@ -125,16 +125,16 @@ export function gcsStore(options: GcsOptions): StoreAdapter {
     return all
   }
   const string = (value: SeamValue | undefined, field: string): string => {
-    if (typeof value !== "string") throw new Error(`[seam-gcs] objects.${field} must be a string`)
+    if (typeof value !== "string") throw new Error(`[@withseam/gcs] objects.${field} must be a string`)
     return value
   }
 
   if (options.buckets.length === 0)
-    throw new Error("[seam-gcs] buckets must name at least one bucket")
+    throw new Error("[@withseam/gcs] buckets must name at least one bucket")
   const buckets = new Set(options.buckets)
   const allowedBucket = (bucket: string) => {
     if (!buckets.has(bucket))
-      throw new Error(`[seam-gcs] bucket "${bucket}" is not one of this store's buckets`)
+      throw new Error(`[@withseam/gcs] bucket "${bucket}" is not one of this store's buckets`)
     return bucket
   }
 
@@ -147,11 +147,11 @@ export function gcsStore(options: GcsOptions): StoreAdapter {
       names: [...buckets],
     }),
     async materialize(resource, values) {
-      if (resource !== "objects") throw new Error(`[seam-gcs] unknown resource type "${resource}"`)
+      if (resource !== "objects") throw new Error(`[@withseam/gcs] unknown resource type "${resource}"`)
       const bucket = allowedBucket(string(values.bucket, "bucket"))
       const name = string(values.name, "name")
       if (!(values.content instanceof Bytes))
-        throw new Error("[seam-gcs] objects.content must be bytes")
+        throw new Error("[@withseam/gcs] objects.content must be bytes")
       const contentType =
         values.contentType === undefined
           ? "application/octet-stream"
@@ -168,7 +168,7 @@ export function gcsStore(options: GcsOptions): StoreAdapter {
       if (values.metadata !== undefined) {
         const metadata = values.metadata
         if (metadata === null || typeof metadata !== "object" || Array.isArray(metadata)) {
-          throw new Error("[seam-gcs] objects.metadata must be an object of strings")
+          throw new Error("[@withseam/gcs] objects.metadata must be an object of strings")
         }
         await call(objectPath(bucket, name), {
           method: "PATCH",
@@ -180,13 +180,13 @@ export function gcsStore(options: GcsOptions): StoreAdapter {
       return read(object)
     },
     async discover(resource, filters: readonly Filter[]) {
-      if (resource !== "objects") throw new Error(`[seam-gcs] unknown resource type "${resource}"`)
+      if (resource !== "objects") throw new Error(`[@withseam/gcs] unknown resource type "${resource}"`)
       // Objects are listed per bucket; every filter must name its bucket, since
       // a store has no "all buckets" scope. A name narrows to a prefix list.
       const found = new Map<string, GcsObject>()
       for (const filter of filters) {
         if (typeof filter.bucket !== "string") {
-          throw new Error("[seam-gcs] an objects entry or scope must declare its bucket")
+          throw new Error("[@withseam/gcs] an objects entry or scope must declare its bucket")
         }
         const prefix = typeof filter.name === "string" ? filter.name : undefined
         for (const object of await list(allowedBucket(filter.bucket), prefix))

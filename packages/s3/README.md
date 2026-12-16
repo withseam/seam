@@ -1,6 +1,6 @@
 # Seam S3 storage
 
-`seam-s3` connects Seam to a configured S3-compatible endpoint and a list of
+`@withseam/s3` connects Seam to a configured S3-compatible endpoint and a list of
 general-purpose buckets. The `objects` resource is keyed by `bucket` and `key`.
 It exposes content as `Bytes`, media type, lowercase user metadata, size and
 last modification time. A bucket is needed for every independent scope.
@@ -24,7 +24,7 @@ not clean up fixtures or identify ownership of a version after overwrite.
 Configure `buckets` and use test credentials. In CI, RustFS is pinned by image
 digest, and `SEAM_TEST_S3_URL` must point to that local test service.
 
-For a local example, install the `seam-core` and `seam-s3` tarballs in a new
+For a local example, install the `@withseam/core` and `@withseam/s3` tarballs in a new
 project. Create a `seam-test` bucket on the local RustFS service, then run
 [`s3.mjs`](../../examples/s3.mjs) from that project. The example writes one
 object with a unique key.

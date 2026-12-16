@@ -1,8 +1,8 @@
 # Seam for Prisma ORM 7
 
-`seam-prisma` is a Prisma ORM 7 generator for MySQL and PostgreSQL. It reads
+`@withseam/prisma` is a Prisma ORM 7 generator for MySQL and PostgreSQL. It reads
 Prisma's schema metadata at generation time and writes a TypeScript module
-for `seam-core` and `seam-sql`. Seam uses the existing SQL dialect and
+for `@withseam/core` and `@withseam/sql`. Seam uses the existing SQL dialect and
 requires no Prisma Client in the tests.
 
 Use Prisma CLI 7.10.1 with the current generator. Add it next to your
@@ -19,9 +19,9 @@ Run `vp exec prisma generate` (select `--generator seam` if you want to emit
 only the Seam schema). Import the two exports from the generated file:
 
 ```ts
-import { createSeam, defineManifest, defineStore, expr } from "seam-core"
-import { sqlStore } from "seam-sql"
-import { postgresDialect } from "seam-sql/postgres"
+import { createSeam, defineManifest, defineStore, expr } from "@withseam/core"
+import { sqlStore } from "@withseam/sql"
+import { postgresDialect } from "@withseam/sql/postgres"
 import { prismaSchema, prismaTables } from "./generated/seam/schema.js"
 
 const db = defineStore("db", prismaSchema)
@@ -56,10 +56,10 @@ The generator covers the columns Prisma exposes in its generator metadata.
 Prisma omits ignored and unsupported fields, and relation objects are not
 columns. An explicit join model can be represented using its physical
 columns. Scalar lists, explicit database namespaces, models without a
-primary key, and types unsupported by `seam-sql` are refused. Prisma ORM 8
+primary key, and types unsupported by `@withseam/sql` are refused. Prisma ORM 8
 uses a different generator interface.
 
 For a local tarball of this unpublished generator, follow the
-[package build guide](https://github.com/yoshinoriishii/seam/blob/main/docs/packages.md).
+[package build guide](https://github.com/withseam/seam/blob/main/docs/packages.md).
 Install the core, SQL and Prisma tarballs together with the driver for
 your database.

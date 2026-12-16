@@ -23,7 +23,7 @@ import {
   resource,
   resourceType,
   rule,
-} from "seam-core"
+} from "@withseam/core"
 import { drizzleSchema, drizzleTables } from "../index.js"
 
 /** The value type an expression evaluates to. */

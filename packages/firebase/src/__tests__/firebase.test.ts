@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest"
-import { createSeam, defineManifest, resource } from "seam-core"
+import { createSeam, defineManifest, resource } from "@withseam/core"
 import { firebaseAuthStore, firestoreStore } from "../index.js"
 
 describe("project and database ids", () => {

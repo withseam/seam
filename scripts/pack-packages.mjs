@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process"
+import assert from "node:assert/strict"
 import {
   chmodSync,
   copyFileSync,
@@ -12,7 +13,7 @@ import {
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
-import { join, resolve } from "node:path"
+import { basename, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 const root = fileURLToPath(new URL("../", import.meta.url))
@@ -27,6 +28,7 @@ const packages = readdirSync(join(root, "packages"), { withFileTypes: true })
   }))
 const versions = new Map(packages.map(({ manifest }) => [manifest.name, manifest.version]))
 const staging = mkdtempSync(join(tmpdir(), "seam-package-build-"))
+const archives = []
 
 try {
   execFileSync(
@@ -88,7 +90,7 @@ try {
       sideEffects: false,
       engines: manifest.engines ?? engines,
       homepage,
-      repository,
+      repository: { ...repository, directory: `packages/${directory}` },
       bugs,
       files: ["dist"],
       exports,
@@ -104,15 +106,28 @@ try {
       existsSync(packageReadme) ? packageReadme : join(root, "README.md"),
       join(dest, "README.md"),
     )
-    execFileSync(
+    const [archive] = JSON.parse(execFileSync(
       "npm",
-      ["pack", "--ignore-scripts", "--pack-destination", output, "--loglevel=error"],
+      ["pack", "--json", "--ignore-scripts", "--pack-destination", output, "--loglevel=error"],
       {
         cwd: dest,
-        stdio: "inherit",
+        encoding: "utf8",
       },
-    )
+    ))
+    assert.equal(archive.name, manifest.name)
+    assert.equal(archive.version, manifest.version)
+    assert.equal(archive.filename, basename(archive.filename))
+    archives.push({
+      name: archive.name,
+      version: archive.version,
+      directory,
+      filename: archive.filename,
+      integrity: archive.integrity,
+      size: archive.size,
+    })
+    console.log(archive.filename)
   }
+  writeFileSync(join(output, "pack-index.json"), `${JSON.stringify(archives, null, 2)}\n`)
 } finally {
   rmSync(staging, { recursive: true, force: true })
 }

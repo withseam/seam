@@ -1,5 +1,5 @@
 {
-  "name": "seam-sql",
+  "name": "@withseam/sql",
   "version": "0.0.0",
   "private": true,
   "description": "Seam store adapter for relational databases, with MySQL, PostgreSQL and SQLite dialects.",
@@ -12,7 +12,7 @@
     "./sqlite": "./src/sqlite.ts"
   },
   "dependencies": {
-    "seam-core": "workspace:*"
+    "@withseam/core": "workspace:*"
   },
   "devDependencies": {
     "fast-check": "^4.11.0"

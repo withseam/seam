@@ -12,8 +12,8 @@
     "playwright": "1.66.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "seam-core": "workspace:*",
-    "seam-playwright": "workspace:*",
+    "@withseam/core": "workspace:*",
+    "@withseam/playwright": "workspace:*",
     "vite": "8.4.2",
     "vue": "3.5.47",
     "zustand": "5.1.0"

@@ -7,11 +7,11 @@
   "author": "Yoshinori Ishii",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/yoshinoriishii/seam.git"
+    "url": "git+https://github.com/withseam/seam.git"
   },
-  "homepage": "https://github.com/yoshinoriishii/seam#readme",
+  "homepage": "https://github.com/withseam/seam#readme",
   "bugs": {
-    "url": "https://github.com/yoshinoriishii/seam/issues"
+    "url": "https://github.com/withseam/seam/issues"
   },
   "scripts": {
     "pack:packages": "node scripts/pack-packages.mjs",

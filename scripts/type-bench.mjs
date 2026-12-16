@@ -61,13 +61,13 @@ const fields = (i, ref) =>
 const refTo = (key) => (typed ? `expr.ref(${key}, "id")` : `expr.ref("${key}", "id")`)
 
 let manifest = typed
-  ? `import { defineManifest, defineStore, expr, resourceType } from "seam-core"
-import { drizzleSchema } from "seam-drizzle"
+  ? `import { defineManifest, defineStore, expr, resourceType } from "@withseam/core"
+import { drizzleSchema } from "@withseam/drizzle"
 import * as schema from "./schema.js"
 const db = defineStore("db", drizzleSchema(schema))
 const mail = defineStore("mail", { messages: resourceType<{ id: string; to: string; subject: string }, "id">() })
 `
-  : `import { defineManifest, expr } from "seam-core"
+  : `import { defineManifest, expr } from "@withseam/core"
 import * as schema from "./schema.js"
 void schema
 `

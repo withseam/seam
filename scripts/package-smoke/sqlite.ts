@@ -1,6 +1,6 @@
-import { createSeam, defineManifest, defineStore, expr, resourceType } from "seam-core"
-import { sqlStore } from "seam-sql"
-import { sqliteDialect } from "seam-sql/sqlite"
+import { createSeam, defineManifest, defineStore, expr, resourceType } from "@withseam/core"
+import { sqlStore } from "@withseam/sql"
+import { sqliteDialect } from "@withseam/sql/sqlite"
 
 export async function main() {
   const dialect = sqliteDialect()

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from "vitest"
-import { Bytes, Instant, createSeam, defineManifest, expr, resource, type Seam } from "seam-core"
-import { resourceConformanceSuite } from "seam-core/testkit"
+import { Bytes, Instant, createSeam, defineManifest, expr, resource, type Seam } from "@withseam/core"
+import { resourceConformanceSuite } from "@withseam/core/testkit"
 
 // Firebase "demo-" projects exist only in the emulator; allowed explicitly (ADR 0017).
 const emulatorProjects = [{ names: /^projects\/demo-[a-z0-9-]+(\/databases\/\(default\))?$/ }]

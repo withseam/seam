@@ -6,7 +6,7 @@ import {
   type SeamValue,
   type StoreAdapter,
   type StoreRecord,
-} from "seam-core"
+} from "@withseam/core"
 import { browserOrigin } from "./browser-origin.js"
 import { chromiumCookies, chromiumStorage, type StorageKind } from "./storage.js"
 
@@ -52,7 +52,7 @@ type Cookie = Awaited<ReturnType<typeof chromiumCookies>>[number]
 function resourceName(resource: string): Resource {
   if (resource === "cookies" || resource === "localStorage" || resource === "sessionStorage")
     return resource
-  throw new Error(`[seam-playwright] unsupported resource type "${resource}"`)
+  throw new Error(`[@withseam/playwright] unsupported resource type "${resource}"`)
 }
 
 const cookieName = /^[!#$%&'*+.^_\x60|~0-9A-Za-z-]+$/
@@ -77,7 +77,7 @@ function serializeCookieWrite(context: BrowserContext, write: () => Promise<Stor
 
 function cookieFlag(value: SeamValue | undefined, field: string): boolean | undefined {
   if (value !== undefined && typeof value !== "boolean") {
-    throw new Error(`[seam-playwright] cookies.${field} must be a boolean`)
+    throw new Error(`[@withseam/playwright] cookies.${field} must be a boolean`)
   }
   return value
 }
@@ -99,10 +99,10 @@ export function playwrightStore({
   const scope = browserOrigin(input)
   const origin = scope.origin
   if (typeof prefix !== "string" || !cookieName.test(prefix)) {
-    throw new Error("[seam-playwright] prefix must be a nonempty cookie-name prefix")
+    throw new Error("[@withseam/playwright] prefix must be a nonempty cookie-name prefix")
   }
   if (typeof exposeWebStorageValues !== "boolean") {
-    throw new Error("[seam-playwright] exposeWebStorageValues must be a boolean")
+    throw new Error("[@withseam/playwright] exposeWebStorageValues must be a boolean")
   }
   const context = page.context()
   const storageSpec: ResourceSpec = {
@@ -129,10 +129,10 @@ export function playwrightStore({
 
   const assertPage = () => {
     if (page.isClosed() || new URL(page.url()).origin !== origin) {
-      throw new Error(`[seam-playwright] the Chromium page must be open at ${origin}`)
+      throw new Error(`[@withseam/playwright] the Chromium page must be open at ${origin}`)
     }
     if (context.browser()?.browserType().name() !== "chromium") {
-      throw new Error("[seam-playwright] a Chromium browser context is required")
+      throw new Error("[@withseam/playwright] a Chromium browser context is required")
     }
   }
   const nameInScope = (name: SeamValue | undefined, resource: Resource) => {
@@ -141,7 +141,7 @@ export function playwrightStore({
       !name.startsWith(prefix) ||
       (resource === "cookies" && !cookieName.test(name))
     ) {
-      throw new Error(`[seam-playwright] ${resource}.name must be in the configured key namespace`)
+      throw new Error(`[@withseam/playwright] ${resource}.name must be in the configured key namespace`)
     }
     return name
   }
@@ -169,11 +169,11 @@ export function playwrightStore({
         Object.hasOwn(cookie, "partitionKeyOpaque")
       ) {
         throw new Error(
-          "[seam-playwright] the cookie namespace includes a domain or partitioned cookie",
+          "[@withseam/playwright] the cookie namespace includes a domain or partitioned cookie",
         )
       }
       if (names.has(cookie.name))
-        throw new Error("[seam-playwright] duplicate cookie identity in the configured namespace")
+        throw new Error("[@withseam/playwright] duplicate cookie identity in the configured namespace")
       names.add(cookie.name)
     }
     return matches
@@ -182,7 +182,7 @@ export function playwrightStore({
 
   const createCookie = async (name: string, value: string, fields: StoreRecord) => {
     if (!cookieValue.test(value))
-      throw new Error("[seam-playwright] cookies.value must be an RFC 6265 cookie value")
+      throw new Error("[@withseam/playwright] cookies.value must be an RFC 6265 cookie value")
     const httpOnly = cookieFlag(fields.httpOnly, "httpOnly")
     const secure = cookieFlag(fields.secure, "secure") ?? scope.protocol === "https:"
     const { sameSite, expires } = fields
@@ -193,10 +193,10 @@ export function playwrightStore({
       sameSite !== "Lax" &&
       sameSite !== "None"
     ) {
-      throw new Error("[seam-playwright] cookies.sameSite must be Strict, Lax, None or null")
+      throw new Error("[@withseam/playwright] cookies.sameSite must be Strict, Lax, None or null")
     }
     if (sameSite === "None" && !secure)
-      throw new Error("[seam-playwright] SameSite=None requires a secure cookie")
+      throw new Error("[@withseam/playwright] SameSite=None requires a secure cookie")
     if (
       expires !== undefined &&
       expires !== -1 &&
@@ -206,16 +206,16 @@ export function playwrightStore({
         expires > Date.now() / 1000 + 400 * 24 * 60 * 60)
     ) {
       throw new Error(
-        "[seam-playwright] cookies.expires must be -1 or a future Unix timestamp within 400 days",
+        "[@withseam/playwright] cookies.expires must be -1 or a future Unix timestamp within 400 days",
       )
     }
     const jar = await allCookies()
     if (scopedCookies(jar).some((cookie) => cookie.name === name)) {
-      throw new Error("[seam-playwright] the cookie key already exists")
+      throw new Error("[@withseam/playwright] the cookie key already exists")
     }
     if (jar.length >= cookieCapacity) {
       throw new Error(
-        `[seam-playwright] the context is at the safe cookie capacity (${cookieCapacity}); use a fresh context`,
+        `[@withseam/playwright] the context is at the safe cookie capacity (${cookieCapacity}); use a fresh context`,
       )
     }
     try {
@@ -233,11 +233,11 @@ export function playwrightStore({
       ])
     } catch {
       // Do not propagate a browser error that may include cookie values.
-      throw new Error("[seam-playwright] Chromium refused the cookie write")
+      throw new Error("[@withseam/playwright] Chromium refused the cookie write")
     }
     const stored = (await cookies()).find((cookie) => cookie.name === name)
     if (!stored || stored.value !== value)
-      throw new Error("[seam-playwright] the cookie value did not round-trip")
+      throw new Error("[@withseam/playwright] the cookie value did not round-trip")
     return cookieRecord(stored)
   }
 
@@ -253,7 +253,7 @@ export function playwrightStore({
       const name = nameInScope(fields.name, resource)
       const value = fields.value
       if (typeof value !== "string")
-        throw new Error(`[seam-playwright] ${resource}.value must be a string`)
+        throw new Error(`[@withseam/playwright] ${resource}.value must be a string`)
       if (resource === "cookies")
         return serializeCookieWrite(context, async () => {
           assertPage()
@@ -266,9 +266,9 @@ export function playwrightStore({
         action: { kind: "create", name, value },
       })
       if (result.kind === "occupied")
-        throw new Error(`[seam-playwright] the ${resource} key already exists`)
+        throw new Error(`[@withseam/playwright] the ${resource} key already exists`)
       if (result.kind !== "created")
-        throw new Error(`[seam-playwright] ${resource} write did not complete at ${origin}`)
+        throw new Error(`[@withseam/playwright] ${resource} write did not complete at ${origin}`)
       return exposeWebStorageValues ? { name, value } : { name }
     },
     async discover(type, filters: readonly Filter[]) {
@@ -284,11 +284,11 @@ export function playwrightStore({
         action: { kind: "list", exposeValue: exposeWebStorageValues },
       })
       if (result.kind !== "rows")
-        throw new Error(`[seam-playwright] ${resource} could not be observed at ${origin}`)
+        throw new Error(`[@withseam/playwright] ${resource} could not be observed at ${origin}`)
       return result.rows.map(({ name, value }): StoreRecord => {
         if (!exposeWebStorageValues) return { name }
         if (value === undefined)
-          throw new Error(`[seam-playwright] ${resource} did not return a key's value`)
+          throw new Error(`[@withseam/playwright] ${resource} did not return a key's value`)
         return { name, value }
       })
     },
@@ -300,7 +300,7 @@ export function playwrightStore({
         typeof value !== "string" ||
         (resource !== "cookies" && exposeWebStorageValues)
       ) {
-        throw new Error("[seam-playwright] unsupported browser secret check")
+        throw new Error("[@withseam/playwright] unsupported browser secret check")
       }
       const name = nameInScope(location.name, resource)
       if (resource === "cookies")
@@ -312,7 +312,7 @@ export function playwrightStore({
         action: { kind: "check", name, value },
       })
       if (result.kind !== "checked")
-        throw new Error(`[seam-playwright] ${resource} secret could not be checked at ${origin}`)
+        throw new Error(`[@withseam/playwright] ${resource} secret could not be checked at ${origin}`)
       return result.matches
     },
   }

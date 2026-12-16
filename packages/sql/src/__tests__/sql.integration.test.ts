@@ -15,7 +15,7 @@ import {
   valueEquals,
   type Seam,
   type SeamValue,
-} from "seam-core"
+} from "@withseam/core"
 import type { Dialect } from "../dialect.js"
 import { sqlStore, type SqlStore } from "../store.js"
 import { databases, required } from "./dialects.js"

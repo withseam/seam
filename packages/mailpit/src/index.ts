@@ -11,7 +11,7 @@ import {
   type StoreRecord,
   type ResourceSpec,
   type StoreAdapter,
-} from "seam-core"
+} from "@withseam/core"
 
 export interface MailpitOptions {
   /** e.g. http://127.0.0.1:8025 */
@@ -91,7 +91,7 @@ export function mailpitStore(options: MailpitOptions): MailpitStore {
   const call = async <T>(path: string, init?: RequestInit): Promise<T> => {
     const response = await fetch(`${base}${path}`, init)
     if (!response.ok)
-      throw new Error(`[seam-mailpit] ${init?.method ?? "GET"} ${path}: HTTP ${response.status}`)
+      throw new Error(`[@withseam/mailpit] ${init?.method ?? "GET"} ${path}: HTTP ${response.status}`)
     return (await response.json()) as T
   }
   const read = async (summary: Summary): Promise<StoreRecord> => {
@@ -108,7 +108,7 @@ export function mailpitStore(options: MailpitOptions): MailpitStore {
       !addresses(detail.To) ||
       !addresses(detail.Cc)
     ) {
-      throw new Error(`[seam-mailpit] incomplete message detail for ${summary.ID}`)
+      throw new Error(`[@withseam/mailpit] incomplete message detail for ${summary.ID}`)
     }
     return Object.freeze({
       id: detail.ID,
@@ -127,10 +127,10 @@ export function mailpitStore(options: MailpitOptions): MailpitStore {
   const pageSize = options.pageSize ?? 500
   const maxMessages = options.maxMessages ?? 500
   if (!Number.isSafeInteger(pageSize) || pageSize < 1) {
-    throw new Error(`[seam-mailpit] pageSize must be a positive integer`)
+    throw new Error(`[@withseam/mailpit] pageSize must be a positive integer`)
   }
   if (!Number.isSafeInteger(maxMessages) || maxMessages < 0) {
-    throw new Error(`[seam-mailpit] maxMessages must be 0 (unlimited) or a positive integer`)
+    throw new Error(`[@withseam/mailpit] maxMessages must be 0 (unlimited) or a positive integer`)
   }
   const list = async (): Promise<Summary[]> => {
     const all: Summary[] = []
@@ -143,7 +143,7 @@ export function mailpitStore(options: MailpitOptions): MailpitStore {
         `/api/v1/messages?limit=${pageSize}&start=${start}`,
       )
       const invalid = (reason: string) =>
-        new Error(`[seam-mailpit] cannot list messages at offset ${start}: ${reason}`)
+        new Error(`[@withseam/mailpit] cannot list messages at offset ${start}: ${reason}`)
       if (
         !page ||
         page.start !== start ||
@@ -159,7 +159,7 @@ export function mailpitStore(options: MailpitOptions): MailpitStore {
       // 0 means unlimited, as MailPit's own --max 0.
       if (maxMessages > 0 && total >= maxMessages) {
         throw new Error(
-          `[seam-mailpit] the mailbox holds ${total} messages, its capacity (maxMessages ${maxMessages}): older messages may have been pruned; clear it between runs`,
+          `[@withseam/mailpit] the mailbox holds ${total} messages, its capacity (maxMessages ${maxMessages}): older messages may have been pruned; clear it between runs`,
         )
       }
       if (previousTotal !== undefined && total !== previousTotal) {
@@ -185,7 +185,7 @@ export function mailpitStore(options: MailpitOptions): MailpitStore {
   }
   const checkResource = (resource: string) => {
     if (resource !== "messages")
-      throw new Error(`[seam-mailpit] unknown resource type "${resource}"`)
+      throw new Error(`[@withseam/mailpit] unknown resource type "${resource}"`)
   }
 
   return {
@@ -215,7 +215,7 @@ export function mailpitStore(options: MailpitOptions): MailpitStore {
         }),
       })
       const summary = (await list()).find((m) => m.ID === ID)
-      if (!summary) throw new Error(`[seam-mailpit] the sent message ${ID} is not listed`)
+      if (!summary) throw new Error(`[@withseam/mailpit] the sent message ${ID} is not listed`)
       return read(summary)
     },
     async discover(resource, _filters: readonly Filter[]) {
@@ -230,7 +230,7 @@ export function mailpitStore(options: MailpitOptions): MailpitStore {
   }
 }
 
-/** A MailPit message, as seam-mailpit reads and writes it. */
+/** A MailPit message, as @withseam/mailpit reads and writes it. */
 export interface MailpitMessage {
   readonly id: string
   readonly messageId: string

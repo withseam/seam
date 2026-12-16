@@ -16,10 +16,10 @@ import {
   testTargets,
   type Seam,
   type Snapshot,
-} from "seam-core"
-import { mailpitStore, type MailpitStore } from "seam-mailpit"
-import { sqlStore, type Dialect } from "seam-sql"
-import { postgresDialect } from "seam-sql/postgres"
+} from "@withseam/core"
+import { mailpitStore, type MailpitStore } from "@withseam/mailpit"
+import { sqlStore, type Dialect } from "@withseam/sql"
+import { postgresDialect } from "@withseam/sql/postgres"
 import { SCHEMA, startApp, type App } from "../app.js"
 import { signedUp, upgraded } from "../manifests.js"
 

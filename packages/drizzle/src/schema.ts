@@ -15,7 +15,7 @@ import type {
   LocalDateTime,
   ResourceType,
   SeamValue,
-} from "seam-core"
+} from "@withseam/core"
 
 /**
  * The Seam value type of each supported Drizzle column type, by SQL type.

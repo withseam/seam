@@ -3,10 +3,10 @@
  * instance. Requests use ids observed in a snapshot, never guessed.
  */
 
-import { Instant, createSeam, testTargets, type Seam, type Snapshot } from "seam-core"
-import { mailpitStore } from "seam-mailpit"
-import { sqlStore } from "seam-sql"
-import { postgresDialect } from "seam-sql/postgres"
+import { Instant, createSeam, testTargets, type Seam, type Snapshot } from "@withseam/core"
+import { mailpitStore } from "@withseam/mailpit"
+import { sqlStore } from "@withseam/sql"
+import { postgresDialect } from "@withseam/sql/postgres"
 import { SCHEMA, TABLES, startApp, type App, type Mutant } from "../app.js"
 
 const databaseUrl = process.env.SEAM_TEST_POSTGRES_URL

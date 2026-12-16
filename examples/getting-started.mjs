@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { createSeam, defineManifest, memoryStore, resource } from "seam-core"
+import { createSeam, defineManifest, memoryStore, resource } from "@withseam/core"
 
 const shipments = resource("db", "shipments")
 const open = defineManifest("open", (m) => ({

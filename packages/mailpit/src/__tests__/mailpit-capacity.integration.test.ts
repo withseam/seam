@@ -8,7 +8,7 @@ import { mailpitStore } from "../index.js"
 
 const url = process.env.SEAM_TEST_MAILPIT_URL
 if (!url && process.env.SEAM_REQUIRE_INTEGRATION === "1") {
-  throw new Error("[seam-mailpit] SEAM_TEST_MAILPIT_URL is required")
+  throw new Error("[@withseam/mailpit] SEAM_TEST_MAILPIT_URL is required")
 }
 
 describe.skipIf(!url)("MailPit capacity", () => {

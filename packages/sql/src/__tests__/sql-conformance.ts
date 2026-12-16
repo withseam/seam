@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest"
-import type { StoreRecord, SeamValue, StoreAdapter, StoreTarget } from "seam-core"
-import { KIT_RESOURCES, conformanceSuite, type ConformanceHarness } from "seam-core/testkit"
+import type { StoreRecord, SeamValue, StoreAdapter, StoreTarget } from "@withseam/core"
+import { KIT_RESOURCES, conformanceSuite, type ConformanceHarness } from "@withseam/core/testkit"
 import type { Dialect } from "../dialect.js"
 import type { SqlTable } from "../schema.js"
 import { sqlStore } from "../store.js"

@@ -11,14 +11,14 @@ value written by the application belongs to that same set.
   stateful `g` and `y` flags.
 
 Use `expr.rule` to put a custom `Rule<T>` in a manifest. The following
-TypeScript example can run with the installed `seam-core` tarball in an
+TypeScript example can run with the installed `@withseam/core` tarball in an
 ESM project on Node 24. Save it as `invoice-rule.ts` and run
 `node invoice-rule.ts`.
 
 ```ts
 import { strict as assert } from "node:assert"
-import { createSeam, defineManifest, defineStore, expr, memoryStore, resourceType } from "seam-core"
-import type { Rule } from "seam-core"
+import { createSeam, defineManifest, defineStore, expr, memoryStore, resourceType } from "@withseam/core"
+import type { Rule } from "@withseam/core"
 
 const invoiceNumber: Rule<string> = {
   id: "invoiceNumber",
@@ -70,4 +70,4 @@ All rules have a sampler. A manifest still needs fixture-write and readback
 support for its resources and scopes. A rule receives run context, without
 access to values from other entries. Use `expr.ref` for equality with
 another field. Composite values derived from references are tracked in
-[#40](https://github.com/yoshinoriishii/seam/issues/40).
+[#40](https://github.com/withseam/seam/issues/40).

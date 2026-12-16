@@ -1,10 +1,10 @@
 export function browserOrigin(input: string): URL {
-  if (typeof input !== "string") throw new Error("[seam-playwright] supply an HTTP(S) origin")
+  if (typeof input !== "string") throw new Error("[@withseam/playwright] supply an HTTP(S) origin")
   let parsed: URL
   try {
     parsed = new URL(input)
   } catch {
-    throw new Error("[seam-playwright] supply an HTTP(S) origin")
+    throw new Error("[@withseam/playwright] supply an HTTP(S) origin")
   }
   if (
     (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
@@ -14,7 +14,7 @@ export function browserOrigin(input: string): URL {
     parsed.search ||
     parsed.hash
   ) {
-    throw new Error("[seam-playwright] supply an HTTP(S) origin without a path or credentials")
+    throw new Error("[@withseam/playwright] supply an HTTP(S) origin without a path or credentials")
   }
   return parsed
 }

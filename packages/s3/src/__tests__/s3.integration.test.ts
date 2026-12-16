@@ -15,14 +15,14 @@ import {
   expr,
   memoryStore,
   resourceType,
-} from "seam-core"
+} from "@withseam/core"
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "vitest"
-import { resourceConformanceSuite } from "seam-core/testkit"
+import { resourceConformanceSuite } from "@withseam/core/testkit"
 import { s3Schema, s3Store } from "../index.js"
 
 const endpoint = process.env.SEAM_TEST_S3_URL
 if (!endpoint && process.env.SEAM_REQUIRE_INTEGRATION === "1")
-  throw new Error("[seam-s3] SEAM_TEST_S3_URL is required")
+  throw new Error("[@withseam/s3] SEAM_TEST_S3_URL is required")
 
 describe.skipIf(!endpoint)("S3 store against RustFS", () => {
   const config = {

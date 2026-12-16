@@ -3,7 +3,7 @@
 import { lstatSync, realpathSync } from "node:fs"
 import { basename, dirname, join, resolve } from "node:path"
 import { DatabaseSync, type SQLInputValue } from "node:sqlite"
-import { Bytes, valueEquals, type SeamValue } from "seam-core"
+import { Bytes, valueEquals, type SeamValue } from "@withseam/core"
 import { assertIdentifier, type Dialect, type Row } from "./dialect.js"
 import type { SqlColumn, SqlTable } from "./schema.js"
 
@@ -42,13 +42,13 @@ function storageType(type: string): SqlColumn["type"] {
     case "BLOB":
       return "bytes"
     default:
-      throw new Error(`[seam-sql] SQLite column type "${type}" is not supported`)
+      throw new Error(`[@withseam/sql] SQLite column type "${type}" is not supported`)
   }
 }
 
 function ensureSupported(column: SqlColumn): void {
   if (!["bigint", "number", "string", "bytes"].includes(column.type)) {
-    throw new Error(`[seam-sql] SQLite cannot map ${column.name} as ${column.type}`)
+    throw new Error(`[@withseam/sql] SQLite cannot map ${column.name} as ${column.type}`)
   }
 }
 
@@ -69,7 +69,7 @@ function fromDriver(raw: unknown, column: SqlColumn): SeamValue {
   ensureSupported(column)
   if (raw === null && column.nullable) return null
   const fail = () =>
-    new Error(`[seam-sql] SQLite ${column.name} cannot be read losslessly as ${column.type}`)
+    new Error(`[@withseam/sql] SQLite ${column.name} cannot be read losslessly as ${column.type}`)
   switch (column.type) {
     case "bigint":
       if (typeof raw === "bigint") return raw
@@ -102,21 +102,21 @@ function toDriver(value: SeamValue, column: SqlColumn): SQLInputValue {
   if (column.type === "string" && typeof value === "string" && !/[\uD800-\uDFFF]/u.test(value))
     return value
   if (column.type === "bytes" && value instanceof Bytes) return value.toUint8Array()
-  throw new Error(`[seam-sql] SQLite ${column.name} cannot be written losslessly as ${column.type}`)
+  throw new Error(`[@withseam/sql] SQLite ${column.name} cannot be written losslessly as ${column.type}`)
 }
 
 export function sqliteDialect(options: SqliteOptions = {}): SqliteDialect {
   const path = options.path ?? ":memory:"
-  if (path === "") throw new Error("[seam-sql] give SQLite a file path or use :memory:")
+  if (path === "") throw new Error("[@withseam/sql] give SQLite a file path or use :memory:")
   const file = path === ":memory:" ? path : sqliteFile(path)
   let opened: DatabaseSync | undefined
   let closed = false
   const open = () => {
-    if (closed) throw new Error("[seam-sql] SQLite connection is closed")
+    if (closed) throw new Error("[@withseam/sql] SQLite connection is closed")
     if (!opened) {
       // An empty verification may have cached the guard without opening the file.
       if (file !== ":memory:" && sqliteFile(file) !== file)
-        throw new Error("[seam-sql] SQLite target path changed before opening")
+        throw new Error("[@withseam/sql] SQLite target path changed before opening")
       opened = new DatabaseSync(file, { enableForeignKeyConstraints: true })
     }
     return opened
@@ -128,7 +128,7 @@ export function sqliteDialect(options: SqliteOptions = {}): SqliteDialect {
   }
   const requireUtf8 = () => {
     if (open().prepare("PRAGMA main.encoding").get()?.encoding !== "UTF-8") {
-      throw new Error("[seam-sql] SQLite requires a UTF-8 database")
+      throw new Error("[@withseam/sql] SQLite requires a UTF-8 database")
     }
   }
   const select = (table: SqlTable) => {
@@ -164,7 +164,7 @@ export function sqliteDialect(options: SqliteOptions = {}): SqliteDialect {
       database.exec("SAVEPOINT seam_sqlite_insert")
       try {
         const [inserted] = exactRows(write, Object.values(row))
-        if (!inserted) throw new Error(`[seam-sql] SQLite did not insert a row into ${table.name}`)
+        if (!inserted) throw new Error(`[@withseam/sql] SQLite did not insert a row into ${table.name}`)
         const where = keys.map((column) => `${quote(column.name)} = ?`).join(" AND ")
         const key = keys.map((column) => fromDriver(inserted[column.name], column))
         const matches = exactRows(
@@ -180,7 +180,7 @@ export function sqliteDialect(options: SqliteOptions = {}): SqliteDialect {
           )
         ) {
           throw new Error(
-            `[seam-sql] the row written to ${table.name} cannot be read back by its key`,
+            `[@withseam/sql] the row written to ${table.name} cannot be read back by its key`,
           )
         }
         for (const column of table.columns) fromDriver(stored[column.name], column)
@@ -192,7 +192,7 @@ export function sqliteDialect(options: SqliteOptions = {}): SqliteDialect {
         } catch (rollbackError) {
           throw new AggregateError(
             [error, rollbackError],
-            `[seam-sql] SQLite could not roll back ${table.name}`,
+            `[@withseam/sql] SQLite could not roll back ${table.name}`,
           )
         }
         throw error
@@ -212,7 +212,7 @@ export function sqliteDialect(options: SqliteOptions = {}): SqliteDialect {
         assertIdentifier(name)
         const table = tableInfo.get(name)
         if (table?.type !== "table")
-          throw new Error(`[seam-sql] SQLite ${name} is not a main database table`)
+          throw new Error(`[@withseam/sql] SQLite ${name} is not a main database table`)
         const own = columns.all(name) as unknown as ColumnInfo[]
         const keys = own.filter((column) => column.pk > 0).sort((a, b) => a.pk - b.pk)
         const rowid =
@@ -224,7 +224,7 @@ export function sqliteDialect(options: SqliteOptions = {}): SqliteDialect {
             : undefined
         if (keys.some((column) => !column.notnull && column.name !== rowid)) {
           throw new Error(
-            `[seam-sql] SQLite ${name} has a nullable primary key; declare NOT NULL on each key column`,
+            `[@withseam/sql] SQLite ${name} has a nullable primary key; declare NOT NULL on each key column`,
           )
         }
         return {
@@ -250,7 +250,7 @@ export function sqliteDialect(options: SqliteOptions = {}): SqliteDialect {
         ? opened.prepare("SELECT file FROM pragma_database_list WHERE name = 'main'").get()?.file
         : sqliteFile(file)
       if (typeof actual !== "string" || !actual) {
-        throw new Error("[seam-sql] SQLite could not identify the database file")
+        throw new Error("[@withseam/sql] SQLite could not identify the database file")
       }
       return { kind: "external", system: "sqlite", endpoint: actual, names: [basename(actual)] }
     },

@@ -38,18 +38,18 @@ importers:
 
   examples/parking-flow:
     dependencies:
+      '@withseam/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@withseam/mailpit':
+        specifier: workspace:*
+        version: link:../../packages/mailpit
+      '@withseam/sql':
+        specifier: workspace:*
+        version: link:../../packages/sql
       pg:
         specifier: ^8.23.1
         version: 8.23.1
-      seam-core:
-        specifier: workspace:*
-        version: link:../../packages/core
-      seam-mailpit:
-        specifier: workspace:*
-        version: link:../../packages/mailpit
-      seam-sql:
-        specifier: workspace:*
-        version: link:../../packages/sql
 
   examples/runtime-bridge:
     devDependencies:
@@ -59,6 +59,12 @@ importers:
       '@types/react-dom':
         specifier: 19.3.0
         version: 19.3.0(@types/react@19.3.4)
+      '@withseam/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@withseam/playwright':
+        specifier: workspace:*
+        version: link:../../packages/playwright
       pinia:
         specifier: 4.1.0
         version: 4.1.0(@vue/devtools-api@8.2.1)(typescript@7.0.2)(vue@3.5.47(typescript@7.0.2))
@@ -71,12 +77,6 @@ importers:
       react-dom:
         specifier: 19.3.1
         version: 19.3.1(react@19.3.1)
-      seam-core:
-        specifier: workspace:*
-        version: link:../../packages/core
-      seam-playwright:
-        specifier: workspace:*
-        version: link:../../packages/playwright
       vite:
         specifier: 8.4.2
         version: 8.4.2(@types/node@25.9.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)
@@ -89,36 +89,36 @@ importers:
 
   examples/runtime-nuxt:
     devDependencies:
+      '@withseam/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@withseam/playwright':
+        specifier: workspace:*
+        version: link:../../packages/playwright
       nuxt:
         specifier: 4.7.1
         version: 4.7.1(@babel/plugin-syntax-jsx@7.29.17(@babel/core@7.29.19(supports-color@10.2.2)))(@babel/plugin-syntax-typescript@7.29.17(@babel/core@7.29.19(supports-color@10.2.2)))(@oxc-project/types@0.161.0)(@types/node@25.9.12)(@vue/compiler-sfc@3.5.47)(acorn@8.19.2)(bare-buffer@3.7.4)(confbox@0.3.2)(db0@0.3.4(drizzle-orm@0.45.4(@types/pg@8.23.1)(mysql2@3.26.6(@types/node@25.9.12))(pg@8.23.1))(mysql2@3.26.6(@types/node@25.9.12)))(dotenv@17.4.2)(drizzle-orm@0.45.4(@types/pg@8.23.1)(mysql2@3.26.6(@types/node@25.9.12))(pg@8.23.1))(esbuild@0.28.2)(giget@3.3.2)(lightningcss@1.33.0)(mlly@1.8.2)(mysql2@3.26.6(@types/node@25.9.12))(pinia@4.1.0(@vue/devtools-api@8.2.1)(typescript@7.0.2)(vue@3.5.47(typescript@7.0.2)))(rolldown@1.4.0)(rollup-plugin-visualizer@7.3.0(rolldown@1.4.0)(rollup@4.71.0))(rollup@4.71.0)(srvx@1.0.10)(supports-color@10.2.2)(terser@5.51.4)(typescript@7.0.2)(vite@8.4.2(@types/node@25.9.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4))
       playwright:
         specifier: 1.66.0
         version: 1.66.0
-      seam-core:
-        specifier: workspace:*
-        version: link:../../packages/core
-      seam-playwright:
-        specifier: workspace:*
-        version: link:../../packages/playwright
       vue:
         specifier: 3.5.47
         version: 3.5.47(typescript@7.0.2)
 
   examples/signup-flow:
     dependencies:
+      '@withseam/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@withseam/mailpit':
+        specifier: workspace:*
+        version: link:../../packages/mailpit
+      '@withseam/sql':
+        specifier: workspace:*
+        version: link:../../packages/sql
       pg:
         specifier: ^8.23.1
         version: 8.23.1
-      seam-core:
-        specifier: workspace:*
-        version: link:../../packages/core
-      seam-mailpit:
-        specifier: workspace:*
-        version: link:../../packages/mailpit
-      seam-sql:
-        specifier: workspace:*
-        version: link:../../packages/sql
 
   packages/core:
     devDependencies:
@@ -128,37 +128,37 @@ importers:
 
   packages/drizzle:
     dependencies:
+      '@withseam/core':
+        specifier: workspace:*
+        version: link:../core
+      '@withseam/sql':
+        specifier: workspace:*
+        version: link:../sql
       drizzle-orm:
         specifier: '>=0.45.2'
         version: 0.45.4(@types/pg@8.23.1)(mysql2@3.26.6(@types/node@25.9.12))(pg@8.23.1)
-      seam-core:
-        specifier: workspace:*
-        version: link:../core
-      seam-sql:
-        specifier: workspace:*
-        version: link:../sql
 
   packages/firebase:
     dependencies:
-      seam-core:
+      '@withseam/core':
         specifier: workspace:*
         version: link:../core
 
   packages/gcs:
     dependencies:
-      seam-core:
+      '@withseam/core':
         specifier: workspace:*
         version: link:../core
 
   packages/mailpit:
     dependencies:
-      seam-core:
+      '@withseam/core':
         specifier: workspace:*
         version: link:../core
 
   packages/playwright:
     dependencies:
-      seam-core:
+      '@withseam/core':
         specifier: workspace:*
         version: link:../core
     devDependencies:
@@ -171,7 +171,7 @@ importers:
       '@prisma/generator-helper':
         specifier: 7.10.1
         version: 7.10.1
-      seam-sql:
+      '@withseam/sql':
         specifier: workspace:*
         version: link:../sql
     devDependencies:
@@ -184,11 +184,11 @@ importers:
       '@redis/client':
         specifier: ^5.12.5
         version: 5.12.5
-      seam-core:
+      '@withseam/core':
         specifier: workspace:*
         version: link:../core
     devDependencies:
-      seam-sql:
+      '@withseam/sql':
         specifier: workspace:*
         version: link:../sql
 
@@ -197,21 +197,21 @@ importers:
       '@aws-sdk/client-s3':
         specifier: 3.1190.0
         version: 3.1190.0
-      seam-core:
+      '@withseam/core':
         specifier: workspace:*
         version: link:../core
 
   packages/sql:
     dependencies:
+      '@withseam/core':
+        specifier: workspace:*
+        version: link:../core
       mysql2:
         specifier: ^3
         version: 3.26.6(@types/node@25.9.12)
       pg:
         specifier: ^8
         version: 8.23.1
-      seam-core:
-        specifier: workspace:*
-        version: link:../core
     devDependencies:
       fast-check:
         specifier: ^4.11.0

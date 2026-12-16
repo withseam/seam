@@ -1,4 +1,4 @@
-# seam-redis
+# @withseam/redis
 
 Seam verifies native string keys on a standalone Redis or Valkey server.
 The adapter requires `PEXPIRETIME` (Redis 7.0 or later, also available in
@@ -6,11 +6,11 @@ Valkey). CI runs against Valkey 8.1.6.
 
 ## Run the example
 
-In a clean project, install the local `seam-core` and `seam-redis` tarballs
+In a clean project, install the local `@withseam/core` and `@withseam/redis` tarballs
 together. The example also uses `@redis/client` to play the application.
 
 ```sh
-npm install ./packages/seam-core-0.0.0.tgz ./packages/seam-redis-0.0.0.tgz @redis/client@^5.12.5
+npm install ./packages/withseam-core-0.0.0.tgz ./packages/withseam-redis-0.0.0.tgz @redis/client@^5.12.5
 SEAM_TEST_REDIS_URL=redis://127.0.0.1:6379 node redis-cache.mjs
 ```
 

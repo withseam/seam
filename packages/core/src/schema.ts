@@ -1,6 +1,6 @@
 /**
  * Typed resource handles (ADR 0018). A store's resource types are described
- * once, by a schema package (seam-drizzle from Drizzle tables, an adapter for
+ * once, by a schema package (@withseam/drizzle from Drizzle tables, an adapter for
  * its fixed resources) or by hand, and become handles that a manifest names
  * instead of strings. Handles carry the field types at the type level only:
  * at run time a handle is a store name and a resource name, and every check

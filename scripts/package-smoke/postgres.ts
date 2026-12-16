@@ -1,6 +1,6 @@
-import { createSeam, defineManifest, defineStore, expr, resourceType } from "seam-core"
-import { sqlStore } from "seam-sql"
-import { postgresDialect } from "seam-sql/postgres"
+import { createSeam, defineManifest, defineStore, expr, resourceType } from "@withseam/core"
+import { sqlStore } from "@withseam/sql"
+import { postgresDialect } from "@withseam/sql/postgres"
 
 const name = `pack_smoke_${crypto.randomUUID().slice(0, 8)}`
 const db = defineStore("db", { rows: resourceType<{ id: bigint; label: string }, "id">(name) })

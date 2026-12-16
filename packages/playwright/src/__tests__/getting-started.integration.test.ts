@@ -1,6 +1,6 @@
 import { chromium } from "playwright"
-import { createSeam, defineManifest, defineStore } from "seam-core"
-import { playwrightSchema, playwrightStore } from "seam-playwright"
+import { createSeam, defineManifest, defineStore } from "@withseam/core"
+import { playwrightSchema, playwrightStore } from "@withseam/playwright"
 import { expect, test } from "vitest"
 
 const run = process.env.SEAM_REQUIRE_INTEGRATION === "1" || process.env.SEAM_TEST_PLAYWRIGHT === "1"

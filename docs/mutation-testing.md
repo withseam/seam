@@ -1,4 +1,4 @@
-# Mutation testing of seam-core
+# Mutation testing of @withseam/core
 
 Two complementary measurements of how well the core suite detects bugs. Both
 are manual or scheduled; neither runs on every pull request.

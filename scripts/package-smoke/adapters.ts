@@ -1,6 +1,6 @@
-import { firebaseAuthStore, firestoreStore } from "seam-firebase"
-import { gcsStore } from "seam-gcs"
-import { mailpitStore } from "seam-mailpit"
+import { firebaseAuthStore, firestoreStore } from "@withseam/firebase"
+import { gcsStore } from "@withseam/gcs"
+import { mailpitStore } from "@withseam/mailpit"
 
 export function main() {
   for (const create of [firebaseAuthStore, firestoreStore, gcsStore, mailpitStore]) {

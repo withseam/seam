@@ -11,7 +11,7 @@ import {
   type ResourceSpec,
   type SeamValue,
   type StoreAdapter,
-} from "seam-core"
+} from "@withseam/core"
 
 export interface FirebaseAuthOptions {
   /** e.g. http://127.0.0.1:9099 for the emulator. */
@@ -78,7 +78,7 @@ function endpointOf(url: string): string {
 /** A project id goes into request paths and the guard's names, so it must be a plain id. */
 function checkId(value: string, what: string): string {
   if (!/^[a-z0-9][a-z0-9-]*$/.test(value))
-    throw new Error(`[seam-firebase] ${what} "${value}" is not a valid id`)
+    throw new Error(`[@withseam/firebase] ${what} "${value}" is not a valid id`)
   return value
 }
 
@@ -86,7 +86,7 @@ export function firebaseAuthStore(options: FirebaseAuthOptions): FirebaseAuthSto
   checkId(options.projectId, "projectId")
   const cap = options.listingCap ?? MAX_QUERY_USERS
   if (!Number.isSafeInteger(cap) || cap < 1 || cap > MAX_QUERY_USERS) {
-    throw new Error(`[seam-firebase] listingCap must be an integer from 1 to ${MAX_QUERY_USERS}`)
+    throw new Error(`[@withseam/firebase] listingCap must be an integer from 1 to ${MAX_QUERY_USERS}`)
   }
   const base = `${options.url.replace(/\/$/, "")}/identitytoolkit.googleapis.com/v1`
   const project = `${base}/projects/${options.projectId}`
@@ -98,7 +98,7 @@ export function firebaseAuthStore(options: FirebaseAuthOptions): FirebaseAuthSto
     const response = await fetch(url, { method: "POST", headers, body: JSON.stringify(body) })
     if (!response.ok)
       throw new Error(
-        `[seam-firebase] POST ${url}: HTTP ${response.status} ${await response.text()}`,
+        `[@withseam/firebase] POST ${url}: HTTP ${response.status} ${await response.text()}`,
       )
     return (await response.json()) as T
   }
@@ -120,12 +120,12 @@ export function firebaseAuthStore(options: FirebaseAuthOptions): FirebaseAuthSto
     }>(`${project}/accounts:query`, { returnUserInfo: true })
     if (userInfo.length >= cap) {
       throw new Error(
-        `[seam-firebase] the user query returned ${userInfo.length} users, its cap (listingCap ${cap}): the listing may be truncated`,
+        `[@withseam/firebase] the user query returned ${userInfo.length} users, its cap (listingCap ${cap}): the listing may be truncated`,
       )
     }
     if (recordsCount !== undefined && Number(recordsCount) !== userInfo.length) {
       throw new Error(
-        `[seam-firebase] the user query returned ${userInfo.length} of ${recordsCount} users; refusing an incomplete listing`,
+        `[@withseam/firebase] the user query returned ${userInfo.length} of ${recordsCount} users; refusing an incomplete listing`,
       )
     }
     return userInfo
@@ -137,7 +137,7 @@ export function firebaseAuthStore(options: FirebaseAuthOptions): FirebaseAuthSto
     return found.find((u) => u.localId === localId)
   }
   const check = (resource: string) => {
-    if (resource !== "users") throw new Error(`[seam-firebase] unknown resource type "${resource}"`)
+    if (resource !== "users") throw new Error(`[@withseam/firebase] unknown resource type "${resource}"`)
   }
   const optionalString = (value: SeamValue | undefined) =>
     typeof value === "string" ? value : undefined
@@ -163,7 +163,7 @@ export function firebaseAuthStore(options: FirebaseAuthOptions): FirebaseAuthSto
       // Read back this one user, not the whole listing, so a listing cap
       // cannot hide the write from setup's receipt.
       const user = await lookup(localId)
-      if (!user) throw new Error(`[seam-firebase] the created user ${localId} cannot be read back`)
+      if (!user) throw new Error(`[@withseam/firebase] the created user ${localId} cannot be read back`)
       return read(user)
     },
     async discover(resource, _filters: readonly Filter[]) {
@@ -177,7 +177,7 @@ export function firebaseAuthStore(options: FirebaseAuthOptions): FirebaseAuthSto
       if (!user?.email) return false
       // Sign-in refuses a disabled user, so its password cannot be checked.
       if (user.disabled) {
-        throw new Error(`[seam-firebase] the password of a disabled user cannot be checked`)
+        throw new Error(`[@withseam/firebase] the password of a disabled user cannot be checked`)
       }
       const response = await fetch(
         `${base}/accounts:signInWithPassword?key=${encodeURIComponent(options.apiKey ?? "seam")}`,
@@ -198,7 +198,7 @@ export function firebaseAuthStore(options: FirebaseAuthOptions): FirebaseAuthSto
         // missing email or a disabled account means the check cannot be decided.
         if (/^(INVALID_PASSWORD|INVALID_LOGIN_CREDENTIALS)/.test(reason ?? "")) return false
         throw new Error(
-          `[seam-firebase] the password check failed: ${response.status} ${reason ?? ""}`.trim(),
+          `[@withseam/firebase] the password check failed: ${response.status} ${reason ?? ""}`.trim(),
         )
       }
       return ((await response.json()) as { localId?: string }).localId === location.uid

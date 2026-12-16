@@ -5,7 +5,7 @@
  */
 
 import mysql from "mysql2/promise"
-import { Instant, type SeamValue } from "seam-core"
+import { Instant, type SeamValue } from "@withseam/core"
 import { assertIdentifier, endpointOf, type Dialect, type Row } from "./dialect.js"
 import { fractionalPrecision, type SqlColumn, type SqlTable } from "./schema.js"
 import { fromDriverValue, toDriverValue } from "./values.js"
@@ -60,7 +60,7 @@ function columnType(dataType: string, columnType: string): SqlColumn["type"] {
     case "date":
       return "localDate"
     default:
-      throw new Error(`[seam-sql] MySQL type "${columnType}" is not supported yet`)
+      throw new Error(`[@withseam/sql] MySQL type "${columnType}" is not supported yet`)
   }
 }
 
@@ -72,7 +72,7 @@ export function mysqlDialect(options: MysqlOptions): Dialect {
     supportBigNumbers: true,
     bigNumberStrings: true,
     decimalNumbers: false,
-    // JSON as text: seam-sql checks its numbers before they become doubles.
+    // JSON as text: @withseam/sql checks its numbers before they become doubles.
     typeCast: (field, next) => (field.type === "JSON" ? field.string("utf8") : next()),
   })
   pool.pool.on("connection", (connection) => {
@@ -107,7 +107,7 @@ export function mysqlDialect(options: MysqlOptions): Dialect {
       // mysql2 cannot read a result column named __proto__, so the row could
       // not be read back: refuse the table before anything is written.
       if (table.columns.some((c) => c.name === "__proto__")) {
-        throw new Error(`[seam-sql] ${table.name}: mysql2 cannot read a column named __proto__`)
+        throw new Error(`[@withseam/sql] ${table.name}: mysql2 cannot read a column named __proto__`)
       }
       // MySQL reports only the auto-increment counter; any other omitted key
       // could not be read back, so it is refused before anything is written.
@@ -116,7 +116,7 @@ export function mysqlDialect(options: MysqlOptions): Dialect {
         const column = table.columns.find((c) => c.name === name)!
         if (!column.autoIncrement || table.primaryKey.length !== 1) {
           throw new Error(
-            `[seam-sql] MySQL cannot report the generated key ${table.name}.${name}; declare it in the entry`,
+            `[@withseam/sql] MySQL cannot report the generated key ${table.name}.${name}; declare it in the entry`,
           )
         }
       }
@@ -139,7 +139,7 @@ export function mysqlDialect(options: MysqlOptions): Dialect {
       const stored = (rows as Row[])[0]
       if (!stored)
         throw new Error(
-          `[seam-sql] the row written to ${table.name} cannot be read back by its key`,
+          `[@withseam/sql] the row written to ${table.name} cannot be read back by its key`,
         )
       return stored
     },
@@ -175,7 +175,7 @@ export function mysqlDialect(options: MysqlOptions): Dialect {
       )
       return tables.map((name): SqlTable => {
         const own = columns.filter((c) => c.t === name)
-        if (own.length === 0) throw new Error(`[seam-sql] MySQL table "${name}" does not exist`)
+        if (own.length === 0) throw new Error(`[@withseam/sql] MySQL table "${name}" does not exist`)
         return {
           name,
           primaryKey: keys.filter((k) => k.t === name).map((k) => String(k.c)),

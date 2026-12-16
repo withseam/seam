@@ -6,7 +6,7 @@ import {
   type ResourceSpec,
   type StoreAdapter,
   type StoreRecord,
-} from "seam-core"
+} from "@withseam/core"
 
 export interface RedisOptions {
   /** A standalone redis:// or rediss:// connection, optionally with a database index. */
@@ -50,7 +50,7 @@ function connectionUrl(url: string): URL {
     !/^(?:\/?|\/(?:0|[1-9]\d*))$/.test(parsed.pathname) ||
     !Number.isSafeInteger(Number(parsed.pathname.slice(1)))
   ) {
-    throw new Error("[seam-redis] connection requires a redis:// or rediss:// URL")
+    throw new Error("[@withseam/redis] connection requires a redis:// or rediss:// URL")
   }
   return parsed
 }
@@ -58,18 +58,18 @@ function connectionUrl(url: string): URL {
 function keyOf(key: unknown): string {
   // Node's UTF-8 conversion would otherwise map lone surrogates to U+FFFD.
   if (typeof key !== "string" || Buffer.from(key, "utf8").toString("utf8") !== key) {
-    throw new Error("[seam-redis] strings need a well-formed Unicode key")
+    throw new Error("[@withseam/redis] strings need a well-formed Unicode key")
   }
   return key
 }
 
 function expiryArgument(value: unknown): string | undefined {
   if (value === undefined || value === null) return undefined
-  if (!(value instanceof Instant)) throw new Error("[seam-redis] expiresAt must be an Instant")
+  if (!(value instanceof Instant)) throw new Error("[@withseam/redis] expiresAt must be an Instant")
   const nanos = value.epochNanoseconds
   const millis = nanos / NANOS_PER_MILLISECOND
   if (nanos % NANOS_PER_MILLISECOND !== 0n || millis <= 0n || millis > MAX_EXPIRY) {
-    throw new Error("[seam-redis] expiresAt must be a positive, exact int64 millisecond timestamp")
+    throw new Error("[@withseam/redis] expiresAt must be a positive, exact int64 millisecond timestamp")
   }
   return millis.toString()
 }
@@ -77,10 +77,10 @@ function expiryArgument(value: unknown): string | undefined {
 function observed(key: string, value: unknown, expiry: unknown): StoreRecord | undefined {
   if (value === null && expiry === "-2") return undefined
   if (!Buffer.isBuffer(value) || typeof expiry !== "string" || !/^(?:-1|[1-9]\d*)$/.test(expiry)) {
-    throw new Error("[seam-redis] inconsistent value and expiry returned for a string key")
+    throw new Error("[@withseam/redis] inconsistent value and expiry returned for a string key")
   }
   const millis = BigInt(expiry)
-  if (millis > MAX_EXPIRY) throw new Error("[seam-redis] expiry exceeds the signed int64 range")
+  if (millis > MAX_EXPIRY) throw new Error("[@withseam/redis] expiry exceeds the signed int64 range")
   return {
     key,
     value: new Bytes(value),
@@ -90,7 +90,7 @@ function observed(key: string, value: unknown, expiry: unknown): StoreRecord | u
 
 export function redisStore({ url, namespace }: RedisOptions): RedisStore {
   if (typeof namespace !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(namespace)) {
-    throw new Error("[seam-redis] namespace must be one non-empty ASCII key prefix component")
+    throw new Error("[@withseam/redis] namespace must be one non-empty ASCII key prefix component")
   }
   const parsed = connectionUrl(url)
   const client = createClient({
@@ -101,7 +101,7 @@ export function redisStore({ url, namespace }: RedisOptions): RedisStore {
   let connecting: Promise<unknown> | undefined
   let closed = false
   async function connection() {
-    if (closed) throw new Error("[seam-redis] store is closed")
+    if (closed) throw new Error("[@withseam/redis] store is closed")
     if (!client.isReady) {
       connecting ??= client.connect().finally(() => {
         connecting = undefined
@@ -128,14 +128,14 @@ export function redisStore({ url, namespace }: RedisOptions): RedisStore {
       !Array.isArray(replies) ||
       replies.length !== commands.length
     ) {
-      throw new Error("[seam-redis] invalid transaction response")
+      throw new Error("[@withseam/redis] invalid transaction response")
     }
     for (const reply of replies) if (reply instanceof Error) throw reply
     return replies
   }
 
   const checkResource = (resource: string) => {
-    if (resource !== "strings") throw new Error(`[seam-redis] unknown resource "${resource}"`)
+    if (resource !== "strings") throw new Error(`[@withseam/redis] unknown resource "${resource}"`)
   }
   const physical = (key: string) => `${namespace}:${key}`
 
@@ -151,7 +151,7 @@ export function redisStore({ url, namespace }: RedisOptions): RedisStore {
       checkResource(resource)
       const key = keyOf(values.key)
       if (!(values.value instanceof Bytes))
-        throw new Error("[seam-redis] strings.value must be Bytes")
+        throw new Error("[@withseam/redis] strings.value must be Bytes")
       const expiry = expiryArgument(values.expiresAt)
       const name = physical(key)
       // Pass the decimal PXAT argument directly. The typed SET option accepts a JS number.
@@ -162,15 +162,15 @@ export function redisStore({ url, namespace }: RedisOptions): RedisStore {
         ["GET", name],
         ["PEXPIRETIME", name],
       ])
-      if (status === null) throw new Error("[seam-redis] a string key already exists")
-      if (status !== "OK") throw new Error("[seam-redis] unexpected SET response")
+      if (status === null) throw new Error("[@withseam/redis] a string key already exists")
+      if (status !== "OK") throw new Error("[@withseam/redis] unexpected SET response")
       const written = observed(key, value, expiresAt)
-      if (!written) throw new Error("[seam-redis] the key expired before setup could observe it")
+      if (!written) throw new Error("[@withseam/redis] the key expired before setup could observe it")
       return written
     },
     async discover(resource, filters) {
       checkResource(resource)
-      if (filters.length === 0) throw new Error("[seam-redis] discovery requires a key filter")
+      if (filters.length === 0) throw new Error("[@withseam/redis] discovery requires a key filter")
       const keys = new Set(filters.map((filter) => keyOf(filter.key)))
       const found: StoreRecord[] = []
       for (const key of keys) {

@@ -9,10 +9,10 @@ import {
   expr,
   resourceType,
   valueEquals,
-} from "seam-core"
-import { resourceConformanceSuite } from "seam-core/testkit"
-import { sqlStore } from "seam-sql"
-import { postgresDialect } from "seam-sql/postgres"
+} from "@withseam/core"
+import { resourceConformanceSuite } from "@withseam/core/testkit"
+import { sqlStore } from "@withseam/sql"
+import { postgresDialect } from "@withseam/sql/postgres"
 import { redisSchema, redisStore } from "../index.js"
 
 const url = process.env.SEAM_TEST_REDIS_URL

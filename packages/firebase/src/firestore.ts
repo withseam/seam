@@ -16,7 +16,7 @@ import {
   type ResourceSpec,
   type SeamValue,
   type StoreAdapter,
-} from "seam-core"
+} from "@withseam/core"
 
 export interface FirestoreOptions {
   /** e.g. http://127.0.0.1:8080 for the emulator, https://firestore.googleapis.com otherwise. */
@@ -93,7 +93,7 @@ export function toFirestore(value: SeamValue, path: string): Value {
         },
       }
     default:
-      throw new Error(`[seam-firebase] ${path}: Firestore has no type for ${formatValue(value)}`)
+      throw new Error(`[@withseam/firebase] ${path}: Firestore has no type for ${formatValue(value)}`)
   }
 }
 
@@ -121,7 +121,7 @@ export function fromFirestore(value: Value, path: string): SeamValue {
     )
   }
   throw new Error(
-    `[seam-firebase] ${path}: Firestore type ${Object.keys(value)[0]} has no Seam value`,
+    `[@withseam/firebase] ${path}: Firestore type ${Object.keys(value)[0]} has no Seam value`,
   )
 }
 
@@ -134,7 +134,7 @@ const DOCUMENT: ResourceSpec = {
 /** Project and database ids go into request paths and the guard's names, so they must be plain ids. */
 function checkId(value: string, what: string): string {
   if (!/^[a-z0-9][a-z0-9-]*$/.test(value) && value !== "(default)")
-    throw new Error(`[seam-firebase] ${what} "${value}" is not a valid id`)
+    throw new Error(`[@withseam/firebase] ${what} "${value}" is not a valid id`)
   return value
 }
 
@@ -157,14 +157,14 @@ function collectionPath(resource: string): string {
     segments.length % 2 === 0 ||
     segments.some((segment, index) => !validPathSegment(segment, index % 2 === 1))
   ) {
-    throw new Error(`[seam-firebase] invalid collection path "${resource}"`)
+    throw new Error(`[@withseam/firebase] invalid collection path "${resource}"`)
   }
   return segments.map(encodeURIComponent).join("/")
 }
 
 function documentId(id: string, allowImportedId = false): string {
   if (!validPathSegment(id, allowImportedId)) {
-    throw new Error(`[seam-firebase] invalid document id "${id}"`)
+    throw new Error(`[@withseam/firebase] invalid document id "${id}"`)
   }
   return encodeURIComponent(id)
 }
@@ -182,14 +182,14 @@ export function firestoreStore(options: FirestoreOptions): FirestoreStore {
   const call = async <T>(path: string, init: RequestInit = {}): Promise<T> => {
     const response = await fetch(`${base}${path}`, { ...init, headers })
     if (!response.ok)
-      throw new Error(`[seam-firebase] ${init.method ?? "GET"} ${path}: HTTP ${response.status}`)
+      throw new Error(`[@withseam/firebase] ${init.method ?? "GET"} ${path}: HTTP ${response.status}`)
     return (await response.json()) as T
   }
   const collection = (resource: string) => {
     const path = collections.get(resource)
     if (path === undefined) {
       throw new Error(
-        `[seam-firebase] unknown collection "${resource}" (configured: ${[...collections.keys()].join(", ")})`,
+        `[@withseam/firebase] unknown collection "${resource}" (configured: ${[...collections.keys()].join(", ")})`,
       )
     }
     return `/v1/${root}/documents/${path}`
@@ -198,7 +198,7 @@ export function firestoreStore(options: FirestoreOptions): FirestoreStore {
     const id = document.name.slice(document.name.lastIndexOf("/") + 1)
     if (document.fields && Object.hasOwn(document.fields, "id")) {
       throw new Error(
-        `[seam-firebase] ${resource}/${id}: a field named "id" collides with the document id`,
+        `[@withseam/firebase] ${resource}/${id}: a field named "id" collides with the document id`,
       )
     }
     return Object.freeze({
@@ -223,7 +223,7 @@ export function firestoreStore(options: FirestoreOptions): FirestoreStore {
     async materialize(resource, values) {
       const { id, ...data } = values
       if (id !== undefined && typeof id !== "string")
-        throw new Error(`[seam-firebase] ${resource}.id must be a string`)
+        throw new Error(`[@withseam/firebase] ${resource}.id must be a string`)
       const fields = Object.fromEntries(
         Object.entries(data).map(([k, v]) => [k, toFirestore(v, `${resource}.${k}`)]),
       )
@@ -253,7 +253,7 @@ export function firestoreStore(options: FirestoreOptions): FirestoreStore {
             continue
           }
           if (!response.ok)
-            throw new Error(`[seam-firebase] GET ${resource}/${id}: HTTP ${response.status}`)
+            throw new Error(`[@withseam/firebase] GET ${resource}/${id}: HTTP ${response.status}`)
           found.push(read(resource, (await response.json()) as Document))
         }
         return found

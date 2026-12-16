@@ -18,14 +18,16 @@ const root = fileURLToPath(new URL("../", import.meta.url))
 const work = mkdtempSync(join(tmpdir(), "seam-package-smoke-"))
 const archives = join(work, "archives")
 const readJson = (path) => JSON.parse(readFileSync(path, "utf8"))
+const artifacts = new Map()
 
 function archive(name) {
-  const { version } = readJson(join(root, "packages", name.slice("seam-".length), "package.json"))
-  return `file:${join(archives, `${name}-${version}.tgz`)}`
+  const artifact = artifacts.get(name)
+  assert.ok(artifact, `No packed archive for ${name}`)
+  return `file:${join(archives, artifact.filename)}`
 }
 
 function installedVersion(name, owner) {
-  const directory = owner.slice("seam-".length)
+  const directory = artifacts.get(owner).directory
   const local = join(root, "packages", directory, "node_modules", name, "package.json")
   return readJson(existsSync(local) ? local : join(root, "node_modules", name, "package.json"))
     .version
@@ -178,24 +180,27 @@ try {
   execFileSync(process.execPath, [join(root, "scripts/pack-packages.mjs"), archives], {
     stdio: "inherit",
   })
-  checkConsumer("core", ["seam-core"])
-  checkConsumer("sqlite", ["seam-core", "seam-sql"], ["@types/node"])
-  checkConsumer("adapters", ["seam-core", "seam-firebase", "seam-gcs", "seam-mailpit"])
-  checkConsumer("s3", ["seam-core", "seam-s3"], ["@types/node"])
+  for (const artifact of readJson(join(archives, "pack-index.json"))) {
+    artifacts.set(artifact.name, artifact)
+  }
+  checkConsumer("core", ["@withseam/core"])
+  checkConsumer("sqlite", ["@withseam/core", "@withseam/sql"], ["@types/node"])
+  checkConsumer("adapters", ["@withseam/core", "@withseam/firebase", "@withseam/gcs", "@withseam/mailpit"])
+  checkConsumer("s3", ["@withseam/core", "@withseam/s3"], ["@types/node"])
   checkConsumer(
     "mysql",
-    ["seam-core", "seam-sql", "seam-drizzle"],
+    ["@withseam/core", "@withseam/sql", "@withseam/drizzle"],
     ["mysql2", "drizzle-orm"],
     mysqlUrl,
   )
-  checkConsumer("postgres", ["seam-core", "seam-sql"], ["pg"], postgresUrl)
+  checkConsumer("postgres", ["@withseam/core", "@withseam/sql"], ["pg"], postgresUrl)
   const prisma = readJson(join(root, "packages/prisma/package.json"))
-  checkConsumer("prisma", ["seam-core", "seam-sql", "seam-prisma"], ["mysql2", "pg"], mysqlUrl, {
+  checkConsumer("prisma", ["@withseam/core", "@withseam/sql", "@withseam/prisma"], ["mysql2", "pg"], mysqlUrl, {
     tools: { prisma: prisma.dependencies["@prisma/generator-helper"] },
     prepare: generatePrismaFixtures,
   })
-  checkConsumer("redis", ["seam-core", "seam-redis"], ["@redis/client"], redisUrl)
-  checkConsumer("playwright", ["seam-core", "seam-playwright"], ["playwright", "@types/node"])
+  checkConsumer("redis", ["@withseam/core", "@withseam/redis"], ["@redis/client"], redisUrl)
+  checkConsumer("playwright", ["@withseam/core", "@withseam/playwright"], ["playwright", "@types/node"])
 } finally {
   rmSync(work, { recursive: true, force: true })
 }

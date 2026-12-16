@@ -1,8 +1,8 @@
 import { readFile } from "node:fs/promises"
 import { chromium } from "playwright"
-import { createSeam, defineManifest, defineStore } from "seam-core"
-import { playwrightSchema, playwrightStore } from "seam-playwright"
-import { runtimeResource, runtimeStore } from "seam-playwright/runtime"
+import { createSeam, defineManifest, defineStore } from "@withseam/core"
+import { playwrightSchema, playwrightStore } from "@withseam/playwright"
+import { runtimeResource, runtimeStore } from "@withseam/playwright/runtime"
 
 export async function main() {
   if (process.env.SEAM_REQUIRE_INTEGRATION !== "1" && process.env.SEAM_TEST_PLAYWRIGHT !== "1")
@@ -29,7 +29,7 @@ export async function main() {
     if ((await seam.verify(contract)).passed) throw new Error("The changed session value passed")
 
     const runtimePage = await context.newPage()
-    const bridge = import.meta.resolve("seam-playwright/runtime-bridge")
+    const bridge = import.meta.resolve("@withseam/playwright/runtime-bridge")
     for (const name of ["runtime-bridge.js", "runtime-protocol.js"]) {
       const body = await readFile(new URL(name, bridge), "utf8")
       await runtimePage.route(`${origin}/${name}`, (route) =>

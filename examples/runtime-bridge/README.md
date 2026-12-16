@@ -24,7 +24,7 @@ fields and restores them with `setState()`.
 - [Playwright test and shared Manifest](./src/__tests__/bridge.integration.test.ts)
 
 The app imports `installRuntimeBridge` from
-`seam-playwright/runtime-bridge` in its test entry only. Call it once after
+`@withseam/playwright/runtime-bridge` in its test entry only. Call it once after
 the app initializes. Each named projection defines `read()` and can
 provide `restore(fields)`. Restore applies the supplied fields and
 resolves when they can be read back. Use a separate entry and build input
@@ -32,7 +32,7 @@ for production, as this example does. Keep passwords, session tokens and
 other secrets out of the projection.
 
 In the test, use `runtimeStore({ page, origin, resources })` from
-`seam-playwright/runtime`. Declare every projected field and enable
+`@withseam/playwright/runtime`. Declare every projected field and enable
 `setup: true` only for a resource with an app restorer. Use
 `runtimeResource<T>()` with `defineStore` to type a Manifest. The adapter
 provides the generated `runtimeId` key. Begin at the configured HTTP(S)

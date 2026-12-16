@@ -7,10 +7,10 @@ import {
   defineStore,
   expr,
   type Manifest,
-} from "seam-core"
-import { sqlStore, type Dialect, type SqlTable } from "seam-sql"
-import { mysqlDialect } from "seam-sql/mysql"
-import { postgresDialect } from "seam-sql/postgres"
+} from "@withseam/core"
+import { sqlStore, type Dialect, type SqlTable } from "@withseam/sql"
+import { mysqlDialect } from "@withseam/sql/mysql"
+import { postgresDialect } from "@withseam/sql/postgres"
 import { prismaSchema as mysqlSchema, prismaTables as mysqlTables } from "./mysql/schema.js"
 import {
   prismaSchema as postgresSchema,

@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest"
 import * as my from "drizzle-orm/mysql-core"
 import * as pg from "drizzle-orm/pg-core"
-import { createSeam, defineManifest, defineStore, expr } from "seam-core"
-import { sqlStore, type Dialect, type SqlTable } from "seam-sql"
+import { createSeam, defineManifest, defineStore, expr } from "@withseam/core"
+import { sqlStore, type Dialect, type SqlTable } from "@withseam/sql"
 import { databases, required } from "../../../sql/src/__tests__/dialects.js"
 import { drizzleSchema, drizzleTables } from "../index.js"
 
