@@ -43,6 +43,12 @@ transactional guarantee about concurrent writes to the same Web Storage
 key or the same cookie. It edits individual keys and preserves unrelated
 browser state.
 
+Cookie setup serializes writes through Seam in a context and reserves room
+before each insert. It counts every cookie in the context and refuses at
+180, Chromium's per-domain maximum. This conservative bound includes
+unrelated domains so the adapter can avoid quota eviction without a public
+suffix list. Finish application cookie writes before setup.
+
 IndexedDB, OPFS, partitioned cookies and application runtime state are
 outside this adapter. Capture APIs can be useful for creating a fresh
 Playwright context. Restoring IndexedDB into a live context requires

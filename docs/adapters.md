@@ -273,6 +273,12 @@ Cookie scope is host-based, so ports do not isolate cookies. The adapter
 checks the current document's origin for every Web Storage operation.
 Dispose of the test context to clean up its browser state.
 
+Chromium can evict unrelated cookies when a domain's cookie limit is
+exceeded. Setup conservatively refuses a cookie insert when the context
+already contains 180 cookies across all domains, paths and namespaces.
+Use a fresh context and finish application activity that writes cookies
+before running setup. [Chromium cookie limits](https://chromium.googlesource.com/chromium/src/+/main/net/cookies/cookie_monster.cc)
+
 Cookie values are secret. Web Storage values are secret by default. If the
 entire Web Storage prefix contains non-secret data, set
 `exposeWebStorageValues: true` to make its values available to references,

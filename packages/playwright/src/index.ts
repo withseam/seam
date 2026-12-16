@@ -55,6 +55,23 @@ function resourceName(resource: string): Resource {
 
 const cookieName = /^[!#$%&'*+.^_\x60|~0-9A-Za-z-]+$/
 const cookieValue = /^[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]*$/
+// Chromium's per-domain limit. Count the whole context so parent domains and
+// other paths always count toward the reservation, regardless of the PSL.
+const cookieCapacity = 180
+const cookieWrites = new WeakMap<BrowserContext, Promise<void>>()
+
+function serializeCookieWrite(context: BrowserContext, write: () => Promise<StoreRecord>) {
+  const pending = cookieWrites.get(context) ?? Promise.resolve()
+  const result = pending.then(write)
+  cookieWrites.set(
+    context,
+    result.then(
+      () => {},
+      () => {},
+    ),
+  )
+  return result
+}
 
 function storageOrigin(input: string): URL {
   if (typeof input !== "string") throw new Error("[seam-playwright] supply an HTTP(S) origin")
@@ -205,6 +222,13 @@ export function playwrightStore({
     if ((await cookies()).some((cookie) => cookie.name === name)) {
       throw new Error("[seam-playwright] the cookie key already exists")
     }
+    const count = (await context.cookies()).length
+    assertPage()
+    if (count >= cookieCapacity) {
+      throw new Error(
+        `[seam-playwright] the context is at the safe cookie capacity (${cookieCapacity}); use a fresh context`,
+      )
+    }
     try {
       await context.addCookies([
         { name, value, domain: scope.hostname, path: "/", secure, httpOnly, sameSite, expires },
@@ -232,7 +256,11 @@ export function playwrightStore({
       const value = fields.value
       if (typeof value !== "string")
         throw new Error(`[seam-playwright] ${resource}.value must be a string`)
-      if (resource === "cookies") return createCookie(name, value, fields)
+      if (resource === "cookies")
+        return serializeCookieWrite(context, async () => {
+          assertPage()
+          return createCookie(name, value, fields)
+        })
       const result = await chromiumStorage(page, {
         origin,
         prefix,

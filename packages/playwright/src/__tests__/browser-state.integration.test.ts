@@ -317,6 +317,59 @@ describe.skipIf(!run)("Chromium browser state", () => {
     ])
   })
 
+  test("refuses a cookie fixture at capacity without evicting unrelated cookies", async () => {
+    await context.addCookies(
+      Array.from({ length: 180 }, (_, index) => ({
+        name: "existing-" + index,
+        value: "keep-" + index,
+        url: origin,
+      })),
+    )
+    const jar = async () => (await context.cookies()).sort((a, b) => a.name.localeCompare(b.name))
+    const before = await jar()
+    expect(before).toHaveLength(180)
+
+    const seam = createSeam({ stores: { browser: browserStore() } })
+    const manifest = defineManifest("at capacity", (m) =>
+      m.entry("cookie", state.cookies, {
+        name: "seam-new",
+        value: "fixture",
+      }),
+    )
+    await expect(seam.setup(manifest)).rejects.toThrow(/cookie capacity/)
+    expect(await jar()).toEqual(before)
+  })
+
+  test("serializes cookie fixtures at the capacity boundary across Seam instances", async () => {
+    await context.addCookies(
+      Array.from({ length: 179 }, (_, index) => ({
+        name: "existing-" + index,
+        value: "keep-" + index,
+        url: origin,
+      })),
+    )
+    const jar = async () => (await context.cookies()).sort((a, b) => a.name.localeCompare(b.name))
+    const before = await jar()
+    expect(before).toHaveLength(179)
+
+    const attempt = (name: string) => {
+      const seam = createSeam({ stores: { browser: browserStore() } })
+      const manifest = defineManifest(name, (m) =>
+        m.entry("cookie", state.cookies, { name, value: "fixture" }),
+      )
+      return seam.setup(manifest)
+    }
+    const results = await Promise.allSettled([attempt("seam-one"), attempt("seam-two")])
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1)
+    const failures = results.filter((result) => result.status === "rejected")
+    expect(failures).toHaveLength(1)
+    expect(failures[0]?.reason).toMatchObject({ message: expect.stringMatching(/cookie capacity/) })
+
+    const after = await jar()
+    expect(after.filter((cookie) => cookie.name.startsWith("existing-"))).toEqual(before)
+    expect(after.filter((cookie) => cookie.name.startsWith(prefix))).toHaveLength(1)
+  })
+
   test("refuses ambiguous cookie namespaces rather than passing an absence", async () => {
     await context.addCookies([
       { name: "seam-token", value: "domain-cookie", domain: ".example.test", path: "/" },
