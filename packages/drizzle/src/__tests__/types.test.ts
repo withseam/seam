@@ -24,7 +24,8 @@ import {
   resourceType,
   rule,
 } from "@withseam/core"
-import { drizzleSchema, drizzleTables } from "../index.js"
+import { defineDrizzleStore } from "../index.js"
+import { drizzleTables } from "../table-metadata.js"
 
 /** The value type an expression evaluates to. */
 type ValueOf<E> = E extends Expr<infer T> ? T : never
@@ -55,8 +56,8 @@ const audit = my.mysqlTable("audit_log", {
 })
 const relationsLike = { notATable: true }
 
-const app = defineStore("app", drizzleSchema({ customers, orders, relationsLike }))
-const logs = defineStore("logs", drizzleSchema({ audit }))
+const app = defineDrizzleStore("app", { customers, orders, relationsLike }).resources
+const logs = defineDrizzleStore("logs", { audit }).resources
 const mail = defineStore("mail", {
   messages: resourceType<{ id: string; to: readonly string[]; subject: string }, "id">(),
 })
@@ -259,7 +260,7 @@ describe("the static mapping agrees with drizzleTables", () => {
     },
     (t) => [my.primaryKey({ columns: [t.tenant, t.seq] })],
   )
-  const s = defineStore("s", drizzleSchema({ kinds, myKinds }))
+  const s = defineDrizzleStore("s", { kinds, myKinds }).resources
 
   test("field names, value types, nullability and generated fields", () => {
     type K = FieldsOf<typeof s.kinds>

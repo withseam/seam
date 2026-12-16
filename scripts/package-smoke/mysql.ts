@@ -1,7 +1,7 @@
 import { int, mysqlTable, varchar } from "drizzle-orm/mysql-core"
-import { createSeam, defineManifest, defineStore, expr } from "@withseam/core"
-import { drizzleSchema, drizzleTables } from "@withseam/drizzle"
-import { sqlStore } from "@withseam/sql"
+import { createSeam, defineManifest, expr } from "@withseam/core"
+import { relations } from "drizzle-orm"
+import { defineDrizzleStore } from "@withseam/drizzle"
 import { mysqlDialect } from "@withseam/sql/mysql"
 
 const name = `pack_smoke_${crypto.randomUUID().slice(0, 8)}`
@@ -9,12 +9,12 @@ const rows = mysqlTable(name, {
   id: int("id").autoincrement().primaryKey(),
   label: varchar("label", { length: 50 }).notNull(),
 })
-const db = defineStore("db", drizzleSchema({ rows }))
+const db = defineDrizzleStore("db", { rows, rowsRelations: relations(rows, () => ({})) })
 const contract = defineManifest("one", (m) => {
-  const row = m.entry("row", db.rows, { id: expr.generated(), label: "packed" })
+  const row = m.entry("row", db.resources.rows, { id: expr.generated(), label: "packed" })
   const invalid = () => {
     // @ts-expect-error a generated MySQL int is a number, so this cannot match the label
-    m.entry("invalid", db.rows, { label: expr.ref(row, "id") })
+    m.entry("invalid", db.resources.rows, { label: expr.ref(row, "id") })
   }
   void invalid
 })
@@ -22,7 +22,7 @@ const contract = defineManifest("one", (m) => {
 export async function main(url?: string) {
   if (!url) return
   const dialect = mysqlDialect({ uri: url })
-  const seam = createSeam({ stores: { db: sqlStore({ dialect, tables: drizzleTables([rows]) }) } })
+  const seam = createSeam({ stores: db.bind(dialect) })
   try {
     await seam.verify(defineManifest("empty", () => {}))
     await dialect.query(

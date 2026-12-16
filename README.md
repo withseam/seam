@@ -39,19 +39,18 @@ import {
   rule,
   testTargets,
 } from "@withseam/core"
-import { drizzleSchema, drizzleTables } from "@withseam/drizzle"
+import { defineDrizzleStore } from "@withseam/drizzle"
 import { mailpitSchema, mailpitStore } from "@withseam/mailpit"
-import { sqlStore } from "@withseam/sql"
 import { postgresDialect } from "@withseam/sql/postgres"
 import * as schema from "./db/schema" // your Drizzle tables
 
 // What manifests may name: your tables and the mailbox, with their types.
-const db = defineStore("db", drizzleSchema(schema))
+const db = defineDrizzleStore("db", schema)
 const mail = defineStore("mail", mailpitSchema)
 
 // The state after a visitor signs up, declared once.
 const signedUp = defineManifest("signedUp", (m) => {
-  const user = m.entry("user", db.users, {
+  const user = m.entry("user", db.resources.users, {
     id: expr.generated(), // the database assigns it; verification observes it
     email: "kim@example.test",
     plan: "free",
@@ -63,17 +62,14 @@ const signedUp = defineManifest("signedUp", (m) => {
     subject: "Welcome",
   })
   // Exactly one user with this address.
-  m.complete(db.users, { email: "kim@example.test" })
+  m.complete(db.resources.users, { email: "kim@example.test" })
   return { user }
 })
 
 // Where the stores are, for this test run.
 const seam = createSeam({
   stores: {
-    db: sqlStore({
-      dialect: postgresDialect({ connectionString: process.env.DATABASE_URL! }),
-      tables: drizzleTables(Object.values(schema)),
-    }),
+    ...db.bind(postgresDialect({ connectionString: process.env.DATABASE_URL! })),
     mail: mailpitStore({ url: "http://127.0.0.1:8025" }),
   },
   // Databases named as test ones (seam_test) are allowed by default; a mailbox

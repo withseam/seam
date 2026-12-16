@@ -1,7 +1,11 @@
-import { describe, expect, test } from "vitest"
+import { describe, expect, expectTypeOf, test } from "vitest"
 import * as my from "drizzle-orm/mysql-core"
 import * as pg from "drizzle-orm/pg-core"
-import { drizzleTables } from "../index.js"
+import { defineDrizzleStore } from "../index.js"
+import { drizzleTables } from "../table-metadata.js"
+import { postgresDialect } from "@withseam/sql/postgres"
+import { sqliteDialect } from "@withseam/sql/sqlite"
+import * as schema from "./schema-module.js"
 
 const column = (table: ReturnType<typeof drizzleTables>[number], name: string) =>
   table.columns.find((c) => c.name === name)!
@@ -79,5 +83,43 @@ describe("PostgreSQL enums", () => {
       type: "string",
       nullable: true,
     })
+  })
+})
+
+describe("binding a Drizzle schema module", () => {
+  test("binds the same tables and store name with both typed handles and the adapter", async () => {
+    const db = defineDrizzleStore("app", schema)
+    expectTypeOf(db.resources.customerRelations).toBeUndefined()
+    expect(db.resources.orders).toEqual({ store: "app", resource: "app_orders" })
+    expect(Object.keys(db.resources).sort()).toEqual(["customers", "orders"])
+
+    const dialect = postgresDialect({ connectionString: "postgres://localhost/seam_test" })
+    try {
+      const stores = db.bind(dialect)
+      expect(Object.keys(stores)).toEqual(["app"])
+      expect(Object.keys(stores.app.resources).sort()).toEqual(["app_customers", "app_orders"])
+      expect(stores.app.resources.app_orders!.fields?.customer_id).toEqual({
+        type: "number",
+        nullable: false,
+      })
+      expect(db.bind(dialect).app).not.toBe(stores.app)
+    } finally {
+      await dialect.close()
+    }
+  })
+
+  test("refuses conflicting table definitions and a mismatched dialect", async () => {
+    const duplicate = pg.pgTable("app_customers", { id: pg.text().primaryKey() })
+    expect(() => defineDrizzleStore("app", { customers: schema.customers, duplicate })).toThrow(
+      /more than one table definition for "app_customers"/,
+    )
+    const dialect = sqliteDialect()
+    try {
+      expect(() => defineDrizzleStore("app", schema).bind(dialect)).toThrow(
+        /a postgres table cannot use the sqlite dialect/,
+      )
+    } finally {
+      await dialect.close()
+    }
   })
 })
