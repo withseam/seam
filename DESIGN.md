@@ -499,8 +499,9 @@ is an error. It is never silently omitted.
 **Cleanup** (ADR 0020). `seam.cleanup(fixture)` or `seam.cleanup(error)` uses
 the original setup snapshot or `SetupError` on its sandbox. It deletes
 only setup-owned insertions that the adapter can prove atomically. It works
-in reverse dependency order and retains an entry when a dependent write
-cannot be resolved. The result covers every attempted write, so unsupported
+in reverse order of the manifest's references and retains an entry when a
+dependent write cannot be resolved. Adapters enforce constraints outside
+the manifest. The result covers every attempted write, so unsupported
 resources and uncertain writes remain visible. Repeating cleanup retries
 unresolved operations without repeating successful deletions. There is no
 shared transaction across stores.

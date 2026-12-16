@@ -280,6 +280,14 @@ export class SetupError extends Error {
   }
 }
 
+function setupCauseMessage(cause: unknown): string {
+  try {
+    return String(cause instanceof Error ? cause.message : cause)
+  } catch {
+    return "the cause could not be displayed"
+  }
+}
+
 export async function setup(env: RunEnvironment, manifest: Manifest): Promise<Snapshot> {
   bind(env, manifest)
   for (const entry of manifest.entries.values()) {
@@ -312,7 +320,7 @@ export async function setup(env: RunEnvironment, manifest: Manifest): Promise<Sn
     if (!reported || error !== reported) {
       if (cleanupWrites.length === 0) throw error
       reported = report(
-        `[seam] setup of "${manifest.name}" failed: ${error instanceof Error ? error.message : String(error)}`,
+        `[seam] setup of "${manifest.name}" failed: ${setupCauseMessage(error)}`,
         [],
         { cause: error },
       )
@@ -459,7 +467,7 @@ async function buildFixture(
     } catch (error) {
       if (eventType) env.ledger.tainted.add(eventType)
       throw report(
-        `[seam] setup of "${manifest.name}" failed while writing "${entry.key}": ${error instanceof Error ? error.message : String(error)}`,
+        `[seam] setup of "${manifest.name}" failed while writing "${entry.key}": ${setupCauseMessage(error)}`,
         [],
         { cause: error },
       )
@@ -515,7 +523,7 @@ async function buildFixture(
   // A check that cannot decide (a store refusing) still keeps the receipt.
   const { decision, failures } = await run(env, plan, now, true).catch((error: unknown) => {
     throw report(
-      `[seam] setup of "${manifest.name}" could not check what it wrote: ${error instanceof Error ? error.message : String(error)}`,
+      `[seam] setup of "${manifest.name}" could not check what it wrote: ${setupCauseMessage(error)}`,
       [],
       { cause: error },
     )

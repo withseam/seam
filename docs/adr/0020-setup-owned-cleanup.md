@@ -34,8 +34,10 @@ with cascading effects.
 
 The receipt records attempts in setup order, including writes whose responses
 were lost. Cleanup traverses it in reverse order. When a dependent write
-remains unresolved, its referenced entries stay in place. Other independent
-deletions can proceed. The per-entry result identifies blockers, unsupported
+remains unresolved, entries it references in the manifest stay in place.
+The adapter remains responsible for other constraints and refusing deletes
+that would have side effects. Independent deletions can proceed. The
+per-entry result identifies blockers, unsupported
 resources, unconfirmed writes, ownership refusals and adapter failures.
 Once an insertion is deleted or proved gone, another cleanup call skips its
 adapter operation. A transient failure can be retried with the same receipt.

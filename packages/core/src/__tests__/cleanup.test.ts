@@ -242,6 +242,59 @@ test("keeps a write receipt when a later expression or the final fixture read fa
   expect(db.all("rows")).toEqual([])
 })
 
+test.each(["evaluation", "write", "readback"] as const)(
+  "retains a cleanup receipt when the %s error cannot be formatted",
+  async (stage) => {
+    const cause: unknown =
+      stage === "evaluation"
+        ? Object.create(null)
+        : Object.defineProperty(new Error(), "message", {
+            get() {
+              throw new Error("cannot get message")
+            },
+          })
+    const db = memoryStore({ rows: { key: ["id"] } })
+    const seam = createSeam({
+      stores: {
+        db: {
+          ...db,
+          async materialize(resource, values, recordOwnership) {
+            const row = await db.materialize(resource, values, recordOwnership)
+            if (stage === "write" && values.id === 2) throw cause
+            return row
+          },
+          async discover(resource, filters) {
+            if (stage === "readback") throw cause
+            return db.discover(resource, filters)
+          },
+        },
+      },
+    })
+    const secondId =
+      stage === "evaluation"
+        ? expr.rule({
+            id: "failed-sample",
+            valueType: "number",
+            sample() {
+              throw cause
+            },
+            member: () => ({ ok: true }),
+          })
+        : 2
+    const manifest = defineManifest("unprintable-error", (m) => {
+      m.entry("first", rows, { id: 1 })
+      m.entry("second", rows, { id: secondId })
+    })
+
+    const error = await failedSetup(seam, manifest)
+    expect(error.cause === cause).toBe(true)
+    expect(error.message).toMatch(/cause could not be displayed/)
+    expect(db.all("rows")).toHaveLength(stage === "evaluation" ? 1 : 2)
+    expect((await seam.cleanup(error)).complete).toBe(true)
+    expect(db.all("rows")).toEqual([])
+  },
+)
+
 test("retains resources when the adapter has no conditional cleanup method", async () => {
   const db = memoryStore({ rows: { key: ["id"] } })
   const adapter: StoreAdapter = {
