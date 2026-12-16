@@ -2,6 +2,42 @@ import { afterEach, describe, expect, test, vi } from "vitest"
 import { createSeam, defineManifest, resource } from "@withseam/core"
 import { firebaseAuthStore, firestoreStore } from "../index.js"
 
+describe("Firebase Auth diagnostics and evidence", () => {
+  const secret = "synthetic-test-password"
+  const user = { uid: "fixture-user", email: "fixture@example.test" }
+  const auth = () => firebaseAuthStore({ url: "http://emulator.invalid", projectId: "seam-test" })
+  afterEach(() => vi.unstubAllGlobals())
+
+  test("a create error does not expose a server's echo of the password", async () => {
+    vi.stubGlobal("fetch", async () =>
+      Response.json({ error: { message: `failed while creating ${secret}` } }, { status: 400 }),
+    )
+    await expect(auth().materialize("users", { ...user, password: secret })).rejects.toMatchObject({
+      message: "[@withseam/firebase] create user failed: HTTP 400",
+    })
+  })
+
+  test("a failed password check does not expose a server's echo of credentials", async () => {
+    vi.stubGlobal("fetch", async (url: string) =>
+      url.includes("accounts:lookup")
+        ? Response.json({ users: [{ localId: user.uid, email: user.email }] })
+        : Response.json({ error: { message: `upstream repeated ${secret}` } }, { status: 503 }),
+    )
+    await expect(
+      auth().checkSecret!("users", { uid: user.uid }, "password", secret),
+    ).rejects.toMatchObject({
+      message: "[@withseam/firebase] the password check failed: 503",
+    })
+  })
+
+  test("a response without list evidence cannot establish absence", async () => {
+    vi.stubGlobal("fetch", async () => Response.json({ status: "ok" }))
+    const seam = createSeam({ stores: { auth: auth() } })
+    const noUsers = defineManifest("no users", (m) => m.absent(resource("auth", "users"), {}))
+    await expect(seam.verify(noUsers)).rejects.toThrow(/incomplete listing/)
+  })
+})
+
 describe("project and database ids", () => {
   test("an id that would change the request path is refused (ADR 0017)", () => {
     const projectId = "demo-test/../../projects/prod"
