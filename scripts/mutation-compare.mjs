@@ -12,12 +12,62 @@
  *   node scripts/mutation-compare.mjs previous/ current/ > comparison.md
  */
 
+import { execFileSync } from "node:child_process"
 import { existsSync, readdirSync, readFileSync } from "node:fs"
-import { join } from "node:path"
+import { basename, join } from "node:path"
+import { isDeepStrictEqual } from "node:util"
 
-const [previousDir, currentDir] = process.argv.slice(2)
+const checkOnly = process.argv[2] === "--compatible"
+const [previousDir, currentDir] = process.argv.slice(checkOnly ? 3 : 2)
 const detected = (s) => s === "Killed" || s === "Timeout"
 const alive = (s) => s === "Survived" || s === "NoCoverage"
+
+function readJson(dir, name) {
+  if (!dir) return undefined
+  try {
+    return JSON.parse(readFileSync(join(dir, name), "utf8"))
+  } catch (error) {
+    if (error.code === "ENOENT" || error instanceof SyntaxError) return undefined
+    throw error
+  }
+}
+
+function measurementTools(commit) {
+  if (!/^[a-f0-9]{40}$/.test(commit)) return undefined
+  const paths = ["scripts/mutation.sh", "vitest.mutation.config.ts"]
+  try {
+    return execFileSync("git", ["rev-parse", ...paths.map((path) => `${commit}:${path}`)], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    })
+  } catch {
+    return undefined
+  }
+}
+
+function sameMeasurement(previous, current) {
+  if (previous?.scope === "partial" || current?.scope !== "full") return false
+  // Older reports lack `scope`. An exact match to the current full file set
+  // establishes equivalent coverage for those reports too.
+  if (!Array.isArray(previous?.files) || !Array.isArray(current.files) || !current.files.length)
+    return false
+  if (!isDeepStrictEqual([...previous.files].sort(), [...current.files].sort())) return false
+  const tools = measurementTools(previous.commit)
+  return (
+    tools !== undefined &&
+    tools === measurementTools(current.commit) &&
+    previous.config != null &&
+    isDeepStrictEqual(previous.config, current.config) &&
+    previous.files.every((file) => {
+      const report = readJson(previousDir, `${basename(file, ".ts")}.json`)
+      return report?.files && typeof report.files === "object"
+    })
+  )
+}
+
+const current = readJson(currentDir, "meta.json")
+const compatible = sameMeasurement(readJson(previousDir, "meta.json"), current)
+if (checkOnly) process.exit(compatible ? 0 : 1)
 
 function load(dir) {
   const mutants = new Map()
@@ -61,7 +111,7 @@ function load(dir) {
   return { mutants, groups, scores }
 }
 
-const before = load(previousDir)
+const before = load(compatible ? previousDir : undefined)
 const now = load(currentDir)
 // A group of identical mutants whose size changed cannot be matched by occurrence.
 const unmatched = new Set()
@@ -81,8 +131,15 @@ const newlySurviving = [...now.mutants].filter(
 const newlyKilled = [...now.mutants].filter(
   (e) => comparable(e) && detected(e[1]) && alive(before.mutants.get(e[0])),
 )
-const out = ["# Mutation testing: compared with the previous run", ""]
-if (before.mutants.size === 0) out.push("No previous reports: this run is the baseline.", "")
+const out = ["# Mutation testing", ""]
+if (compatible) out.push("Compared with the latest available comparable full run on main.", "")
+else if (current?.scope === "partial")
+  out.push("Partial run. Scores are reported without a baseline.", "")
+else
+  out.push(
+    "No comparable full reports available on main with the same files and measurement configuration.",
+    "",
+  )
 out.push("| File | Previous score | Score |", "| --- | --- | --- |")
 for (const [file, score] of [...now.scores].sort()) {
   const previous = before.scores.has(file) ? before.scores.get(file).toFixed(1) : "—"
