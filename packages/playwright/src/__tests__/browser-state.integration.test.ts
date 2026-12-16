@@ -70,6 +70,17 @@ describe.skipIf(!run)("Chromium browser state", () => {
     )
   }
 
+  test("refuses untyped configuration that would weaken the namespace or redaction", () => {
+    expect(() =>
+      // @ts-expect-error JavaScript callers can omit a required prefix.
+      playwrightStore({ page, origin }),
+    ).toThrow(/prefix must be a nonempty/)
+    expect(() =>
+      // @ts-expect-error JavaScript callers can pass a truthy non-boolean.
+      playwrightStore({ page, origin, prefix, exposeWebStorageValues: "false" }),
+    ).toThrow(/exposeWebStorageValues must be a boolean/)
+  })
+
   test("sets up and verifies all three resources without publishing their values", async () => {
     const seam = createSeam({ stores: { browser: browserStore() } })
     const fixture = defineManifest("browser fixture", (m) => {

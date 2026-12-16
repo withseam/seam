@@ -271,6 +271,7 @@ other paths are outside the resource. A parent-domain or partitioned
 cookie visible at `/` in the configured namespace causes a read error.
 Cookie scope is host-based, so ports do not isolate cookies. The adapter
 checks the current document's origin for every Web Storage operation.
+Dispose of the test context to clean up its browser state.
 
 Cookie values are secret. Web Storage values are secret by default. If the
 entire Web Storage prefix contains non-secret data, set

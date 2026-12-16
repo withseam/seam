@@ -57,6 +57,7 @@ const cookieName = /^[!#$%&'*+.^_\x60|~0-9A-Za-z-]+$/
 const cookieValue = /^[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]*$/
 
 function storageOrigin(input: string): URL {
+  if (typeof input !== "string") throw new Error("[seam-playwright] supply an HTTP(S) origin")
   let parsed: URL
   try {
     parsed = new URL(input)
@@ -99,8 +100,11 @@ export function playwrightStore({
 }: PlaywrightStoreOptions): StoreAdapter {
   const scope = storageOrigin(input)
   const origin = scope.origin
-  if (!cookieName.test(prefix)) {
+  if (typeof prefix !== "string" || !cookieName.test(prefix)) {
     throw new Error("[seam-playwright] prefix must be a nonempty cookie-name prefix")
+  }
+  if (typeof exposeWebStorageValues !== "boolean") {
+    throw new Error("[seam-playwright] exposeWebStorageValues must be a boolean")
   }
   const context = page.context()
   // Secure and nonsecure cookies share the same host/name/path identity.
