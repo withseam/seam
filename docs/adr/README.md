@@ -25,4 +25,6 @@ ADRs are not edited after acceptance; a later ADR supersedes an earlier one.
 | [0018](0018-typed-manifests.md)                | Typed manifests through resource and entry handles                                             |
 | [0019](0019-resource-capabilities.md)          | Declare fixture and discovery support per resource                                             |
 | [0020](0020-setup-owned-cleanup.md)            | Explicit cleanup with proof of setup ownership                                                 |
+| [0021](0021-sqlite-dialect.md)                 | SQLite through the SQL adapter with lossless storage reads and exact fixture readback           |
+| [0022](0022-prisma-schema-generator.md)        | Prisma ORM 7 generator for typed relational schemas                                             |
 | [0025](0025-playwright-browser-state.md)      | Scope browser state by Chromium context, page, origin and key prefix                           |

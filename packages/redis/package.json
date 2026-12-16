@@ -1,0 +1,18 @@
+{
+  "name": "seam-redis",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Seam store adapter for namespaced Redis and Valkey string keys.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@redis/client": "^5.12.5",
+    "seam-core": "workspace:*"
+  },
+  "devDependencies": {
+    "seam-sql": "workspace:*"
+  }
+}

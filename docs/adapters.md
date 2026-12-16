@@ -240,6 +240,11 @@ The generated conformance suite runs on memory, MySQL and PostgreSQL. The
 single-resource suite runs against GCS, Firestore, Firebase Auth and MailPit
 emulators in CI. Each adapter also runs store-specific integration tests.
 
+Redis and Valkey support direct key discovery, byte strings and observable
+absolute expiry. Every completeness or absence scope must name its key.
+See the [Redis adapter guide](../packages/redis/README.md) for its direct-key
+capability, connection guard, and runnable example.
+
 Firebase Auth refuses a listing that reaches `listingCap`. Configure an
 integer from 1 to 500 (the default). The service may report only the capped
 count, so that count cannot establish that every user was read.
@@ -250,6 +255,30 @@ refused before the adapter sends a request. Firestore's direct read by id
 answers 404 both for a missing document and for a missing database;
 seam-firebase lists the collection once before trusting a 404, so a misnamed
 `database` fails instead of reading as absent.
+
+### SQLite
+
+Import `sqliteDialect` from `seam-sql/sqlite`. Its default is an in-memory
+database with no external service. The same connection is available as
+`dialect.database` for application queries. The dialect requires Node 22.13
+or later in the Node 22 line or Node 24, and a UTF-8 database.
+
+| Capability | SQLite support |
+| --- | --- |
+| Setup and verification | Persistent tables in the main database, with exhaustive discovery |
+| Identity and removal checks | A declared non-null primary key, including composite keys |
+| Generated values | Rowid aliases, database defaults and generated columns |
+| References, completeness and absence | Supported, including references to and from other stores |
+| Values | `INT` and `INTEGER` as bigint, `REAL` as number, `TEXT` as string, `BLOB` as Bytes, and NULL for nullable fields |
+| Unsupported | Ambiguous or other affinities, implicit temporal or decimal mapping, event windows and secret fields |
+
+Use `sqliteDialect({ path })` for a file database. The sandbox uses the
+filename for its default test-target policy and reports the full path.
+After each insert, Seam reads the row the database actually stored inside
+a savepoint, including changes made by AFTER triggers. A trigger that
+moves the row's primary key causes the insert to roll back.
+
+The [SQLite example](../examples/sqlite/README.md) runs without Docker.
 
 ### Playwright
 

@@ -49,11 +49,21 @@ jobs:
         image: axllent/mailpit:v1.34
         ports:
           - 8025:8025
+      valkey:
+        image: valkey/valkey:8.1.6@sha256:1f84517eca8e0dd9585ed57c572796f32839e1b0e7ce07ad28e6bce098468371
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="valkey-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
     env:
       SEAM_TEST_MAILPIT_URL: http://127.0.0.1:8025
       SEAM_TEST_GCS_URL: http://127.0.0.1:4443
       SEAM_TEST_FIRESTORE_URL: http://127.0.0.1:8080
       SEAM_TEST_FIREBASE_AUTH_URL: http://127.0.0.1:9099
+      SEAM_TEST_REDIS_URL: redis://127.0.0.1:6379
       SEAM_TEST_MYSQL_URL: mysql://root@127.0.0.1:3306/seam_test
       SEAM_TEST_POSTGRES_URL: postgres://postgres:postgres@127.0.0.1:5432/seam_test
       # A missing database or emulator fails the run instead of skipping its suite.
