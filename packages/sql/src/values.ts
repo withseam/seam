@@ -4,17 +4,8 @@
  * sees it; each dialect then only handles its own text formats.
  */
 
-import {
-  Bytes,
-  Decimal,
-  Instant,
-  LocalDate,
-  LocalDateTime,
-  formatValue,
-  toSeamValue,
-  valueKind,
-  type SeamValue,
-} from "@withseam/core"
+import { Bytes, Decimal, Instant, LocalDate, LocalDateTime, type SeamValue } from "@withseam/core"
+import { toSeamValue, valueKind } from "@withseam/core/adapter"
 import type { SqlColumn } from "./schema.js"
 
 export interface TimeFormats {
@@ -25,9 +16,7 @@ export interface TimeFormats {
 export function fromDriverValue(raw: unknown, column: SqlColumn, formats: TimeFormats): SeamValue {
   if (raw === null || raw === undefined) return null
   const fail = () =>
-    new Error(
-      `[@withseam/sql] ${column.name}: cannot read ${String(raw)} (${typeof raw}) as ${column.type}`,
-    )
+    new Error(`[@withseam/sql] ${column.name}: cannot read ${typeof raw} as ${column.type}`)
   switch (column.type) {
     case "number":
       if (typeof raw === "number") return raw
@@ -116,7 +105,7 @@ export function toDriverValue(value: SeamValue, column: SqlColumn): unknown {
   const kind = valueKind(value)
   const expect = (type: string) => {
     if (kind !== type) {
-      throw new Error(`[@withseam/sql] ${column.name}: ${formatValue(value)} is not a ${column.type}`)
+      throw new Error(`[@withseam/sql] ${column.name}: expected ${column.type}, got ${kind}`)
     }
   }
   switch (column.type) {

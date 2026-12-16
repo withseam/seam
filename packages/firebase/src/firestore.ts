@@ -9,14 +9,13 @@
 import {
   Bytes,
   Instant,
-  formatValue,
-  valueKind,
   type Filter,
   type StoreRecord,
   type ResourceSpec,
   type SeamValue,
   type StoreAdapter,
 } from "@withseam/core"
+import { valueKind } from "@withseam/core/adapter"
 
 export interface FirestoreOptions {
   /** e.g. http://127.0.0.1:8080 for the emulator, https://firestore.googleapis.com otherwise. */
@@ -60,7 +59,8 @@ function endpointOf(url: string): string {
 }
 
 export function toFirestore(value: SeamValue, path: string): Value {
-  switch (valueKind(value)) {
+  const kind = valueKind(value)
+  switch (kind) {
     case "null":
       return { nullValue: null }
     case "boolean":
@@ -93,7 +93,7 @@ export function toFirestore(value: SeamValue, path: string): Value {
         },
       }
     default:
-      throw new Error(`[@withseam/firebase] ${path}: Firestore has no type for ${formatValue(value)}`)
+      throw new Error(`[@withseam/firebase] ${path}: Firestore has no type for ${kind}`)
   }
 }
 

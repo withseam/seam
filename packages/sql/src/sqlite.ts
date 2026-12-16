@@ -3,7 +3,8 @@
 import { lstatSync, realpathSync } from "node:fs"
 import { basename, dirname, join, resolve } from "node:path"
 import { DatabaseSync, type SQLInputValue } from "node:sqlite"
-import { Bytes, valueEquals, type SeamValue } from "@withseam/core"
+import { Bytes, type SeamValue } from "@withseam/core"
+import { valueEquals } from "@withseam/core/adapter"
 import { assertIdentifier, type Dialect, type Row } from "./dialect.js"
 import type { SqlColumn, SqlTable } from "./schema.js"
 

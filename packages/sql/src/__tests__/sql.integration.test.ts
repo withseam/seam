@@ -12,10 +12,10 @@ import {
   expr,
   resourceType,
   rule,
-  valueEquals,
   type Seam,
   type SeamValue,
 } from "@withseam/core"
+import { valueEquals } from "@withseam/core/adapter"
 import type { Dialect } from "../dialect.js"
 import { sqlStore, type SqlStore } from "../store.js"
 import { databases, required } from "./dialects.js"

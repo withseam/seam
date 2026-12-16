@@ -8,6 +8,12 @@ identity; the core does all of that, the same way for every store
 
 ## The protocol
 
+Store adapters use the protocol types from `@withseam/core`. The
+`@withseam/core/adapter` entry provides `toSeamValue` to normalize input,
+`valueKind` for representation checks, and `valueEquals` for lossless
+round-trip checks. Core remains responsible for evaluating contract fields,
+references and scopes.
+
 ```ts
 interface StoreAdapter {
   readonly resources: Readonly<Record<string, ResourceSpec>>

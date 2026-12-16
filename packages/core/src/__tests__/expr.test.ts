@@ -7,12 +7,11 @@ import {
   resourceType,
   rule,
   seededRandom,
-  toSeamValue,
-  valueEquals,
   type Bytes,
   type Rule,
   type SeamValue,
 } from "../index.js"
+import { toSeamValue, valueEquals } from "../adapter.js"
 import { Expr, Literal, RefExpr, RuleExpr, refsOf, toExpr } from "../expr.js"
 
 const db = defineStore("db", {

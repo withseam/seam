@@ -8,8 +8,8 @@ import {
   defineStore,
   expr,
   resourceType,
-  valueEquals,
 } from "@withseam/core"
+import { valueEquals } from "@withseam/core/adapter"
 import { resourceConformanceSuite } from "@withseam/core/testkit"
 import { sqlStore } from "@withseam/sql"
 import { postgresDialect } from "@withseam/sql/postgres"
