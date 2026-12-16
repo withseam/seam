@@ -1,5 +1,5 @@
 import { expect, test } from "vitest"
-import { copyRuntimeRecord } from "../runtime-protocol.js"
+import { copyRuntimeRecord, encodeRuntimeRecord } from "../runtime-protocol.js"
 
 test("runtime state is copied losslessly across the JSON boundary", () => {
   const original = Object.fromEntries([
@@ -7,9 +7,34 @@ test("runtime state is copied losslessly across the JSON boundary", () => {
     ["list", [0, null, "x"]],
   ])
   const result = copyRuntimeRecord(original)
-  expect(JSON.parse(JSON.stringify(result))).toEqual(original)
+  expect(JSON.parse(encodeRuntimeRecord(original))).toEqual(original)
   expect(Object.getPrototypeOf(result)).toBe(Object.prototype)
   expect(result.list).not.toBe(original.list)
+})
+
+test("wire encoding ignores inherited serializers on objects and arrays", () => {
+  const original = { list: [{ status: "draft" }], own: { toJSON: "literal data" } }
+  const objectSerializer = Object.getOwnPropertyDescriptor(Object.prototype, "toJSON")
+  const arraySerializer = Object.getOwnPropertyDescriptor(Array.prototype, "toJSON")
+  let payload: string
+  try {
+    Object.defineProperty(Object.prototype, "toJSON", {
+      value: () => "replacement object",
+      configurable: true,
+    })
+    Object.defineProperty(Array.prototype, "toJSON", {
+      value: () => ["replacement array"],
+      configurable: true,
+    })
+    payload = encodeRuntimeRecord(original)
+  } finally {
+    if (objectSerializer) Object.defineProperty(Object.prototype, "toJSON", objectSerializer)
+    else Reflect.deleteProperty(Object.prototype, "toJSON")
+    if (arraySerializer) Object.defineProperty(Array.prototype, "toJSON", arraySerializer)
+    else Reflect.deleteProperty(Array.prototype, "toJSON")
+  }
+  expect(JSON.parse(payload)).toEqual(original)
+  expect(Object.getPrototypeOf(original.list)).toBe(Array.prototype)
 })
 
 test.each([

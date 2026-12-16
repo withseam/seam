@@ -233,6 +233,32 @@ describe.skipIf(!enabled)("App-owned runtime state in Chromium", () => {
     expect(await other.getByLabel("Selected room").textContent()).toBe("None")
   })
 
+  test("the app's inherited JSON serializer cannot change observed evidence", async () => {
+    const page = await open("test-pinia")
+    await page.evaluate(() => {
+      Object.defineProperty(Object.prototype, "toJSON", {
+        value() {
+          if (
+            Object.hasOwn(this, "selectedRoomId") &&
+            Object.hasOwn(this, "proposalId") &&
+            Object.hasOwn(this, "status")
+          ) {
+            return { ...this, status: "submitted" }
+          }
+          return this
+        },
+        configurable: true,
+      })
+    })
+    const seam = createSeam({ stores: { runtime: state(page) } })
+    const submitted = defineManifest("submitted before clicking", (m) =>
+      m.entry("editor", runtime.editor, { status: "submitted" }),
+    )
+    expect(await page.getByLabel("Proposal status").textContent()).toBe("draft")
+    expect((await seam.verify(submitted)).passed).toBe(false)
+    expect((await seam.verify(empty)).passed).toBe(true)
+  })
+
   test("observe-only state cannot be used for setup, before any other store writes", async () => {
     const page = await open("test-pinia")
     const database = memoryStore({ proposals: { key: ["id"], generated: ["id"] } })

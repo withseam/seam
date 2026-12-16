@@ -78,3 +78,17 @@ export function copyRuntimeRecord(value: unknown): RuntimeRecord {
   }
   return copyValue(value, new Set()) as RuntimeRecord
 }
+
+function removeWirePrototypes(value: RuntimeValue): void {
+  if (value !== null && typeof value === "object") {
+    for (const child of Object.values(value)) removeWirePrototypes(child)
+    Object.setPrototypeOf(value, null)
+  }
+}
+
+export function encodeRuntimeRecord(value: unknown): string {
+  const state = copyRuntimeRecord(value)
+  // JSON.stringify consults inherited toJSON methods, even on plain arrays and objects.
+  removeWirePrototypes(state)
+  return JSON.stringify(state)
+}

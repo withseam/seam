@@ -2,6 +2,7 @@ import {
   RUNTIME_BRIDGE,
   RUNTIME_DOCUMENT_CHANGED,
   copyRuntimeRecord,
+  encodeRuntimeRecord,
   type RuntimeBridge,
   type RuntimeRecord,
 } from "./runtime-protocol.js"
@@ -59,8 +60,7 @@ export function installRuntimeBridge(ports: Readonly<Record<string, RuntimePort>
       } catch {
         throw new Error(`[seam-runtime] app could not read runtime resource "${request.name}"`)
       }
-      const state = copyRuntimeRecord(observed)
-      return { runtimeId, payload: JSON.stringify(state) }
+      return { runtimeId, payload: encodeRuntimeRecord(observed) }
     },
   }
   Object.defineProperty(window, RUNTIME_BRIDGE, { value: Object.freeze(bridge) })

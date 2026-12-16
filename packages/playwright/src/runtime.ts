@@ -5,6 +5,7 @@ import {
   RUNTIME_BRIDGE,
   RUNTIME_DOCUMENT_CHANGED,
   copyRuntimeRecord,
+  encodeRuntimeRecord,
   type RuntimeBridge,
   type RuntimeOperation,
   type RuntimeRecord,
@@ -146,7 +147,7 @@ export function runtimeStore({
         throw new Error(`[seam-runtime] ${name} cannot be restored`)
       const state = copyRuntimeRecord(values)
       validateFields(name, state, true)
-      return record({ name, kind: "restore", payload: JSON.stringify(state) })
+      return record({ name, kind: "restore", payload: encodeRuntimeRecord(state) })
     },
     async discover(name) {
       spec(name)
