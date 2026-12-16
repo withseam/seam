@@ -18,8 +18,9 @@ claims overlap when they cover the same or nested prefixes. A claim with no
 prefix covers the whole partition. Claims describe the registration's complete
 read and write surface and must remain stable for its lifetime.
 
-The sandbox refuses overlap between registrations during guard initialization,
-before any fixture write or evidence discovery. This preserves the existing
+The sandbox refuses overlapping claims within and between registrations
+during guard initialization, before any fixture write or evidence discovery.
+This preserves the existing
 location keys, event ledger and assignment solver. External adapters with
 resources must report claims. Separate instances of an in-process adapter can
 use distinct opaque domains. A wrapper must forward the wrapped target's

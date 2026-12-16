@@ -55,6 +55,22 @@ describe("SQLite storage guarantees", () => {
     await expect(seam.verify(manifest)).rejects.toThrow(/stores "db" and "alias" overlap/)
   })
 
+  test("case aliases of one SQLite table cannot be declared in a single SQL adapter", async () => {
+    dialect.database.exec(
+      "CREATE TABLE items (id INTEGER PRIMARY KEY) STRICT; INSERT INTO items VALUES (1)",
+    )
+    const [table] = await dialect.introspect(["items"])
+    const alias = { ...table!, name: "ITEMS" }
+    const seam = createSeam({ stores: { db: sqlStore({ dialect, tables: [table!, alias] }) } })
+    const manifest = defineManifest("two names for the same row", (m) => {
+      m.entry("first", items, { id: 1n })
+      m.entry("second", resource("db", "ITEMS"), { id: 1n })
+    })
+    await expect(seam.verify(manifest)).rejects.toThrow(
+      /store "db" declares overlapping physical resources/,
+    )
+  })
+
   test("two SQLite connections through hard links cannot register the same table", async () => {
     const dir = mkdtempSync(join(tmpdir(), "seam-sqlite-test-"))
     const primaryPath = join(dir, "primary_test.sqlite")

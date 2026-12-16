@@ -121,13 +121,12 @@ function checkStorage(targets: ReadonlyMap<string, StoreTarget>) {
       claimed.set(domain, partitions)
       const registrations = partitions.get(partition) ?? []
       for (const other of registrations) {
-        if (
-          other.store !== store &&
-          (prefix.startsWith(other.prefix) || other.prefix.startsWith(prefix))
-        ) {
-          throw new Error(
-            `[seam] stores ${JSON.stringify(other.store)} and ${JSON.stringify(store)} overlap in physical storage; register each resource once per sandbox`,
-          )
+        if (prefix.startsWith(other.prefix) || other.prefix.startsWith(prefix)) {
+          const conflict =
+            other.store === store
+              ? `store ${JSON.stringify(store)} declares overlapping physical resources`
+              : `stores ${JSON.stringify(other.store)} and ${JSON.stringify(store)} overlap in physical storage`
+          throw new Error(`[seam] ${conflict}; register each resource once per sandbox`)
         }
       }
       registrations.push({ store, prefix })

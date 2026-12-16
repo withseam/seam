@@ -87,7 +87,7 @@ process. Otherwise return `{ kind: "external", system, endpoint, names, storage 
   A missing prefix claims the entire partition. External stores with
   resources need at least one claim. In-process stores can also supply
   claims when multiple adapter objects can wrap the same storage. Keep
-  claims stable for the lifetime of the registration and omit credentials
+  claims disjoint and stable for the lifetime of the registration. Omit credentials
   (ADR 0027).
 
 The guard catches configuration mistakes. It does not replace separate
