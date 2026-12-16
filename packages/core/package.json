@@ -1,5 +1,5 @@
 {
-  "name": "seam-core",
+  "name": "@withseam/core",
   "version": "0.0.0",
   "private": true,
   "description": "Seam core: state contracts, values, rules, observations and verification.",

@@ -13,7 +13,7 @@ import {
   type StoreRecord,
   type ResourceSpec,
   type StoreAdapter,
-} from "seam-core"
+} from "@withseam/core"
 
 export interface S3Options {
   readonly endpoint: string
@@ -68,7 +68,7 @@ function objectKey(key: unknown): string {
     Buffer.byteLength(key) > 1024 ||
     key.split("/").some((segment) => segment === "." || segment === "..")
   )
-    throw new Error("[seam-s3] expected a nonempty S3 key without dot segments")
+    throw new Error("[@withseam/s3] expected a nonempty S3 key without dot segments")
   return key
 }
 
@@ -82,26 +82,26 @@ function objectMetadata(metadata: unknown): Record<string, string> | undefined {
       ([key, value]) => /^[a-z0-9_-]+$/.test(key) && typeof value === "string",
     )
   )
-    throw new Error("[seam-s3] object metadata must map lowercase header names to strings")
+    throw new Error("[@withseam/s3] object metadata must map lowercase header names to strings")
   return metadata as Record<string, string>
 }
 
 export function s3Store(options: S3Options): S3Store {
   const endpoint = new URL(options.endpoint)
   if (!["http:", "https:"].includes(endpoint.protocol) || endpoint.username || endpoint.password)
-    throw new Error("[seam-s3] endpoint must be an HTTP(S) URL without credentials")
+    throw new Error("[@withseam/s3] endpoint must be an HTTP(S) URL without credentials")
   const pageSize = options.pageSize ?? 1000
   if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 1000)
-    throw new Error("[seam-s3] pageSize must be an integer from 1 to 1000")
+    throw new Error("[@withseam/s3] pageSize must be an integer from 1 to 1000")
   const buckets = new Set(options.buckets)
   if (
     !buckets.size ||
     [...buckets].some((bucket) => !/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(bucket))
   )
-    throw new Error("[seam-s3] configure at least one valid general-purpose bucket name")
+    throw new Error("[@withseam/s3] configure at least one valid general-purpose bucket name")
   const bucketOf = (value: unknown) => {
     if (typeof value !== "string" || !buckets.has(value))
-      throw new Error("[seam-s3] an object read or write must name a configured bucket")
+      throw new Error("[@withseam/s3] an object read or write must name a configured bucket")
     return value
   }
   const client = new S3Client({
@@ -127,15 +127,15 @@ export function s3Store(options: S3Options): S3Store {
       !object.LastModified
     ) {
       if (body instanceof Readable) body.destroy()
-      throw new Error(`[seam-s3] incomplete or changed object response for ${bucket}/${key}`)
+      throw new Error(`[@withseam/s3] incomplete or changed object response for ${bucket}/${key}`)
     }
     if (object.ContentEncoding) {
       if (body instanceof Readable) body.destroy()
-      throw new Error(`[seam-s3] ${bucket}/${key} has unsupported Content-Encoding`)
+      throw new Error(`[@withseam/s3] ${bucket}/${key} has unsupported Content-Encoding`)
     }
     const content = await body.transformToByteArray()
     if (content.byteLength !== length)
-      throw new Error(`[seam-s3] ${bucket}/${key} returned fewer or more bytes than declared`)
+      throw new Error(`[@withseam/s3] ${bucket}/${key} returned fewer or more bytes than declared`)
     return Object.freeze({
       bucket,
       key,
@@ -167,27 +167,27 @@ export function s3Store(options: S3Options): S3Store {
         typeof page.IsTruncated !== "boolean" ||
         page.KeyCount !== entries.length
       )
-        throw new Error(`[seam-s3] incomplete listing for ${bucket}`)
+        throw new Error(`[@withseam/s3] incomplete listing for ${bucket}`)
       for (const entry of entries) {
         if (typeof entry.Key !== "string")
-          throw new Error(`[seam-s3] missing listed object key in ${bucket}`)
+          throw new Error(`[@withseam/s3] missing listed object key in ${bucket}`)
         const key = objectKey(decodeURIComponent(entry.Key))
         if (!entry.ETag || objects.has(key))
-          throw new Error(`[seam-s3] inconsistent listing for ${bucket}/${key}`)
+          throw new Error(`[@withseam/s3] inconsistent listing for ${bucket}/${key}`)
         objects.set(key, entry.ETag)
       }
       token = page.NextContinuationToken
       if (page.IsTruncated) {
         if (!token || tokens.has(token))
-          throw new Error(`[seam-s3] invalid continuation token for ${bucket}`)
+          throw new Error(`[@withseam/s3] invalid continuation token for ${bucket}`)
         tokens.add(token)
-      } else if (token) throw new Error(`[seam-s3] unexpected continuation token for ${bucket}`)
+      } else if (token) throw new Error(`[@withseam/s3] unexpected continuation token for ${bucket}`)
     } while (token)
     return objects
   }
 
   const checkResource = (resource: string) => {
-    if (resource !== "objects") throw new Error(`[seam-s3] unknown resource type "${resource}"`)
+    if (resource !== "objects") throw new Error(`[@withseam/s3] unknown resource type "${resource}"`)
   }
 
   return {
@@ -203,10 +203,10 @@ export function s3Store(options: S3Options): S3Store {
       const bucket = bucketOf(values.bucket)
       const key = objectKey(values.key)
       if (!(values.content instanceof Bytes))
-        throw new Error("[seam-s3] objects.content must be bytes")
+        throw new Error("[@withseam/s3] objects.content must be bytes")
       const contentType = values.contentType ?? "application/octet-stream"
       if (typeof contentType !== "string")
-        throw new Error("[seam-s3] objects.contentType must be a string")
+        throw new Error("[@withseam/s3] objects.contentType must be a string")
       const result = await client.send(
         new PutObjectCommand({
           Bucket: bucket,
@@ -217,12 +217,12 @@ export function s3Store(options: S3Options): S3Store {
           Metadata: objectMetadata(values.metadata),
         }),
       )
-      if (!result.ETag) throw new Error(`[seam-s3] no ETag returned writing ${bucket}/${key}`)
+      if (!result.ETag) throw new Error(`[@withseam/s3] no ETag returned writing ${bucket}/${key}`)
       return read(bucket, key, result.ETag)
     },
     async discover(resource, filters) {
       checkResource(resource)
-      if (!filters.length) throw new Error("[seam-s3] discovery needs a configured bucket")
+      if (!filters.length) throw new Error("[@withseam/s3] discovery needs a configured bucket")
       const byBucket = new Map<string, Map<string, string>>()
       for (const filter of filters) {
         const bucket = bucketOf(filter.bucket)
@@ -232,7 +232,7 @@ export function s3Store(options: S3Options): S3Store {
           if (prefix !== undefined && key !== prefix) continue
           const previous = objects.get(key)
           if (previous !== undefined && previous !== etag)
-            throw new Error(`[seam-s3] object changed during discovery: ${bucket}/${key}`)
+            throw new Error(`[@withseam/s3] object changed during discovery: ${bucket}/${key}`)
           objects.set(key, etag)
         }
         byBucket.set(bucket, objects)

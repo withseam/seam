@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Mutation testing of seam-core with StrykerJS, one file at a time, so a long
+# Mutation testing of @withseam/core with StrykerJS, one file at a time, so a long
 # run keeps the reports of the files it finished. SEAM_EXEC runs a package
 # binary: `vp exec` by default, `pnpm exec` in CI.
 #

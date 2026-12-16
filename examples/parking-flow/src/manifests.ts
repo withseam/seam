@@ -16,8 +16,8 @@ import {
   resourceType,
   rule,
   type EntryHandle,
-} from "seam-core"
-import { mailpitSchema } from "seam-mailpit"
+} from "@withseam/core"
+import { mailpitSchema } from "@withseam/mailpit"
 
 export const LOT = "north"
 

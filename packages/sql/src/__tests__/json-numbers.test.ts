@@ -1,5 +1,5 @@
 /**
- * JSON numbers are read exactly or refused (seam-sql parseJson), whatever
+ * JSON numbers are read exactly or refused (@withseam/sql parseJson), whatever
  * their spelling: a rounded double can print the same digits.
  */
 

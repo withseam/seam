@@ -1,8 +1,8 @@
 import { int, mysqlTable, varchar } from "drizzle-orm/mysql-core"
-import { createSeam, defineManifest, defineStore, expr } from "seam-core"
-import { drizzleSchema, drizzleTables } from "seam-drizzle"
-import { sqlStore } from "seam-sql"
-import { mysqlDialect } from "seam-sql/mysql"
+import { createSeam, defineManifest, defineStore, expr } from "@withseam/core"
+import { drizzleSchema, drizzleTables } from "@withseam/drizzle"
+import { sqlStore } from "@withseam/sql"
+import { mysqlDialect } from "@withseam/sql/mysql"
 
 const name = `pack_smoke_${crypto.randomUUID().slice(0, 8)}`
 const rows = mysqlTable(name, {

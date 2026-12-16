@@ -4,7 +4,7 @@
  * evaluates everything else.
  */
 
-import type { Filter, StoreRecord, StoreAdapter } from "seam-core"
+import type { Filter, StoreRecord, StoreAdapter } from "@withseam/core"
 import type { Dialect, Row } from "./dialect.js"
 import { resourceSpec, type SqlColumn, type SqlTable } from "./schema.js"
 
@@ -24,12 +24,12 @@ export function sqlStore({ dialect, tables }: SqlStoreOptions): SqlStore {
   const byName = new Map(tables.map((table) => [table.name, table]))
   const tableOf = (name: string) => {
     const table = byName.get(name)
-    if (!table) throw new Error(`[seam-sql] unknown table "${name}"`)
+    if (!table) throw new Error(`[@withseam/sql] unknown table "${name}"`)
     return table
   }
   const columnOf = (table: SqlTable, name: string) => {
     const column = table.columns.find((c) => c.name === name)
-    if (!column) throw new Error(`[seam-sql] ${table.name} has no column "${name}"`)
+    if (!column) throw new Error(`[@withseam/sql] ${table.name} has no column "${name}"`)
     return column
   }
   const read = (table: SqlTable, row: Row): StoreRecord =>
@@ -38,7 +38,7 @@ export function sqlStore({ dialect, tables }: SqlStoreOptions): SqlStore {
         table.columns.map((c) => {
           // A declared column the result does not contain is a schema mismatch, never NULL.
           if (!Object.hasOwn(row, c.name)) {
-            throw new Error(`[seam-sql] ${table.name}: the result has no column "${c.name}"`)
+            throw new Error(`[@withseam/sql] ${table.name}: the result has no column "${c.name}"`)
           }
           return [c.name, dialect.fromDriver(row[c.name], c)]
         }),

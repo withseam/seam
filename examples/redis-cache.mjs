@@ -1,6 +1,6 @@
 import { createClient } from "@redis/client"
-import { Instant, createSeam, defineManifest, defineStore } from "seam-core"
-import { redisSchema, redisStore } from "seam-redis"
+import { Instant, createSeam, defineManifest, defineStore } from "@withseam/core"
+import { redisSchema, redisStore } from "@withseam/redis"
 
 const url = process.env.SEAM_TEST_REDIS_URL ?? "redis://127.0.0.1:6379"
 const namespace = `seam-test-${crypto.randomUUID()}`

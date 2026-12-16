@@ -1,4 +1,4 @@
-import { installRuntimeBridge, type RuntimePort } from "seam-playwright/runtime-bridge"
+import { installRuntimeBridge, type RuntimePort } from "@withseam/playwright/runtime-bridge"
 import type { Editor } from "./editor.js"
 import { mountZustandEditor } from "./zustand.js"
 

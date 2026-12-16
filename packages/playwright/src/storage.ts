@@ -85,7 +85,7 @@ interface ChromiumCookie {
 export function chromiumCookies(page: Page, origin: string): Promise<readonly ChromiumCookie[]> {
   return inChromiumSession(
     page,
-    `[seam-playwright] could not read cookies for ${origin}`,
+    `[@withseam/playwright] could not read cookies for ${origin}`,
     async (session) => {
       // Playwright's cookie projection drops opaque partitions and turns an
       // omitted SameSite into Lax. Use the underlying page context's evidence.
@@ -97,7 +97,7 @@ export function chromiumCookies(page: Page, origin: string): Promise<readonly Ch
 export function chromiumStorage(page: Page, request: StorageRequest): Promise<StorageResult> {
   return inChromiumSession(
     page,
-    `[seam-playwright] could not access ${request.storage} for ${request.origin}`,
+    `[@withseam/playwright] could not access ${request.storage} for ${request.origin}`,
     async (session) => {
       const { frameTree } = await session.send("Page.getFrameTree")
       const { executionContextId } = await session.send("Page.createIsolatedWorld", {

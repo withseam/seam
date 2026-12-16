@@ -1,5 +1,5 @@
 {
-  "name": "seam-mailpit",
+  "name": "@withseam/mailpit",
   "version": "0.0.0",
   "private": true,
   "description": "Seam store adapter for MailPit: sent mail as event resources.",
@@ -9,6 +9,6 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "seam-core": "workspace:*"
+    "@withseam/core": "workspace:*"
   }
 }

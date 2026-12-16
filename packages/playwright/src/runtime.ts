@@ -1,5 +1,5 @@
 import type { Page } from "playwright"
-import { resourceType, type FieldSpec, type ResourceSpec, type StoreAdapter } from "seam-core"
+import { resourceType, type FieldSpec, type ResourceSpec, type StoreAdapter } from "@withseam/core"
 import { browserOrigin } from "./browser-origin.js"
 import {
   RUNTIME_BRIDGE,

@@ -1,6 +1,6 @@
 import { createRequire } from "node:module"
-import { Bytes, createSeam, defineManifest, defineStore, expr } from "seam-core"
-import { s3Schema, s3Store } from "seam-s3"
+import { Bytes, createSeam, defineManifest, defineStore, expr } from "@withseam/core"
+import { s3Schema, s3Store } from "@withseam/s3"
 
 export async function main() {
   const endpoint = process.env.SEAM_TEST_S3_URL
@@ -9,8 +9,8 @@ export async function main() {
       throw new Error("SEAM_TEST_S3_URL is required")
     return
   }
-  // Provision the test bucket with the SDK installed by seam-s3 itself.
-  const require = createRequire(import.meta.resolve("seam-s3"))
+  // Provision the test bucket with the SDK installed by @withseam/s3 itself.
+  const require = createRequire(import.meta.resolve("@withseam/s3"))
   const {
     S3Client,
     CreateBucketCommand,

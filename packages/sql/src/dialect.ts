@@ -4,7 +4,7 @@
  * knows which database it talks to.
  */
 
-import type { SeamValue, StoreTarget } from "seam-core"
+import type { SeamValue, StoreTarget } from "@withseam/core"
 import type { SqlColumn, SqlTable } from "./schema.js"
 
 export type Row = Record<string, unknown>
@@ -39,7 +39,7 @@ export function endpointOf(url: string): string {
 
 export function assertIdentifier(identifier: string): string {
   if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(identifier)) {
-    throw new Error(`[seam-sql] unsafe identifier: ${JSON.stringify(identifier)}`)
+    throw new Error(`[@withseam/sql] unsafe identifier: ${JSON.stringify(identifier)}`)
   }
   return identifier
 }

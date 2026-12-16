@@ -1,5 +1,5 @@
 import { expect, test } from "vitest"
-import { Bytes, Instant } from "seam-core"
+import { Bytes, Instant } from "@withseam/core"
 import { redisStore } from "../index.js"
 
 test("reports the endpoint and namespace without exposing connection credentials", async () => {

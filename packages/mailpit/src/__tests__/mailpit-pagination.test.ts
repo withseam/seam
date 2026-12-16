@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest"
-import { Instant, createSeam, defineManifest, defineStore } from "seam-core"
+import { Instant, createSeam, defineManifest, defineStore } from "@withseam/core"
 import { mailpitSchema, mailpitStore } from "../index.js"
 
 const url = "http://127.0.0.1:8025"

@@ -3,8 +3,8 @@
  * verify what the application did and to set up fixtures for later scenarios.
  */
 
-import { Instant, defineManifest, defineStore, expr, resourceType, rule } from "seam-core"
-import { mailpitSchema } from "seam-mailpit"
+import { Instant, defineManifest, defineStore, expr, resourceType, rule } from "@withseam/core"
+import { mailpitSchema } from "@withseam/mailpit"
 
 // The application uses plain SQL, so its table is described here; the store
 // checks this against the database when the manifest is bound.

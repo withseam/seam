@@ -1,6 +1,6 @@
 name: Mutation testing
 
-# StrykerJS on seam-core, weekly and on demand (docs/mutation-testing.md).
+# StrykerJS on @withseam/core, weekly and on demand (docs/mutation-testing.md).
 # Not a merge gate: a score threshold is not enforced, but a failed run or a
 # missing report fails the workflow.
 on:

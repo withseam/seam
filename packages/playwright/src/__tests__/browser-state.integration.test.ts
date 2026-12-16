@@ -7,8 +7,8 @@ import {
   memoryStore,
   resource,
   resourceType,
-} from "seam-core"
-import { resourceConformanceSuite } from "seam-core/testkit"
+} from "@withseam/core"
+import { resourceConformanceSuite } from "@withseam/core/testkit"
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest"
 import { playwrightSchema, playwrightStore } from "../index.js"
 

@@ -5,7 +5,7 @@
  */
 
 import pg from "pg"
-import { Instant, type SeamValue } from "seam-core"
+import { Instant, type SeamValue } from "@withseam/core"
 import { assertIdentifier, endpointOf, type Dialect, type Row } from "./dialect.js"
 import { fractionalPrecision, type SqlColumn, type SqlTable } from "./schema.js"
 import { fromDriverValue, toDriverValue } from "./values.js"
@@ -57,7 +57,7 @@ function columnType(udt: string): SqlColumn["type"] {
     case "date":
       return "localDate"
     default:
-      throw new Error(`[seam-sql] PostgreSQL type "${udt}" is not supported yet`)
+      throw new Error(`[@withseam/sql] PostgreSQL type "${udt}" is not supported yet`)
   }
 }
 
@@ -134,7 +134,7 @@ export function postgresDialect(options: PostgresOptions): Dialect {
       return tables.map((name): SqlTable => {
         const own = columns.filter((c) => c.t === name)
         if (own.length === 0)
-          throw new Error(`[seam-sql] PostgreSQL table "${name}" does not exist`)
+          throw new Error(`[@withseam/sql] PostgreSQL table "${name}" does not exist`)
         return {
           name,
           primaryKey: keys.filter((k) => k.t === name).map((k) => String(k.c)),

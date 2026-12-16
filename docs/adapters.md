@@ -69,7 +69,7 @@ with the application's test window, using a dedicated backing store or
 namespace. Register each physical event source once and share that sandbox
 across scenarios. Fixture-event exclusion is keyed by the registered store
 and resource; separate adapters targeting the same event source can bypass
-it under different names ([#43](https://github.com/yoshinoriishii/seam/issues/43)).
+it under different names ([#43](https://github.com/withseam/seam/issues/43)).
 
 ### `target`
 
@@ -119,12 +119,12 @@ cannot evaluate exactly (JSON equality, single-precision floats). The core
 re-checks every constraint. You must never return fewer.
 
 If a filter cannot be served at all, throw a clear error. For example,
-`seam-gcs` needs a bucket. Never return an empty list for it.
+`@withseam/gcs` needs a bucket. Never return an empty list for it.
 
 ### `checkSecret`
 
 Answer whether the resource at `location` holds `value` in a secret field.
-`seam-firebase` signs in with the password.
+`@withseam/firebase` signs in with the password.
 
 ## Values
 
@@ -142,11 +142,11 @@ Map store values to the matching `SeamValue` kind, without loss:
 
 A type with no faithful `SeamValue`, such as a geo point, is refused with an
 error. It is never converted approximately. Configure drivers so they hand
-over text where their own conversion would lose information; see `seam-sql`.
+over text where their own conversion would lose information; see `@withseam/sql`.
 
 ## Verifying an adapter
 
-Run the conformance kit from `seam-core/testkit` against your store. It
+Run the conformance kit from `@withseam/core/testkit` against your store. It
 checks the guarantees of DESIGN.md §3 with generated manifests:
 
 - round trip, mutation and removal detection
@@ -159,7 +159,7 @@ checks the guarantees of DESIGN.md §3 with generated manifests:
 
 ```ts
 import { describe, test } from "vitest"
-import { conformanceSuite } from "seam-core/testkit"
+import { conformanceSuite } from "@withseam/core/testkit"
 
 conformanceSuite("my store", myHarness, { describe, test }, { cases: 25 })
 ```
@@ -185,7 +185,7 @@ verification excludes events created during setup.
 
 ```ts
 import { describe, test } from "vitest"
-import { resourceConformanceSuite } from "seam-core/testkit"
+import { resourceConformanceSuite } from "@withseam/core/testkit"
 
 resourceConformanceSuite(
   "my object store",
@@ -230,7 +230,7 @@ there:
 
 ## Bundled adapters
 
-|                                 | memory                                           | seam-sql (MySQL, PostgreSQL; seam-drizzle schemas)                                                                      | seam-mailpit                         | seam-gcs                                                | Firestore (seam-firebase)                                                    | Firebase Auth (seam-firebase)                                  |
+|                                 | memory                                           | @withseam/sql (MySQL, PostgreSQL; @withseam/drizzle schemas)                                                                      | @withseam/mailpit                         | @withseam/gcs                                                | Firestore (@withseam/firebase)                                                    | Firebase Auth (@withseam/firebase)                                  |
 | ------------------------------- | ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------ | ------------------------------------------------------- | ---------------------------------------------------------------------------- | -------------------------------------------------------------- |
 | Setup (materialize)             | yes                                              | yes                                                                                                                     | yes (sends mail)                     | yes                                                     | yes                                                                          | yes                                                            |
 | Verification (discover)         | yes                                              | yes                                                                                                                     | yes                                  | yes                                                     | yes                                                                          | yes                                                            |
@@ -262,7 +262,7 @@ absolute expiry. Every completeness or absence scope must name its key.
 See the [Redis adapter guide](../packages/redis/README.md) for its direct-key
 capability, connection guard, and runnable example.
 
-[`seam-s3`](../packages/s3/README.md) uses bucket-scoped discovery and content
+[`@withseam/s3`](../packages/s3/README.md) uses bucket-scoped discovery and content
 readback. It runs the same resource suite with a pinned RustFS server. It
 checks complete and absent scopes within a configured bucket, reads all list
 pages and refuses encoded content and incomplete reads. Cleanup is unavailable.
@@ -275,12 +275,12 @@ Firestore accepts collection paths such as `projects/team/tasks`, where
 collection and document IDs alternate. Invalid paths and document IDs are
 refused before the adapter sends a request. Firestore's direct read by id
 answers 404 both for a missing document and for a missing database;
-seam-firebase lists the collection once before trusting a 404, so a misnamed
+@withseam/firebase lists the collection once before trusting a 404, so a misnamed
 `database` fails instead of reading as absent.
 
 ### SQLite
 
-Import `sqliteDialect` from `seam-sql/sqlite`. Its default is an in-memory
+Import `sqliteDialect` from `@withseam/sql/sqlite`. Its default is an in-memory
 database with no external service. The same connection is available as
 `dialect.database` for application queries. The dialect requires Node 22.13
 or later in the Node 22 line or Node 24, and a UTF-8 database.
@@ -304,7 +304,7 @@ The [SQLite example](../examples/sqlite/README.md) runs without Docker.
 
 ### Playwright
 
-`seam-playwright` uses Playwright 1.66 and Chromium. Pass the active Page, its
+`@withseam/playwright` uses Playwright 1.66 and Chromium. Pass the active Page, its
 exact HTTP(S) origin, and a key prefix such as `seam-`. The origin is the
 adapter's connection target. Allow the endpoint explicitly for local
 origins without a test hostname. Use a fresh browser context per test.
@@ -348,9 +348,9 @@ all three browser resources in CI.
 
 ### Application runtime state
 
-Use `runtimeStore` from `seam-playwright/runtime` to observe projections that
+Use `runtimeStore` from `@withseam/playwright/runtime` to observe projections that
 the app registers from a test-only entry point with `installRuntimeBridge`
-from `seam-playwright/runtime-bridge` (ADR 0026). A projection defines
+from `@withseam/playwright/runtime-bridge` (ADR 0026). A projection defines
 `read()` and may define `restore(fields)`. Enable setup only for projections
 with restoration. Keep credentials and tokens out of the projected fields.
 

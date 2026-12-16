@@ -4,7 +4,7 @@
  * it; any schema adapter combines with any dialect.
  */
 
-import type { FieldType, ResourceSpec, TimePrecision } from "seam-core"
+import type { FieldType, ResourceSpec, TimePrecision } from "@withseam/core"
 
 export interface SqlColumn {
   readonly name: string
@@ -29,13 +29,13 @@ export interface SqlTable {
 export function resourceSpec(table: SqlTable): ResourceSpec {
   if (table.primaryKey.length === 0) {
     throw new Error(
-      `[seam-sql] table "${table.name}" has no primary key; Seam needs one to locate rows`,
+      `[@withseam/sql] table "${table.name}" has no primary key; Seam needs one to locate rows`,
     )
   }
   for (const name of table.primaryKey) {
     if (table.columns.find((c) => c.name === name)?.approximate) {
       throw new Error(
-        `[seam-sql] ${table.name}.${name}: an approximate (single-precision) key cannot be read back reliably`,
+        `[@withseam/sql] ${table.name}.${name}: an approximate (single-precision) key cannot be read back reliably`,
       )
     }
   }

@@ -1,5 +1,5 @@
-import { Bytes, defineManifest, defineStore } from "seam-core"
-import { redisSchema, redisStore } from "seam-redis"
+import { Bytes, defineManifest, defineStore } from "@withseam/core"
+import { redisSchema, redisStore } from "@withseam/redis"
 
 const strings = defineStore("cache", redisSchema).strings
 defineManifest("cache", (m) => {

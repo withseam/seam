@@ -1,5 +1,5 @@
 {
-  "name": "seam-redis",
+  "name": "@withseam/redis",
   "version": "0.0.0",
   "private": true,
   "description": "Seam store adapter for namespaced Redis and Valkey string keys.",
@@ -10,9 +10,9 @@
   },
   "dependencies": {
     "@redis/client": "^5.12.5",
-    "seam-core": "workspace:*"
+    "@withseam/core": "workspace:*"
   },
   "devDependencies": {
-    "seam-sql": "workspace:*"
+    "@withseam/sql": "workspace:*"
   }
 }

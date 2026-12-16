@@ -1,5 +1,5 @@
 {
-  "name": "seam-playwright",
+  "name": "@withseam/playwright",
   "version": "0.0.0",
   "private": true,
   "description": "Scoped Chromium cookie and Web Storage adapter for Seam and Playwright.",
@@ -11,7 +11,7 @@
     "./runtime-bridge": "./src/runtime-bridge.ts"
   },
   "dependencies": {
-    "seam-core": "workspace:*"
+    "@withseam/core": "workspace:*"
   },
   "devDependencies": {
     "playwright": "1.66.0"

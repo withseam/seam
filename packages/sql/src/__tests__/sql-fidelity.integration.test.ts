@@ -1,11 +1,11 @@
 /**
- * Read fidelity of seam-sql: a read never loses information and never turns
+ * Read fidelity of @withseam/sql: a read never loses information and never turns
  * "cannot read" into "no data". Each case was a false positive before.
  */
 
 import { afterAll, beforeAll, describe, expect, test } from "vitest"
 import pg from "pg"
-import { Decimal, createSeam, defineManifest, expr, memoryStore, resource } from "seam-core"
+import { Decimal, createSeam, defineManifest, expr, memoryStore, resource } from "@withseam/core"
 import type { Dialect } from "../dialect.js"
 import { postgresDialect } from "../postgres.js"
 import { sqlStore } from "../store.js"
@@ -14,7 +14,7 @@ import { databases, required } from "./dialects.js"
 for (const database of databases) {
   const name = `${database.name} (SEAM_TEST_${database.name.toUpperCase()}_URL)`
   describe.skipIf(!required(name, database.url))(
-    `seam-sql read fidelity on ${database.name}`,
+    `@withseam/sql read fidelity on ${database.name}`,
     () => {
       let dialect: Dialect
       const id =
@@ -160,7 +160,7 @@ for (const database of databases) {
 
 const postgresUrl = process.env.SEAM_TEST_POSTGRES_URL
 describe.skipIf(!required("postgres (SEAM_TEST_POSTGRES_URL)", postgresUrl))(
-  "seam-sql audit: PostgreSQL float output settings",
+  "@withseam/sql audit: PostgreSQL float output settings",
   () => {
     const dbName = "seam_audit_floats_test"
     const admin = () => new pg.Client({ connectionString: postgresUrl })

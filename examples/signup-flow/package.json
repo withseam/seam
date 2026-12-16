@@ -7,8 +7,8 @@
   "type": "module",
   "dependencies": {
     "pg": "^8.23.1",
-    "seam-core": "workspace:*",
-    "seam-mailpit": "workspace:*",
-    "seam-sql": "workspace:*"
+    "@withseam/core": "workspace:*",
+    "@withseam/mailpit": "workspace:*",
+    "@withseam/sql": "workspace:*"
   }
 }

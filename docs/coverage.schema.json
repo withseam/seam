@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/yoshinoriishii/seam/docs/coverage.schema.json",
+  "$id": "https://github.com/withseam/seam/docs/coverage.schema.json",
   "title": "Seam verification coverage (ADR 0015)",
   "type": "object",
   "required": ["verdict", "entries", "removals", "scopes", "resourceTypes"],

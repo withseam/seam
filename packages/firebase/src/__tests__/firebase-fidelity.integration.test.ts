@@ -1,10 +1,10 @@
 /**
- * Listing and secret-check fidelity probes for seam-firebase.
+ * Listing and secret-check fidelity probes for @withseam/firebase.
  */
 
 import { createServer } from "node:http"
 import { beforeEach, describe, expect, test } from "vitest"
-import { SetupError, createSeam, defineManifest, expr, resource } from "seam-core"
+import { SetupError, createSeam, defineManifest, expr, resource } from "@withseam/core"
 
 // Firebase "demo-" projects exist only in the emulator; allowed explicitly (ADR 0017).
 const emulatorProjects = [{ names: /^projects\/demo-[a-z0-9-]+(\/databases\/\(default\))?$/ }]

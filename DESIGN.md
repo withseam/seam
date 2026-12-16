@@ -264,7 +264,7 @@ What a passing `verify` detects, and what it does not:
 ## 4. Architecture overview
 
 ```
-             ┌──────────────────────────── seam-core ───────────────────────────┐
+             ┌──────────────────────────── @withseam/core ───────────────────────────┐
  manifest ──▶│ DSL ─▶ IR (manifests, entries, expressions, scopes, absences)    │
   builders   │          │                                                       │
              │          ▼                                                       │
@@ -778,7 +778,7 @@ failing verification.
 
 ## 15. Packages
 
-Packages are split by dependency (ADR 0008). `seam-core` has no runtime
+Packages are split by dependency (ADR 0008). `@withseam/core` has no runtime
 dependencies. The [package list](README.md#packages) covers the current store
 and schema adapters, and the [package guide](docs/packages.md) covers the
 local ESM tarballs and install-time dependencies.

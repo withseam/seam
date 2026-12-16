@@ -5,7 +5,7 @@
 
 import { createServer } from "node:http"
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest"
-import type { Manifest, Snapshot } from "seam-core"
+import type { Manifest, Snapshot } from "@withseam/core"
 import { proposed, registered, reproposed, start } from "../manifests.js"
 import { available, idOf, now, openHarness, type Harness } from "./harness.js"
 

@@ -1,4 +1,4 @@
-// Fails when type checking seam-core gets much more expensive (ADR 0007).
+// Fails when type checking @withseam/core gets much more expensive (ADR 0007).
 // Instantiations are deterministic; memory is a coarse guard.
 import { execFileSync } from "node:child_process"
 import { fileURLToPath } from "node:url"
@@ -16,7 +16,7 @@ const instantiations = read("Instantiations")
 const memoryKB = read("Memory used")
 const time = /Check time:\s+([\d.]+s)/.exec(output)?.[1]
 console.log(
-  `seam-core type cost: ${instantiations} instantiations, ${memoryKB}K memory, ${time} check time`,
+  `@withseam/core type cost: ${instantiations} instantiations, ${memoryKB}K memory, ${time} check time`,
 )
 if (!(instantiations <= LIMITS.instantiations) || !(memoryKB <= LIMITS.memoryKB)) {
   console.error(`over the limits ${JSON.stringify(LIMITS)}; see ADR 0007`)

@@ -1,5 +1,5 @@
-import { createSeam, defineManifest, defineStore, expr, memoryStore, resourceType } from "seam-core"
-import { memoryHarness } from "seam-core/testkit"
+import { createSeam, defineManifest, defineStore, expr, memoryStore, resourceType } from "@withseam/core"
+import { memoryHarness } from "@withseam/core/testkit"
 
 const rows = defineStore("db", { rows: resourceType<{ id: number; status: string }, "id">() }).rows
 const initial = defineManifest("initial", (m) => ({

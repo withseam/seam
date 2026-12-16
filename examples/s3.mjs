@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
-import { Bytes, createSeam, defineManifest, defineStore } from "seam-core"
-import { s3Schema, s3Store } from "seam-s3"
+import { Bytes, createSeam, defineManifest, defineStore } from "@withseam/core"
+import { s3Schema, s3Store } from "@withseam/s3"
 
 const bucket = "seam-test"
 const storage = s3Store({

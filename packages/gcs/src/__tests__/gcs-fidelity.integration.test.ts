@@ -1,11 +1,11 @@
 /**
- * Read fidelity of seam-gcs: the content read is the content stored, and every
+ * Read fidelity of @withseam/gcs: the content read is the content stored, and every
  * page of a listing is read.
  */
 
 import { gzipSync } from "node:zlib"
 import { beforeEach, describe, expect, test } from "vitest"
-import { Bytes, createSeam, defineManifest, resource } from "seam-core"
+import { Bytes, createSeam, defineManifest, resource } from "@withseam/core"
 import { gcsStore } from "../index.js"
 
 const url = process.env.SEAM_TEST_GCS_URL

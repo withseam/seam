@@ -1,5 +1,5 @@
 {
-  "name": "seam-s3",
+  "name": "@withseam/s3",
   "version": "0.0.0",
   "private": true,
   "description": "Seam adapter for S3-compatible object storage.",
@@ -10,6 +10,6 @@
   },
   "dependencies": {
     "@aws-sdk/client-s3": "3.1190.0",
-    "seam-core": "workspace:*"
+    "@withseam/core": "workspace:*"
   }
 }

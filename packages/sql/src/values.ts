@@ -14,7 +14,7 @@ import {
   toSeamValue,
   valueKind,
   type SeamValue,
-} from "seam-core"
+} from "@withseam/core"
 import type { SqlColumn } from "./schema.js"
 
 export interface TimeFormats {
@@ -26,7 +26,7 @@ export function fromDriverValue(raw: unknown, column: SqlColumn, formats: TimeFo
   if (raw === null || raw === undefined) return null
   const fail = () =>
     new Error(
-      `[seam-sql] ${column.name}: cannot read ${String(raw)} (${typeof raw}) as ${column.type}`,
+      `[@withseam/sql] ${column.name}: cannot read ${String(raw)} (${typeof raw}) as ${column.type}`,
     )
   switch (column.type) {
     case "number":
@@ -86,7 +86,7 @@ export function parseJson(text: string, path: string): SeamValue {
         : decimalKey(source) !== decimalKey(String(value))
       if (lossy) {
         throw new Error(
-          `[seam-sql] ${path}: the JSON number ${context.source} cannot be read without loss`,
+          `[@withseam/sql] ${path}: the JSON number ${context.source} cannot be read without loss`,
         )
       }
     }
@@ -116,7 +116,7 @@ export function toDriverValue(value: SeamValue, column: SqlColumn): unknown {
   const kind = valueKind(value)
   const expect = (type: string) => {
     if (kind !== type) {
-      throw new Error(`[seam-sql] ${column.name}: ${formatValue(value)} is not a ${column.type}`)
+      throw new Error(`[@withseam/sql] ${column.name}: ${formatValue(value)} is not a ${column.type}`)
     }
   }
   switch (column.type) {
