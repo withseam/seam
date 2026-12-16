@@ -99,32 +99,76 @@ export function toFirestore(value: SeamValue, path: string): Value {
   }
 }
 
-export function fromFirestore(value: Value, path: string): SeamValue {
-  if ("nullValue" in value) return null
-  if ("booleanValue" in value) return value.booleanValue
-  if ("integerValue" in value) return BigInt(value.integerValue)
-  if ("doubleValue" in value) return Number(value.doubleValue)
-  if ("timestampValue" in value) return Instant.parse(value.timestampValue)
-  if ("stringValue" in value) return value.stringValue
-  if ("bytesValue" in value) return Bytes.fromBase64(value.bytesValue)
-  if ("arrayValue" in value) {
-    return Object.freeze(
-      (value.arrayValue.values ?? []).map((v, i) => fromFirestore(v, `${path}[${i}]`)),
-    )
+function isJsonObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+}
+
+export function fromFirestore(value: unknown, path: string): SeamValue {
+  const invalid = () => new Error(`[@withseam/firebase] ${path}: invalid Firestore value`)
+  if (!isJsonObject(value)) throw invalid()
+  const entries = Object.entries(value)
+  if (entries.length !== 1) throw invalid()
+  const [kind, data] = entries[0]!
+
+  // Validate the representation Firestore emits before interpreting it. A
+  // coerced scalar or empty container could satisfy a contract by accident.
+  switch (kind) {
+    case "nullValue":
+      if (data === null) return null
+      break
+    case "booleanValue":
+      if (typeof data === "boolean") return data
+      break
+    case "integerValue":
+      if (typeof data === "string" && /^-?\d{1,19}$/.test(data)) {
+        const integer = BigInt(data)
+        if (integer >= -9223372036854775808n && integer <= 9223372036854775807n) return integer
+      }
+      break
+    case "doubleValue":
+      if (typeof data === "number" && Number.isFinite(data)) return data
+      break
+    case "timestampValue":
+      if (typeof data !== "string") break
+      try {
+        return Instant.parse(data)
+      } catch {
+        throw invalid()
+      }
+    case "stringValue":
+      if (typeof data === "string") return data
+      break
+    case "bytesValue":
+      if (typeof data !== "string") break
+      try {
+        return Bytes.fromBase64(data)
+      } catch {
+        throw invalid()
+      }
+    case "arrayValue": {
+      if (!isJsonObject(data) || Object.keys(data).some((key) => key !== "values")) break
+      const values = data.values === undefined ? [] : data.values
+      if (!Array.isArray(values)) break
+      return Object.freeze(values.map((item, index) => fromFirestore(item, `${path}[${index}]`)))
+    }
+    case "mapValue": {
+      if (!isJsonObject(data) || Object.keys(data).some((key) => key !== "fields")) break
+      const fields = data.fields === undefined ? {} : data.fields
+      if (!isJsonObject(fields)) break
+      return Object.freeze(
+        Object.fromEntries(
+          Object.entries(fields).map(([field, item]) => [
+            field,
+            fromFirestore(item, `${path}.${field}`),
+          ]),
+        ),
+      )
+    }
+    case "referenceValue":
+    case "geoPointValue":
+      throw new Error(`[@withseam/firebase] ${path}: Firestore type ${kind} has no Seam value`)
   }
-  if ("mapValue" in value) {
-    return Object.freeze(
-      Object.fromEntries(
-        Object.entries(value.mapValue.fields ?? {}).map(([k, v]) => [
-          k,
-          fromFirestore(v, `${path}.${k}`),
-        ]),
-      ),
-    )
-  }
-  throw new Error(
-    `[@withseam/firebase] ${path}: Firestore type ${Object.keys(value)[0]} has no Seam value`,
-  )
+  throw invalid()
 }
 
 const DOCUMENT: ResourceSpec = {

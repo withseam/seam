@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, test, vi } from "vitest"
-import { Instant, createSeam, defineManifest, expr, resource } from "@withseam/core"
+import {
+  Bytes,
+  Instant,
+  createSeam,
+  defineManifest,
+  expr,
+  resource,
+  type SeamValue,
+} from "@withseam/core"
 import { firebaseAuthStore, firestoreStore } from "../index.js"
 
 describe("Firebase Auth diagnostics and evidence", () => {
@@ -228,4 +236,85 @@ describe("Firestore discovery evidence", () => {
       await expect(createTestSeam().verify(empty)).resolves.toMatchObject({ passed: true })
     },
   )
+})
+
+describe("Firestore value evidence", () => {
+  const profiles = resource("db", "profiles")
+  afterEach(() => vi.unstubAllGlobals())
+
+  async function verify(value: unknown, expected: SeamValue) {
+    const db = firestoreStore({
+      url: "http://emulator.invalid",
+      projectId: "seam-test",
+      collections: ["profiles"],
+    })
+    vi.stubGlobal("fetch", async () =>
+      Response.json({
+        name: "projects/seam-test/databases/(default)/documents/profiles/kim",
+        fields: { datum: value },
+      }),
+    )
+    const manifest = defineManifest("profile", (m) =>
+      m.entry("kim", profiles, { id: "kim", datum: expected }),
+    )
+    return createSeam({ stores: { db } }).verify(manifest)
+  }
+
+  const invalid: { value: unknown; expected: SeamValue }[] = [
+    { value: { doubleValue: null }, expected: 0 },
+    { value: { doubleValue: false }, expected: 0 },
+    { value: { doubleValue: " " }, expected: 0 },
+    { value: { doubleValue: "0x2a" }, expected: 42 },
+    { value: { doubleValue: "Infinity" }, expected: 0 },
+    { value: { doubleValue: 0, stringValue: "another variant" }, expected: 0 },
+    { value: { nullValue: false }, expected: null },
+    { value: { booleanValue: "true" }, expected: "true" },
+    { value: { stringValue: 42 }, expected: 42 },
+    { value: { integerValue: " " }, expected: 0n },
+    { value: { integerValue: 0 }, expected: 0n },
+    { value: { integerValue: "9223372036854775808" }, expected: 9223372036854775808n },
+    { value: { bytesValue: "/x==" }, expected: new Bytes([255]) },
+    { value: { arrayValue: { values: null } }, expected: [] },
+    { value: { arrayValue: { values: [{ doubleValue: null }] } }, expected: [0] },
+    { value: { mapValue: { fields: [] } }, expected: {} },
+    { value: { mapValue: { fields: { score: { doubleValue: null } } } }, expected: { score: 0 } },
+    { value: { timestampValue: "2026-02-30T00:00:00Z" }, expected: null },
+  ]
+
+  test.each(invalid)("refuses malformed value evidence: $value", async ({ value, expected }) => {
+    await expect(verify(value, expected)).rejects.toThrow(/profiles\/kim\.datum.*invalid Firestore/)
+  })
+
+  test("preserves emitted scalars and omitted fields on empty containers", async () => {
+    const value = {
+      mapValue: {
+        fields: {
+          zero: { doubleValue: 0 },
+          min: { integerValue: "-9223372036854775808" },
+          max: { integerValue: "9223372036854775807" },
+          flag: { booleanValue: false },
+          nil: { nullValue: null },
+          at: { timestampValue: "2026-02-28T00:00:00.000001Z" },
+          text: { stringValue: "" },
+          data: { bytesValue: "/w==" },
+          array: { arrayValue: {} },
+          map: { mapValue: {} },
+        },
+      },
+    }
+    await expect(
+      verify(value, {
+        zero: 0,
+        min: -9223372036854775808n,
+        max: 9223372036854775807n,
+        flag: false,
+        nil: null,
+        at: Instant.parse("2026-02-28T00:00:00.000001Z"),
+        text: "",
+        data: new Bytes([255]),
+        array: [],
+        map: {},
+      }),
+    ).resolves.toMatchObject({ passed: true })
+  })
 })
