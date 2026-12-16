@@ -8,7 +8,7 @@ import type { TargetPattern } from "../sandbox.js"
 import { resource, type EntryFields } from "../schema.js"
 import { createSeam } from "../seam.js"
 import type { Provenance, Snapshot } from "../snapshot.js"
-import type { Filter, Record_, StoreAdapter } from "../store.js"
+import type { Filter, StoreRecord, StoreAdapter } from "../store.js"
 import { valueEquals, valueKind } from "../values.js"
 import type { TestApi } from "./conformance.js"
 
@@ -20,13 +20,13 @@ export interface ResourceConformanceHarness {
   /** A scope that matches the fixture and the extra resource. */
   readonly where: Filter
   /** Expected fixture values, excluding any store-generated fields to exercise. */
-  readonly fixture: Record_
+  readonly fixture: StoreRecord
   /** Changes a fixture value while keeping the resource in scope. */
-  readonly changed: Record_
+  readonly changed: StoreRecord
   /** Produces a second resource in scope when applied to the fixture values. */
-  readonly extra: Record_
+  readonly extra: StoreRecord
   /** Plays the application by inserting through the backing service, bypassing Seam. */
-  insert(values: Record_): Promise<void>
+  insert(values: StoreRecord): Promise<void>
 }
 
 function check(condition: unknown, message: string): asserts condition {
