@@ -44,6 +44,7 @@ export type {
   FieldType,
   Filter,
   StoreRecord,
+  ResourceCapabilities,
   ResourceSpec,
   StoreAdapter,
   StoreTarget,

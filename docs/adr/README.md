@@ -22,4 +22,5 @@ ADRs are not edited after acceptance; a later ADR supersedes an earlier one.
 | [0015](0015-verification-coverage.md)          | Verification coverage: what a run checked, from the decision, without values                   |
 | [0016](0016-time-without-implicit-zones.md)    | Time without implicit zones (supersedes the timezone in ADR 0003)                              |
 | [0017](0017-connection-guard.md)               | Connection guard: adapters report their targets, the sandbox allows test names only by default |
-| [0018](0018-typed-manifests.md)                | Typed manifests through resource and entry handles (proposed)                                  |
+| [0018](0018-typed-manifests.md)                | Typed manifests through resource and entry handles                                             |
+| [0019](0019-resource-capabilities.md)         | Declare fixture and discovery support per resource                                             |

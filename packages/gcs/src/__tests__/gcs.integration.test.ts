@@ -108,7 +108,7 @@ describe.skipIf(!url)("GCS adapter", () => {
     const manifest = defineManifest("s", (s) =>
       s.entry("o", objects, { name: "x", content: text("x") }),
     )
-    await expect(seam.verify(manifest)).rejects.toThrow(/must declare its bucket/)
+    await expect(seam.verify(manifest)).rejects.toThrow(/discovery requires a concrete value for bucket/)
   })
 })
 

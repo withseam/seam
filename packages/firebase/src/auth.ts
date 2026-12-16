@@ -41,6 +41,7 @@ export interface FirebaseAuthStore extends StoreAdapter {
 const MAX_QUERY_USERS = 500
 
 const USERS: ResourceSpec = {
+  capabilities: { setup: true, discover: "all" },
   key: ["uid"],
   generated: ["uid", "emailVerified", "disabled", "createdAt"],
   secrets: ["password"],

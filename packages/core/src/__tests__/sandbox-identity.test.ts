@@ -151,7 +151,7 @@ describe("keys", () => {
     const rows: Record<string, unknown>[] = []
     const store: StoreAdapter = {
       target: async () => ({ kind: "memory" as const }),
-      resources: { rows: { key: [] } },
+      resources: { rows: { key: [], capabilities: { setup: true, discover: "all" } } },
       discover: async () => [],
       materialize: async (_r, v) => {
         rows.push(v)

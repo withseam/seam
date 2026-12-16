@@ -33,6 +33,7 @@ export interface MailpitStore extends StoreAdapter {
 }
 
 const MESSAGES: ResourceSpec = {
+  capabilities: { setup: true, discover: "all" },
   key: ["id"],
   generated: ["id", "messageId", "created"],
   kind: "event",

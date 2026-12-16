@@ -28,6 +28,7 @@ import {
   dependencyOrder,
   makePlan,
   own,
+  requireDiscovery,
   specOf,
   typeKey,
   type Plan,
@@ -283,6 +284,15 @@ export class SetupError extends Error {
 
 export async function setup(env: RunEnvironment, manifest: Manifest): Promise<Snapshot> {
   bind(env, manifest)
+  for (const entry of manifest.entries.values()) {
+    const spec = specOf(env, entry)
+    if (!spec.capabilities.setup || typeof env.stores[entry.store]!.materialize !== "function")
+      throw new Error(`[seam] ${entry.store}.${entry.resource} does not support setup`)
+    // Setup's readback knows the complete location of everything it writes.
+    requireDiscovery(env, entry, [])
+  }
+  for (const constraint of manifest.constraints)
+    requireDiscovery(env, constraint, [filterOf(constraint.where, specOf(env, constraint))])
   const id = runId()
   const now = env.clock.now()
   const window = { start: now, end: now }
