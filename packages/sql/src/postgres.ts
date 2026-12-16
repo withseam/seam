@@ -117,6 +117,12 @@ export function postgresDialect(options: PostgresOptions): Dialect {
           ORDER BY table_name, ordinal_position`,
         [tables],
       )
+      // Enum types are named by the schema; their values are strings.
+      const enums = new Set(
+        (await query(`SELECT typname AS name FROM pg_type WHERE typtype = 'e'`, [])).map((r) =>
+          String(r.name),
+        ),
+      )
       const keys = await query(
         `SELECT tc.table_name AS t, kcu.column_name AS c
            FROM information_schema.table_constraints tc
@@ -136,7 +142,7 @@ export function postgresDialect(options: PostgresOptions): Dialect {
           name,
           primaryKey: keys.filter((k) => k.t === name).map((k) => String(k.c)),
           columns: own.map((c): SqlColumn => {
-            const type = columnType(String(c.udt))
+            const type = enums.has(String(c.udt)) ? "string" : columnType(String(c.udt))
             return {
               name: String(c.c),
               type,

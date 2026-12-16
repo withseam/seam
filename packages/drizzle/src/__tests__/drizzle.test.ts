@@ -54,3 +54,17 @@ describe("Drizzle schema mapping", () => {
     ).toThrow(/explicit schema \("tenant"\)/)
   })
 })
+
+describe("PostgreSQL enums", () => {
+  test("a pgEnum column is a string column", () => {
+    const status = pg.pgEnum("order_status", ["open", "closed"])
+    const orders = pg.pgTable("orders", {
+      id: pg.serial("id").primaryKey(),
+      status: status("status").notNull(),
+    })
+    expect(drizzleTables([orders])[0]!.columns.find((c) => c.name === "status")).toMatchObject({
+      type: "string",
+      nullable: false,
+    })
+  })
+})
