@@ -83,6 +83,7 @@ function checkConsumer(name, packages, peers = [], database = undefined) {
     [
       join(root, "node_modules/typescript/bin/tsc"),
       "--strict",
+      ...(peers.includes("@types/node") ? ["--types", "node"] : []),
       ...(peers.includes("drizzle-orm") ? ["--skipLibCheck"] : []),
       "--target",
       "ES2022",
@@ -124,6 +125,7 @@ try {
   })
   checkConsumer("core", ["seam-core"])
   checkConsumer("adapters", ["seam-core", "seam-firebase", "seam-gcs", "seam-mailpit"])
+  checkConsumer("s3", ["seam-core", "seam-s3"], ["@types/node"])
   checkConsumer(
     "mysql",
     ["seam-core", "seam-sql", "seam-drizzle"],
