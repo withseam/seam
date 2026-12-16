@@ -24,11 +24,12 @@ For example, a failing assertion might report:
 ```
 
 The path points to the manifest field. Inspect the expectation and the app
-or test store to determine which value needs correction. Use `verify` when
-you need structured diagnostic detail for a reporter. Its failure messages
-can include values from non-secret fields. A violated or inconclusive
-snapshot has no observations, so `snapshot.get` cannot recover the actual
-SKU from that run.
+or test store to determine which value needs correction. Where diagnostic
+output may safely include values from non-secret fields, inspect
+`(await seam.verify(submitted)).failures`. In this case the literal mismatch
+can say `line.sku: expected "green-mug", got "wrong-sku"`. A violated or
+inconclusive snapshot has no observations, so `snapshot.get` cannot
+recover the actual SKU from that run.
 
 ## Snapshots
 

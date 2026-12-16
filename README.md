@@ -30,8 +30,8 @@ Use Node 22 or newer. **The npm beta is pending.** Once
 npm install -D @withseam/core@0.2.0-beta.0
 ```
 
-Today, follow the [local tarball quickstart](docs/packages.md#run-the-quickstarts)
-to build and install the same packages in a clean project.
+Today, [install candidate archives](docs/packages.md#use-candidate-tarballs-you-already-have)
+if you have them, or [build and run the quickstarts from a checkout](docs/packages.md#run-the-quickstarts).
 
 Run the [standalone memory example](examples/getting-started.mjs) with
 `node getting-started.mjs`. It creates an open shipment, simulates the
