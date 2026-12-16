@@ -1,0 +1,301 @@
+import { chromium, type Browser, type BrowserContext, type Page } from "playwright"
+import {
+  createSeam,
+  defineManifest,
+  defineStore,
+  expr,
+  memoryStore,
+  resource,
+  resourceType,
+} from "seam-core"
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest"
+import { playwrightSchema, playwrightStore } from "../index.js"
+
+const run = process.env.SEAM_REQUIRE_INTEGRATION === "1" || process.env.SEAM_TEST_PLAYWRIGHT === "1"
+const origin = "https://app.example.test"
+const otherOrigin = "https://elsewhere.test"
+const prefix = "seam-"
+const state = defineStore("browser", playwrightSchema)
+
+describe.skipIf(!run)("Chromium browser state", () => {
+  let browser: Browser
+  let context: BrowserContext
+  let page: Page
+
+  beforeAll(async () => {
+    browser = await chromium.launch()
+  })
+  afterAll(async () => {
+    await browser?.close()
+  })
+  beforeEach(async () => {
+    context = await browser.newContext()
+    await context.route("**/*", (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: "<!doctype html><title>Browser state test</title>",
+      }),
+    )
+    page = await context.newPage()
+    await page.goto(origin)
+  })
+  afterEach(async () => {
+    vi.restoreAllMocks()
+    await context?.close()
+  })
+
+  const browserStore = (exposeWebStorageValues = false) =>
+    playwrightStore({ page, origin, prefix, exposeWebStorageValues })
+
+  test("sets up and verifies all three resources without publishing their values", async () => {
+    const seam = createSeam({ stores: { browser: browserStore() } })
+    const fixture = defineManifest("browser fixture", (m) => {
+      m.entry("cookie", state.cookies, {
+        name: "seam-login",
+        value: "cookie-secret",
+        httpOnly: true,
+        secure: true,
+        sameSite: "Strict",
+        expires: -1,
+      })
+      m.entry("local", state.localStorage, { name: "seam-setting", value: "local-secret" })
+      m.entry("session", state.sessionStorage, { name: "seam-draft", value: "session-secret" })
+    })
+    const before = await seam.setup(fixture)
+    expect(await page.localStorage.getItem("seam-setting")).toBe("local-secret")
+    expect(await page.sessionStorage.getItem("seam-draft")).toBe("session-secret")
+    expect(await page.evaluate(() => document.cookie)).toBe("")
+    expect(await context.cookies(origin)).toEqual([
+      expect.objectContaining({
+        name: "seam-login",
+        value: "cookie-secret",
+        httpOnly: true,
+        domain: "app.example.test",
+        path: "/",
+      }),
+    ])
+    const result = await seam.verify(fixture)
+    expect(result.passed).toBe(true)
+    for (const snapshot of [before, result.snapshot]) {
+      for (const key of ["cookie", "local", "session"]) {
+        expect(snapshot.entries[key]?.identity).toBe("bound")
+        expect(snapshot.entries[key]?.fields).not.toHaveProperty("value")
+      }
+    }
+
+    await page.localStorage.setItem("seam-setting", "different-secret")
+    const changed = await seam.verify(fixture)
+    expect(changed.snapshot.verdict).toBe("violated")
+    expect(changed.failures).toEqual([
+      expect.objectContaining({ path: "local", kind: "cell_mismatch" }),
+    ])
+    expect(JSON.stringify(changed)).not.toMatch(/local-secret|different-secret/)
+  })
+
+  test("separates tabs and origins and leaves unrelated keys and IndexedDB intact", async () => {
+    const sibling = await context.newPage()
+    await sibling.goto(origin)
+    const other = await context.newPage()
+    await other.goto(otherOrigin)
+    await other.localStorage.setItem("seam-mode", "other origin")
+    await sibling.sessionStorage.setItem("seam-mode", "other tab")
+    await page.localStorage.setItem("framework-cache", "unrelated")
+    await context.addCookies([{ name: "unrelated", value: "keep", url: origin }])
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          const db = indexedDB.open("unrelated", 1)
+          db.onupgradeneeded = () => db.result.createObjectStore("settings")
+          db.onerror = () => reject(db.error)
+          db.onsuccess = () => {
+            const tx = db.result.transaction("settings", "readwrite")
+            tx.objectStore("settings").put("keep", "theme")
+            tx.onerror = () => reject(tx.error)
+            tx.oncomplete = () => {
+              db.result.close()
+              resolve()
+            }
+          }
+        }),
+    )
+
+    const seam = createSeam({ stores: { browser: browserStore(true) } })
+    const manifest = defineManifest("scope", (m) => {
+      m.entry("local", state.localStorage, { name: "seam-mode", value: "shared" })
+      m.entry("session", state.sessionStorage, { name: "seam-mode", value: "this tab" })
+      m.complete(state.localStorage, {})
+      m.complete(state.sessionStorage, {})
+    })
+    await seam.setup(manifest)
+    expect(await sibling.localStorage.getItem("seam-mode")).toBe("shared")
+    expect(await sibling.sessionStorage.getItem("seam-mode")).toBe("other tab")
+    expect(await other.localStorage.getItem("seam-mode")).toBe("other origin")
+    expect(await page.localStorage.getItem("framework-cache")).toBe("unrelated")
+    expect(await context.cookies(origin)).toEqual([
+      expect.objectContaining({ name: "unrelated", value: "keep" }),
+    ])
+    expect(
+      await page.evaluate(
+        () =>
+          new Promise((resolve, reject) => {
+            const db = indexedDB.open("unrelated")
+            db.onerror = () => reject(db.error)
+            db.onsuccess = () => {
+              const tx = db.result.transaction("settings", "readonly")
+              const read = tx.objectStore("settings").get("theme")
+              read.onsuccess = () => resolve(read.result)
+              read.onerror = () => reject(read.error)
+              tx.oncomplete = () => db.result.close()
+            }
+          }),
+      ),
+    ).toBe("keep")
+
+    await page.localStorage.setItem("seam-extra", "extra")
+    expect((await seam.verify(manifest)).failures).toEqual([
+      expect.objectContaining({ kind: "unexpected" }),
+    ])
+  })
+
+  test("detects a missing resource and a forbidden key in the chosen scope", async () => {
+    const seam = createSeam({ stores: { browser: browserStore() } })
+    const absent = defineManifest("absence", (m) =>
+      m.absent(state.sessionStorage, { name: "seam-bare" }),
+    )
+    expect((await seam.verify(absent)).passed).toBe(true)
+    await page.sessionStorage.setItem("seam-bare", "some value")
+    expect((await seam.verify(absent)).snapshot.verdict).toBe("violated")
+
+    const expected = defineManifest("exists", (m) =>
+      m.entry("sample", state.sessionStorage, { name: "seam-bare" }),
+    )
+    expect((await seam.verify(expected)).passed).toBe(true)
+    await page.sessionStorage.removeItem("seam-bare")
+    expect((await seam.verify(expected)).snapshot.verdict).toBe("violated")
+    const outside = defineManifest("unsupported key", (m) =>
+      m.absent(state.sessionStorage, { name: "other-prefix" }),
+    )
+    await expect(seam.verify(outside)).rejects.toThrow(/configured key namespace/)
+  })
+
+  test("uses deliberate non-secret Web Storage values in references across stores", async () => {
+    const db = memoryStore({
+      customers: { key: ["id"] },
+      receipts: { key: ["id"] },
+    })
+    const seam = createSeam({ stores: { browser: browserStore(true), db } })
+    const models = defineStore("db", {
+      customers: resourceType<{ id: string }>(),
+      receipts: resourceType<{ id: string; customer: string }>(),
+    })
+    const manifest = defineManifest("references", (m) => {
+      const customer = m.entry("customer", models.customers, { id: "user-42" })
+      const stored = m.entry("stored", state.localStorage, {
+        name: "seam-customer",
+        value: expr.ref(customer, "id"),
+      })
+      m.entry("receipt", models.receipts, { id: "receipt", customer: expr.ref(stored, "value") })
+    })
+    await seam.setup(manifest)
+    const result = await seam.verify(manifest)
+    expect(result.snapshot.entries.stored?.fields.value?.value).toBe("user-42")
+    expect(db.all("receipts")).toEqual([{ id: "receipt", customer: "user-42" }])
+    expect(result.passed).toBe(true)
+  })
+
+  test("reads native browser storage when the application's main world wraps Storage", async () => {
+    await page.localStorage.setItem("seam-key", "actual")
+    await page.evaluate(() => {
+      Storage.prototype.getItem = () => "mocked"
+      Storage.prototype.key = () => null
+    })
+    const seam = createSeam({ stores: { browser: browserStore(true) } })
+    const manifest = defineManifest("honest read", (m) =>
+      m.entry("key", state.localStorage, {
+        name: "seam-key",
+        value: "actual",
+      }),
+    )
+    expect((await seam.verify(manifest)).passed).toBe(true)
+  })
+
+  test("rejects a navigation during setup before writing the foreign origin", async () => {
+    const seam = createSeam({ stores: { browser: browserStore() } })
+    const manifest = defineManifest("navigating", (m) =>
+      m.entry("key", state.localStorage, {
+        name: "seam-key",
+        value: "test",
+      }),
+    )
+    const openSession = context.newCDPSession.bind(context)
+    vi.spyOn(context, "newCDPSession").mockImplementationOnce(async (target) => {
+      await page.goto(otherOrigin)
+      return openSession(target)
+    })
+    await expect(seam.setup(manifest)).rejects.toThrow(/write did not complete/)
+    expect(await page.localStorage.getItem("seam-key")).toBeNull()
+    await page.goto(origin)
+    expect(await page.localStorage.getItem("seam-key")).toBeNull()
+    await page.goto(otherOrigin)
+    await expect(seam.verify(manifest)).rejects.toThrow(/page must be open at/)
+  })
+
+  test("keeps an existing secure cookie when the supplied page uses HTTP", async () => {
+    await context.addCookies([{ name: "seam-token", value: "existing", url: origin }])
+    const httpOrigin = origin.replace("https:", "http:")
+    await page.goto(httpOrigin)
+    const store = playwrightStore({ page, origin: httpOrigin, prefix })
+    const seam = createSeam({ stores: { browser: store } })
+    const manifest = defineManifest("duplicate cookie", (m) =>
+      m.entry("sample", state.cookies, {
+        name: "seam-token",
+        value: "different",
+      }),
+    )
+    await expect(seam.setup(manifest)).rejects.toThrow(/cookie key already exists/)
+    expect(await context.cookies(origin)).toEqual([
+      expect.objectContaining({ value: "existing", secure: true }),
+    ])
+  })
+
+  test("refuses ambiguous cookie namespaces rather than passing an absence", async () => {
+    await context.addCookies([
+      { name: "seam-token", value: "domain-cookie", domain: ".example.test", path: "/" },
+    ])
+    const seam = createSeam({ stores: { browser: browserStore() } })
+    const absent = defineManifest("absence", (m) => m.absent(state.cookies, {}))
+    await expect(seam.verify(absent)).rejects.toThrow(
+      /namespace includes a domain or partitioned cookie/,
+    )
+  })
+
+  test("does not pass on a closed browser page or an unsupported IndexedDB resource", async () => {
+    const seam = createSeam({ stores: { browser: browserStore() } })
+    const inferredDb = resource("browser", "indexedDB")
+    const missing = defineManifest("unsupported", (m) => m.absent(inferredDb, {}))
+    await expect(seam.verify(missing)).rejects.toThrow(/no resource type "indexedDB"/)
+    await page.close()
+    const manifest = defineManifest("closed", (m) => m.absent(state.localStorage, {}))
+    await expect(seam.verify(manifest)).rejects.toThrow(/page must be open at/)
+  })
+
+  test("requires the sandbox to allow a browser target without a test name", async () => {
+    const endpoint = "https://browser.example.org"
+    await page.goto(endpoint)
+    const store = playwrightStore({ page, origin: endpoint, prefix })
+    const manifest = defineManifest("target guard", (m) =>
+      m.entry("key", state.localStorage, {
+        name: "seam-key",
+        value: "fixture",
+      }),
+    )
+    const refused = createSeam({ stores: { browser: store } })
+    await expect(refused.setup(manifest)).rejects.toThrow(/targets do not allow/)
+    expect(await page.localStorage.getItem("seam-key")).toBeNull()
+    const allowed = createSeam({
+      stores: { browser: store },
+      targets: [{ system: "playwright", endpoint }],
+    })
+    expect((await allowed.setup(manifest)).verdict).toBe("satisfied")
+  })
+})

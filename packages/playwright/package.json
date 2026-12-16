@@ -1,0 +1,20 @@
+{
+  "name": "seam-playwright",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Scoped Chromium cookie and Web Storage adapter for Seam and Playwright.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "seam-core": "workspace:*"
+  },
+  "devDependencies": {
+    "playwright": "1.66.0"
+  },
+  "peerDependencies": {
+    "playwright": "^1.66.0"
+  }
+}
