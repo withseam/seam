@@ -62,6 +62,11 @@ function checkConsumer(name, packages, peers = [], database = undefined) {
   if (peers.length === 0) {
     assert.deepEqual(installed.sort(), packages.map((pkg) => `node_modules/${pkg}`).sort())
   }
+
+  if (name === "core") {
+    copyFileSync(join(root, "examples/getting-started.mjs"), join(cwd, "getting-started.mjs"))
+    execFileSync(process.execPath, ["getting-started.mjs"], { cwd, stdio: "inherit" })
+  }
   for (const driver of ["mysql2", "pg"]) {
     if (!peers.includes(driver)) {
       assert.ok(

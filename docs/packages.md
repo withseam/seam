@@ -16,19 +16,24 @@ project and use the workspace's current `0.0.0` version:
 
 ```sh
 # Memory store, with no database or ORM
-vp add ./packages/seam-core-0.0.0.tgz
+npm install ./packages/seam-core-0.0.0.tgz
 
 # PostgreSQL, with no ORM
-vp add ./packages/seam-core-0.0.0.tgz ./packages/seam-sql-0.0.0.tgz pg
+npm install ./packages/seam-core-0.0.0.tgz ./packages/seam-sql-0.0.0.tgz pg
 
 # MySQL with Drizzle schema types
-vp add ./packages/seam-core-0.0.0.tgz ./packages/seam-sql-0.0.0.tgz \
+npm install ./packages/seam-core-0.0.0.tgz ./packages/seam-sql-0.0.0.tgz \
   ./packages/seam-drizzle-0.0.0.tgz mysql2 drizzle-orm
 ```
 
 `seam-core` has no runtime dependencies. `seam-sql` has optional driver
 peers, so install `mysql2` or `pg` according to the dialect you import.
 `seam-drizzle` uses your installed `drizzle-orm` and the SQL package.
+
+After installing the core tarball, copy [`getting-started.mjs`](../examples/getting-started.mjs)
+to the same project and run `node getting-started.mjs`. It sets up an open
+shipment in memory, simulates the application shipping it, and checks the
+result against the next contract. It needs no external services.
 
 Run `vp run test:packages` to build the tarballs and check npm installation,
 TypeScript declarations and ordinary Node ESM execution in fresh external
