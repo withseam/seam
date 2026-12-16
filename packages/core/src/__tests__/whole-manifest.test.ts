@@ -5,6 +5,7 @@
 import { describe, expect, test } from "vitest"
 import {
   Instant,
+  VerificationError,
   createSeam,
   defineManifest,
   expr,
@@ -110,6 +111,14 @@ describe("inconclusive is not violated (ADR 0011 §3)", () => {
     expect(result.passed).toBe(false)
     expect(result.failures.map((f) => f.kind)).toEqual(["inconclusive"])
     expect(result.snapshot.entries).toEqual({})
+    const error = await seam.assert(m).catch((error: unknown) => error)
+    expect(error).toBeInstanceOf(VerificationError)
+    expect(error).toMatchObject({
+      verdict: "inconclusive",
+      failures: [
+        { path: "many", kind: "inconclusive", message: expect.stringContaining("search budget") },
+      ],
+    })
     await expect(
       seam.verify(
         m.extend("next", () => {}),

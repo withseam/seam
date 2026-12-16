@@ -182,9 +182,7 @@ async function explainEntry(
       failure(key, "identity_conflict", `${key}: its resource is already held by another entry`),
     ]
   }
-  return problems.map((message) =>
-    failure(message.slice(0, message.indexOf(": ")), "cell_mismatch", message),
-  )
+  return problems.map(({ path, message }) => failure(path, "cell_mismatch", message))
 }
 
 /** Runs the decision stages, then the explanation. */

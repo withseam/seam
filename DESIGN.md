@@ -776,6 +776,15 @@ unsupported rule for a field, a missing capability, an adapter returning an
 event without an instant) is thrown instead, never reported as a passing or
 failing verification.
 
+Use `seam.assert(manifest, options)` for an ordinary test. It delegates to
+`verify` once and returns its successful snapshot for use as `before`.
+Both violated and inconclusive runs throw `VerificationError`, with the
+manifest name, verdict and structured failures. The exception contains
+declared paths and messages that omit expected and stored values. Keep
+credentials out of manifest names and paths. Adapter and configuration
+errors propagate from verification. Use `verify` when you need to inspect
+`VerifyResult` directly, including detailed diagnostics for non-secret fields.
+
 ## 15. Packages
 
 Packages are split by dependency (ADR 0008). `@withseam/core` has no runtime

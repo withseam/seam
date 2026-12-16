@@ -51,7 +51,9 @@ describe("expressions are not data (ADR 0001)", () => {
   })
 
   test("an expression nested in plain data is rejected, not silently copied", () => {
-    expect(() => toExpr({ author: expr.ref(a, "id") })).toThrow(/seam.object/)
+    expect(() => toExpr({ author: expr.ref(a, "id") })).toThrow(
+      /expr\.object\(\) or expr\.array\(\)/,
+    )
   })
 
   test("structures with expressions are explicit and expose their references", () => {
