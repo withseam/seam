@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import {
   copyFileSync,
   lstatSync,
@@ -27,7 +27,7 @@ function installedVersion(name) {
   return readJson(join(root, "node_modules", name, "package.json")).version
 }
 
-function checkConsumer(name, packages, peers = [], database = undefined) {
+function checkConsumer(name, packages, peers = [], database = undefined, { tools, prepare } = {}) {
   const cwd = join(work, name)
   const dependencies = Object.fromEntries([
     ...packages.map((name) => [name, archive(name)]),
@@ -36,7 +36,7 @@ function checkConsumer(name, packages, peers = [], database = undefined) {
   mkdirSync(cwd)
   writeFileSync(
     join(cwd, "package.json"),
-    JSON.stringify({ private: true, type: "module", dependencies }),
+    JSON.stringify({ private: true, type: "module", dependencies, devDependencies: tools }),
   )
   execFileSync(
     "npm",
@@ -67,6 +67,7 @@ function checkConsumer(name, packages, peers = [], database = undefined) {
     copyFileSync(join(root, "examples/getting-started.mjs"), join(cwd, "getting-started.mjs"))
     execFileSync(process.execPath, ["getting-started.mjs"], { cwd, stdio: "inherit" })
   }
+  prepare?.(cwd)
   for (const driver of ["mysql2", "pg"]) {
     if (!peers.includes(driver)) {
       assert.ok(
@@ -99,7 +100,7 @@ function checkConsumer(name, packages, peers = [], database = undefined) {
     [
       "--input-type=module",
       "--eval",
-      "const { main } = await import('./consumer.js'); await main(process.env.SEAM_PACKAGE_TEST_DATABASE_URL)",
+      "const { main } = await import('./consumer.js'); await main(process.env.SEAM_PACKAGE_TEST_DATABASE_URL, process.env.SEAM_TEST_POSTGRES_URL)",
     ],
     {
       cwd,
@@ -107,9 +108,42 @@ function checkConsumer(name, packages, peers = [], database = undefined) {
       env: { ...process.env, SEAM_PACKAGE_TEST_DATABASE_URL: database ?? "" },
     },
   )
-  const databaseResult = database ? " with a database" : " (imports and types only)"
-  const sql = name === "mysql" || name === "postgres"
+  const connected = database || (name === "prisma" && process.env.SEAM_TEST_POSTGRES_URL)
+  const databaseResult = connected ? " with a database" : " (imports and types only)"
+  const sql = ["mysql", "postgres", "prisma"].includes(name)
   console.log(`Packed ${name} consumer passed${sql ? databaseResult : ""}`)
+}
+
+function generatePrismaFixtures(cwd) {
+  const prefix = `pack_prisma_${crypto.randomUUID().slice(0, 8)}`
+  const generate = (schema) => ["exec", "--offline", "--", "prisma", "generate", "--schema", schema]
+  const refused = (name, schema, diagnostic) => {
+    writeFileSync(join(cwd, name), schema)
+    const result = spawnSync("npm", generate(name), { cwd, encoding: "utf8" })
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, diagnostic)
+  }
+  for (const provider of ["mysql", "postgres"]) {
+    const name = `prisma-${provider}.prisma`
+    const source = readFileSync(join(root, "scripts/package-smoke", name), "utf8").replaceAll(
+      "PREFIX",
+      prefix,
+    )
+    writeFileSync(join(cwd, name), source)
+    execFileSync("npm", generate(name), { cwd, stdio: "inherit" })
+    if (provider === "postgres") {
+      refused(
+        "prisma-list.prisma",
+        source.replace("model Account {", "model Account {\n  tags String[]"),
+        /Account\.tags: unsupported list field/,
+      )
+    }
+  }
+  refused(
+    "prisma-unsupported.prisma",
+    'generator seam {\n  provider = "seam-prisma"\n}\ndatasource db {\n  provider = "sqlite"\n}\nmodel Row {\n  id Int @id\n}\n',
+    /unsupported datasource provider "sqlite"/,
+  )
 }
 
 try {
@@ -133,6 +167,11 @@ try {
     mysqlUrl,
   )
   checkConsumer("postgres", ["seam-core", "seam-sql"], ["pg"], postgresUrl)
+  const prisma = readJson(join(root, "packages/prisma/package.json"))
+  checkConsumer("prisma", ["seam-core", "seam-sql", "seam-prisma"], ["mysql2", "pg"], mysqlUrl, {
+    tools: { prisma: prisma.dependencies["@prisma/generator-helper"] },
+    prepare: generatePrismaFixtures,
+  })
 } finally {
   rmSync(work, { recursive: true, force: true })
 }

@@ -27,11 +27,18 @@ npm install ./packages/seam-core-0.0.0.tgz ./packages/seam-sql-0.0.0.tgz pg
 # MySQL with Drizzle schema types
 npm install ./packages/seam-core-0.0.0.tgz ./packages/seam-sql-0.0.0.tgz \
   ./packages/seam-drizzle-0.0.0.tgz mysql2 drizzle-orm
+
+# PostgreSQL with Prisma 7 schema types
+npm install --save-dev ./packages/seam-core-0.0.0.tgz ./packages/seam-sql-0.0.0.tgz \
+  ./packages/seam-prisma-0.0.0.tgz pg prisma@7.10.1
 ```
 
 `seam-core` has no runtime dependencies. `seam-sql` has optional driver
 peers, so install `mysql2` or `pg` according to the dialect you import.
 `seam-drizzle` uses your installed `drizzle-orm` and the SQL package.
+See the [Prisma generator guide](../packages/prisma/README.md) for generation
+and the supported schema constructs.
+
 The `seam-sql/sqlite` entry point uses Node's own SQLite driver. See the
 [SQLite example](../examples/sqlite/README.md). TypeScript projects using
 that entry point need `@types/node` as a development dependency and `"node"`
