@@ -95,6 +95,19 @@ describe.skipIf(!url)("GCS adapter", () => {
     expect((await seam.verify(uploaded)).failures).toEqual([])
   })
 
+  test("setup refuses to overwrite a same-key application object", async () => {
+    const name = "avatars/alice.png"
+    const path = `/storage/v1/b/${bucket}/o/${encodeURIComponent(name)}`
+    const inserted = await api(
+      `/upload/storage/v1/b/${bucket}/o?uploadType=media&name=${encodeURIComponent(name)}`,
+      { method: "POST", headers: { "content-type": "text/plain" }, body: "existing" },
+    )
+    expect(inserted.ok).toBe(true)
+    await expect(seam.setup(uploaded)).rejects.toThrow(/HTTP 412/)
+    expect(await (await api(`${path}?alt=media`)).text()).toBe("existing")
+    expect((await (await api(path)).json()).contentType).toBe("text/plain")
+  })
+
   test("one different byte, a changed content type or an extra object fails", async () => {
     await seam.setup(uploaded)
     await api(
@@ -137,6 +150,8 @@ describe.skipIf(!url)("GCS adapter", () => {
     const manifest = defineManifest("s", (s) =>
       s.entry("o", objects, { name: "x", content: text("x") }),
     )
-    await expect(seam.verify(manifest)).rejects.toThrow(/discovery requires a concrete value for bucket/)
+    await expect(seam.verify(manifest)).rejects.toThrow(
+      /discovery requires a concrete value for bucket/,
+    )
   })
 })

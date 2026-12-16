@@ -262,6 +262,12 @@ absolute expiry. Every completeness or absence scope must name its key.
 See the [Redis adapter guide](../packages/redis/README.md) for its direct-key
 capability, connection guard, and runnable example.
 
+`@withseam/gcs` writes bytes and metadata together using a create-only
+generation precondition. Setup refuses a live object at the same key.
+Discovery validates list pages, pins reads to the observed generation, and
+checks the downloaded byte count. A failed or incomplete read cannot
+establish absence or completeness.
+
 [`@withseam/s3`](../packages/s3/README.md) uses bucket-scoped discovery and content
 readback. It runs the same resource suite with a pinned RustFS server. It
 checks complete and absent scopes within a configured bucket, reads all list
