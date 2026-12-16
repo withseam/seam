@@ -13,7 +13,8 @@ stores.
 - **Set it up** as the fixture of the next scenario, so a long business flow
   can be tested one step at a time without replaying the earlier steps.
 - **Reuse your schema.** Field names and types come from your Drizzle tables
-  or your store's own description, and TypeScript checks the manifest.
+  or generated Prisma descriptors, or from a typed description you supply.
+  TypeScript checks the manifest against those types.
 
 Seam is not released yet ([status](#status)).
 
@@ -106,7 +107,7 @@ What the pieces mean:
 - **`expr.generated()`**: a value the store assigns. Setup lets the store
   assign it; verification accepts any value and records it.
 - **`rule.*`**: a set of acceptable values. Setup picks one member;
-  verification checks membership.
+  verification checks membership. See [built-in and custom rules](./docs/rules.md).
 - **`expr.ref(entry, field)`**: the value of another entry's field. Setup
   copies what it wrote; verification checks equality.
 - **`complete` / `absent`**: what else must or must not exist. Anything a
@@ -152,6 +153,10 @@ installs and the services each test needs:
 - **What a pass means.** A fixture satisfies its contract, but it is not
   necessarily a state the application itself would produce, and a pass covers
   only what the manifest declares ([DESIGN.md](./DESIGN.md) §3).
+- **Client app state.** The [Runtime Bridge](./docs/adapters.md#application-runtime-state)
+  reads and restores state the app explicitly exposes in a test build.
+  Examples use [Pinia and Zustand](./examples/runtime-bridge/README.md)
+  and [hydrated Nuxt state](./examples/runtime-nuxt/README.md).
 
 ## Advanced: sharing a sandbox
 
@@ -168,8 +173,9 @@ See [DESIGN.md](./DESIGN.md) §12.
 | `seam-core`     | Manifests, values, rules, setup and verification; a memory store; the adapter conformance kit (`seam-core/testkit`). No runtime dependencies. |
 | `seam-sql`      | Relational stores and schema introspection (`seam-sql/mysql`, `seam-sql/postgres`, `seam-sql/sqlite`).                                        |
 | `seam-drizzle`  | Typed resources and the relational schema from Drizzle tables.                                                                                |
+| `seam-prisma`   | [Prisma 7 generator](./packages/prisma/README.md) for typed resources and SQL metadata for MySQL and PostgreSQL.                               |
 | `seam-mailpit`  | MailPit messages, as event resources.                                                                                                         |
-| `seam-playwright` | Chromium cookies, localStorage and sessionStorage in a [scoped browser context](examples/playwright-browser-state/README.md).                  |
+| `seam-playwright` | [Scoped Chromium cookies and Web Storage](./examples/playwright-browser-state/README.md), plus a [test-only Runtime Bridge](./docs/adapters.md#application-runtime-state). |
 | `seam-gcs`      | Google Cloud Storage objects.                                                                                                                 |
 | `seam-s3`       | S3-compatible object storage, verified against RustFS.                                                                                         |
 | `seam-firebase` | Firestore documents and Firebase Auth users.                                                                                                  |
