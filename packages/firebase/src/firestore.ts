@@ -219,6 +219,10 @@ export function firestoreStore(options: FirestoreOptions): FirestoreStore {
       system: "firestore",
       endpoint: endpointOf(options.url),
       names: [root],
+      storage: [...collections.values()].map((partition) => ({
+        domain: JSON.stringify(["firestore", endpointOf(base), new URL(base).pathname, root]),
+        partition,
+      })),
     }),
     async materialize(resource, values) {
       const { id, ...data } = values

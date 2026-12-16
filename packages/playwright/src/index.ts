@@ -245,7 +245,17 @@ export function playwrightStore({
     resources,
     async target() {
       assertPage()
-      return { kind: "external", system: "playwright", endpoint: origin, names: [scope.hostname] }
+      return {
+        kind: "external",
+        system: "playwright",
+        endpoint: origin,
+        names: [scope.hostname],
+        storage: [
+          { domain: context, partition: `cookies:${scope.hostname}`, prefix },
+          { domain: context, partition: `localStorage:${origin}`, prefix },
+          { domain: page, partition: `sessionStorage:${origin}`, prefix },
+        ],
+      }
     },
     async materialize(type, fields) {
       assertPage()

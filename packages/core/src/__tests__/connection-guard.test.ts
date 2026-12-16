@@ -37,6 +37,7 @@ const pg = (names: string[], endpoint = "127.0.0.1:5432"): StoreTarget => ({
   system: "postgresql",
   endpoint,
   names,
+  storage: names.map((partition) => ({ domain: endpoint, partition })),
 })
 
 describe("the connection guard", () => {
@@ -75,6 +76,7 @@ describe("the connection guard", () => {
       system: "mailpit",
       endpoint: "127.0.0.1:8025",
       names: [],
+      storage: [{ domain: "127.0.0.1:8025", partition: "messages" }],
     }
     const refused = external(mailbox)
     await expect(createSeam({ stores: { db: refused.store } }).setup(manifest)).rejects.toThrow(
@@ -105,6 +107,13 @@ describe("the connection guard", () => {
       /cannot be identified/,
     )
     expect(io.writes).toBe(0)
+  })
+
+  test("an external store with resources must identify their physical scope", async () => {
+    const { store, io } = external({ ...pg(["seam_test"]), storage: [] })
+    const seam = createSeam({ stores: { db: store } })
+    await expect(seam.setup(manifest)).rejects.toThrow(/does not identify its physical resources/)
+    expect(io).toMatchObject({ reads: 0, writes: 0 })
   })
 
   test("targets replace the default; [{}] allows everything, explicitly", async () => {
@@ -169,7 +178,13 @@ describe("review of #111", () => {
 
   test("a list of exact names allows a target whose every name is listed", async () => {
     const buckets = (names: string[]) =>
-      external({ kind: "external", system: "gcs", endpoint: "storage.googleapis.com", names })
+      external({
+        kind: "external",
+        system: "gcs",
+        endpoint: "storage.googleapis.com",
+        names,
+        storage: names.map((partition) => ({ domain: "gcs", partition })),
+      })
     const targets = [{ system: "gcs", names: ["uploads-dev", "avatars-dev"] }]
     const both = buckets(["uploads-dev", "avatars-dev"])
     await expect(

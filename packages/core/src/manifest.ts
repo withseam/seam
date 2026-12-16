@@ -66,6 +66,13 @@ export type Handles = Readonly<Record<PropertyKey, EntryHandle<AnyResource>>>
 /** What a definition may return: nothing, one handle, or an object of handles. */
 export type Definition = Handles | EntryHandle<AnyResource> | void | undefined
 
+const issued = new WeakSet<Manifest>()
+
+/** A different copy of Core has different expression classes. */
+export function isIssuedManifest(manifest: Manifest): boolean {
+  return issued.has(manifest)
+}
+
 export class Manifest<H extends Handles = {}> {
   /** Names of the layers from the root to this manifest. */
   readonly layers: readonly string[]
@@ -93,6 +100,7 @@ export class Manifest<H extends Handles = {}> {
   ) {
     this.layers = Object.freeze([...layers])
     this.ancestry = Object.freeze([...ancestry])
+    issued.add(this)
     Object.freeze(this)
   }
 

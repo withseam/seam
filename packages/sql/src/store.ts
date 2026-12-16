@@ -47,7 +47,15 @@ export function sqlStore({ dialect, tables }: SqlStoreOptions): SqlStore {
 
   return {
     dialect,
-    target: () => dialect.target(),
+    async target() {
+      const names = [...byName.keys()]
+      const target = await dialect.target(names)
+      // A custom in-memory dialect can at least identify wrappers of its own object.
+      if (target.kind === "memory" && target.storage === undefined) {
+        return { ...target, storage: names.map((partition) => ({ domain: dialect, partition })) }
+      }
+      return target
+    },
     resources: Object.fromEntries(tables.map((table) => [table.name, resourceSpec(table)])),
     async materialize(resource, values) {
       const table = tableOf(resource)

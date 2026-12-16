@@ -140,6 +140,10 @@ export function runtimeStore({
         system: "playwright-runtime",
         endpoint: origin,
         names: [scope.hostname],
+        storage: connect.map(({ name }) => ({
+          domain: `playwright-runtime:${runtimeId}`,
+          partition: name,
+        })),
       }
     },
     async materialize(name, values) {
