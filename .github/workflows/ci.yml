@@ -104,7 +104,6 @@ jobs:
       - run: pnpm run typecheck
       - run: pnpm run typecost
       - run: node scripts/type-bench.mjs --tables 200 --entries 1000 --check
-      - run: node scripts/test-packages.mjs
       - name: Wait for emulators
         run: |
           for i in $(seq 1 90); do
@@ -117,4 +116,5 @@ jobs:
           echo "emulators did not become ready"
           cat "$RUNNER_TEMP/firebase-emulators.log" || true
           exit 1
+      - run: node scripts/test-packages.mjs
       - run: pnpm run test

@@ -192,7 +192,11 @@ try {
   }
   checkConsumer("core", ["@withseam/core"])
   checkConsumer("sqlite", ["@withseam/core", "@withseam/sql"], ["@types/node"])
-  checkConsumer("adapters", ["@withseam/core", "@withseam/firebase", "@withseam/gcs", "@withseam/mailpit"])
+  checkConsumer(
+    "adapters",
+    ["@withseam/core", "@withseam/firebase", "@withseam/gcs", "@withseam/mailpit"],
+    ["@types/node"],
+  )
   checkConsumer("s3", ["@withseam/core", "@withseam/s3"], ["@types/node"])
   checkConsumer(
     "mysql",
