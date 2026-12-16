@@ -23,6 +23,9 @@ Build and install [a local tarball](./docs/packages.md), then run the
 [one-file example](./examples/getting-started.mjs) with Node 22 or 24. It
 uses memory, so you can try setup and verification without a database.
 
+The [in-memory SQLite example](examples/sqlite/README.md) uses a real SQL
+database without a driver dependency or Docker.
+
 ## Example: PostgreSQL, Drizzle and Mailpit
 
 ```ts

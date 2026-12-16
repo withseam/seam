@@ -272,3 +272,5 @@ filename for its default test-target policy and reports the full path.
 After each insert, Seam reads the row the database actually stored inside
 a savepoint, including changes made by AFTER triggers. A trigger that
 moves the row's primary key causes the insert to roll back.
+
+The [SQLite example](../examples/sqlite/README.md) runs without Docker.
