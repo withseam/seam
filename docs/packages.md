@@ -18,6 +18,9 @@ project and use the workspace's current `0.0.0` version:
 # Memory store, with no database or ORM
 npm install ./packages/seam-core-0.0.0.tgz
 
+# SQLite, with no driver or Docker (Node 22.13+ or 24)
+npm install ./packages/seam-core-0.0.0.tgz ./packages/seam-sql-0.0.0.tgz
+
 # PostgreSQL, with no ORM
 npm install ./packages/seam-core-0.0.0.tgz ./packages/seam-sql-0.0.0.tgz pg
 
@@ -29,6 +32,10 @@ npm install ./packages/seam-core-0.0.0.tgz ./packages/seam-sql-0.0.0.tgz \
 `seam-core` has no runtime dependencies. `seam-sql` has optional driver
 peers, so install `mysql2` or `pg` according to the dialect you import.
 `seam-drizzle` uses your installed `drizzle-orm` and the SQL package.
+The `seam-sql/sqlite` entry point uses Node's own SQLite driver. See the
+[SQLite example](../examples/sqlite/README.md). TypeScript projects using
+that entry point need `@types/node` as a development dependency and `"node"`
+in their TypeScript `types` option.
 
 After installing the core tarball, copy [`getting-started.mjs`](../examples/getting-started.mjs)
 to the same project and run `node getting-started.mjs`. It sets up an open
