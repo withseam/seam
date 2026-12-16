@@ -99,12 +99,13 @@ observe what a constraint needs refuses the constraint (design principle 2).
 
 ### Simplicity
 
-Seam does not build a property-based or model-based testing framework, a
-mutation testing tool, a formal verification framework, an authorization
-engine, a test runner or a general-purpose constraint solver. It aims to make
-those tools easier to apply to business applications by composing with them.
-A new abstraction or public API is introduced only for a concrete use case
-whose need has been shown (AGENTS.md).
+Seam does not build a test framework of any kind (property-based,
+model-based or otherwise), a mutation testing tool, a formal verification
+framework, an authorization engine, a test runner or a general-purpose
+constraint solver. Users write tests with the runner and methods they already
+use, and a manifest is a plain value they can pass around or build with
+ordinary functions. A new abstraction or public API is introduced only for a
+concrete use case whose need has been shown (AGENTS.md).
 
 ## 2. Vocabulary
 
@@ -186,8 +187,8 @@ Seam guarantees less than the formal concept, the difference is stated.
   - **Difference:** Seam checks one execution of C, not every execution. A
     pass is a test result, not a proof that C establishes Q from every state
     satisfying P.
-- **Frame condition.** In JML or Dafny, a `modifies` clause lists what an
-  operation may change, and everything else is guaranteed unchanged. In Seam,
+- **Frame condition.** A frame condition lists what an operation may change,
+  and guarantees that everything else stays unchanged. In Seam,
   a newer layer's `update` (or a new declaration) plays the role of the
   modifies clause, and the observed values of inherited fields stay unchanged
   otherwise (§9, ADR 0013).
@@ -196,8 +197,8 @@ Seam guarantees less than the formal concept, the difference is stated.
     fields, undeclared resources and unobserved values are outside the frame.
     References are never framed: they are live relations. Inherited events
     are carried as history, not re-verified.
-- **Exhaustive verification.** Exhaustive testing (as in TCA's `TestStore`)
-  requires every state change to be asserted. Seam is exhaustive only over
+- **Exhaustive verification.** Exhaustive testing requires every state change
+  to be asserted. Seam is exhaustive only over
   its frame and inside declared complete scopes. Elsewhere it is
   non-exhaustive by design.
 - **Open world and local closed world.** Seam makes the open-world
