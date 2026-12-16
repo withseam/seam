@@ -9,7 +9,7 @@ import {
   type Seam,
   type StoreAdapter,
 } from "seam-core"
-import { conformanceSuite } from "seam-core/testkit"
+import { resourceConformanceSuite } from "seam-core/testkit"
 import { gcsStore } from "../index.js"
 
 const url = process.env.SEAM_TEST_GCS_URL
@@ -46,6 +46,35 @@ describe.skipIf(!url)("GCS adapter", () => {
       stores: { gcs, db: memoryStore({ users: { key: ["id"], generated: ["id"] } }) },
     })
   })
+
+  resourceConformanceSuite(
+    "GCS objects",
+    {
+      store: () => gcs,
+      resource: "objects",
+      where: { bucket },
+      fixture: {
+        bucket,
+        name: "conformance/sample",
+        content: text("expected"),
+        contentType: "text/plain",
+      },
+      changed: { content: text("changed") },
+      extra: { name: "conformance/extra" },
+      async insert(values) {
+        const result = await api(
+          `/upload/storage/v1/b/${bucket}/o?uploadType=media&name=${encodeURIComponent(String(values.name))}`,
+          {
+            method: "POST",
+            headers: { "content-type": String(values.contentType) },
+            body: (values.content as Bytes).toUint8Array() as Uint8Array<ArrayBuffer>,
+          },
+        )
+        expect(result.ok).toBe(true)
+      },
+    },
+    { describe, test },
+  )
 
   const uploaded = defineManifest("uploaded", (s) => {
     const user = s.entry("user", users, { id: expr.generated(), name: "alice" })
@@ -111,8 +140,3 @@ describe.skipIf(!url)("GCS adapter", () => {
     await expect(seam.verify(manifest)).rejects.toThrow(/discovery requires a concrete value for bucket/)
   })
 })
-
-// Persistent-state conformance for GCS needs integer keys and parent links,
-// which object stores do not have; the kit's shape is relational. GCS is
-// covered by the cases above, and #34 tracks a key-value variant of the kit.
-void conformanceSuite

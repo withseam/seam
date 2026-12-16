@@ -11,6 +11,7 @@ import {
   testTargets,
   type Seam,
 } from "seam-core"
+import { resourceConformanceSuite } from "seam-core/testkit"
 import { mailpitSchema, mailpitStore, type MailpitStore } from "../index.js"
 
 const url = process.env.SEAM_TEST_MAILPIT_URL
@@ -51,6 +52,30 @@ describe.skipIf(!url)("MailPit adapter", () => {
     db = memoryStore({ users: { key: ["id"], generated: ["id"] } })
     seam = createSeam({ stores: { db, mail }, targets })
   })
+
+  const recipient = "conformance@example.test"
+  resourceConformanceSuite(
+    "Mailpit messages",
+    {
+      store: () => mail,
+      resource: "messages",
+      targets,
+      where: { to: [recipient] },
+      fixture: {
+        from: "app@example.test",
+        to: [recipient],
+        subject: "Expected",
+        text: "Hello",
+      },
+      changed: { text: "Changed" },
+      extra: { subject: "Extra" },
+      async insert(values) {
+        const result = await send(recipient, String(values.subject), String(values.text))
+        expect(result.ok).toBe(true)
+      },
+    },
+    { describe, test },
+  )
 
   const signedUp = defineManifest("signedUp", (s) => {
     const user = s.entry("user", app.users, { id: expr.generated(), email: "new@example.test" })
