@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import {
   copyFileSync,
+  existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -23,15 +24,18 @@ function archive(name) {
   return `file:${join(archives, `${name}-${version}.tgz`)}`
 }
 
-function installedVersion(name) {
-  return readJson(join(root, "node_modules", name, "package.json")).version
+function installedVersion(name, owner) {
+  const directory = owner.slice("seam-".length)
+  const local = join(root, "packages", directory, "node_modules", name, "package.json")
+  return readJson(existsSync(local) ? local : join(root, "node_modules", name, "package.json"))
+    .version
 }
 
 function checkConsumer(name, packages, peers = [], database = undefined) {
   const cwd = join(work, name)
   const dependencies = Object.fromEntries([
     ...packages.map((name) => [name, archive(name)]),
-    ...peers.map((name) => [name, installedVersion(name)]),
+    ...peers.map((name) => [name, installedVersion(name, packages.at(-1))]),
   ])
   mkdirSync(cwd)
   writeFileSync(
@@ -84,6 +88,7 @@ function checkConsumer(name, packages, peers = [], database = undefined) {
       join(root, "node_modules/typescript/bin/tsc"),
       "--strict",
       ...(peers.includes("drizzle-orm") ? ["--skipLibCheck"] : []),
+      ...(peers.includes("@types/node") ? ["--types", "node"] : []),
       "--target",
       "ES2022",
       "--module",
@@ -108,7 +113,12 @@ function checkConsumer(name, packages, peers = [], database = undefined) {
   )
   const databaseResult = database ? " with a database" : " (imports and types only)"
   const sql = name === "mysql" || name === "postgres"
-  console.log(`Packed ${name} consumer passed${sql ? databaseResult : ""}`)
+  const chromium =
+    process.env.SEAM_REQUIRE_INTEGRATION === "1" || process.env.SEAM_TEST_PLAYWRIGHT === "1"
+  const browserResult = chromium ? " with Chromium" : " (imports and types only)"
+  console.log(
+    `Packed ${name} consumer passed${sql ? databaseResult : name === "playwright" ? browserResult : ""}`,
+  )
 }
 
 try {
@@ -131,6 +141,7 @@ try {
     mysqlUrl,
   )
   checkConsumer("postgres", ["seam-core", "seam-sql"], ["pg"], postgresUrl)
+  checkConsumer("playwright", ["seam-core", "seam-playwright"], ["playwright", "@types/node"])
 } finally {
   rmSync(work, { recursive: true, force: true })
 }
