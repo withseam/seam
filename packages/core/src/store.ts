@@ -7,7 +7,7 @@
 import type { TimePrecision, ValueType } from "./rules.js"
 import type { SeamValue } from "./values.js"
 
-export type Record_ = Readonly<Record<string, SeamValue>>
+export type StoreRecord = Readonly<Record<string, SeamValue>>
 
 /** The writes and exhaustive reads a resource supports. */
 export interface ResourceCapabilities {
@@ -78,17 +78,17 @@ export interface StoreAdapter {
   /** What the adapter is connected to, for the sandbox's connection guard. */
   target(): Promise<StoreTarget>
   /** Writes a resource and returns it as stored, generated fields included. */
-  materialize(resource: string, values: Record_): Promise<Record_>
+  materialize(resource: string, values: StoreRecord): Promise<StoreRecord>
   /**
    * The resources of the type that match at least one filter. An adapter may
    * return more (a filter it cannot push down, such as equality on a JSON
    * column, may be dropped): the core evaluates every constraint itself.
    */
-  discover(resource: string, filters: readonly Filter[]): Promise<Record_[]>
+  discover(resource: string, filters: readonly Filter[]): Promise<StoreRecord[]>
   /** Whether the resource at `location` holds `value` in a secret field. */
   checkSecret?(
     resource: string,
-    location: Record_,
+    location: StoreRecord,
     field: string,
     value: SeamValue,
   ): Promise<boolean>

@@ -12,7 +12,7 @@ import {
   formatValue,
   valueKind,
   type Filter,
-  type Record_,
+  type StoreRecord,
   type ResourceSpec,
   type SeamValue,
   type StoreAdapter,
@@ -194,7 +194,7 @@ export function firestoreStore(options: FirestoreOptions): FirestoreStore {
     }
     return `/v1/${root}/documents/${path}`
   }
-  const read = (resource: string, document: Document): Record_ => {
+  const read = (resource: string, document: Document): StoreRecord => {
     const id = document.name.slice(document.name.lastIndexOf("/") + 1)
     if (document.fields && Object.hasOwn(document.fields, "id")) {
       throw new Error(
@@ -240,7 +240,7 @@ export function firestoreStore(options: FirestoreOptions): FirestoreStore {
         typeof f.id === "string" ? documentId(f.id, true) : undefined,
       )
       if (filters.length > 0 && ids.every((id) => id !== undefined)) {
-        const found: Record_[] = []
+        const found: StoreRecord[] = []
         for (const id of new Set(ids as string[])) {
           const response = await fetch(`${base}${collection(resource)}/${id}`, {
             headers,

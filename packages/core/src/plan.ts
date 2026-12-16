@@ -21,7 +21,7 @@ import { locate, type Located } from "./location.js"
 import type { ConstraintDef, EntryDef, Manifest, RemovalDef } from "./manifest.js"
 import type { SandboxLedger } from "./sandbox.js"
 import { isIssued, type EntryObservation, type Snapshot } from "./snapshot.js"
-import type { Filter, Record_, ResourceSpec, StoreAdapter } from "./store.js"
+import type { Filter, ResourceSpec, StoreAdapter, StoreRecord } from "./store.js"
 import { valueKind, type Instant, type SeamObject, type SeamValue } from "./values.js"
 
 export interface PlanEnvironment {
@@ -41,7 +41,7 @@ export type Purpose =
   | {
       readonly kind: "fixture"
       /** Where setup wrote each entry. */
-      readonly written: ReadonlyMap<string, Record_>
+      readonly written: ReadonlyMap<string, StoreRecord>
       readonly now: Instant
     }
 
@@ -133,6 +133,11 @@ export function bind(env: PlanEnvironment, manifest: Manifest): void {
         `[seam] ${used.store}.${used.resource} declares no key fields; Seam needs them to locate resources`,
       )
     }
+    if (spec.secrets?.some((field) => spec.key.includes(field))) {
+      throw new Error(
+        `[seam] ${used.store}.${used.resource}: a secret field cannot be part of its key`,
+      )
+    }
     const capability = spec.capabilities?.discover
     if (
       typeof spec.capabilities?.setup !== "boolean" ||
@@ -222,6 +227,14 @@ function checkFieldType(
   path: string,
   entries: ReadonlyMap<string, EntryDef>,
 ): void {
+  for (const ref of refsOf(expr)) {
+    const target = entries.get(ref.entry)
+    if (target && specOf(env, target).secrets?.includes(ref.field)) {
+      throw new Error(
+        `[seam] ${path}: cannot reference the secret field "${ref.entry}.${ref.field}"`,
+      )
+    }
+  }
   if (!spec.fields) return
   const declared = spec.fields[field]
   if (!declared) {

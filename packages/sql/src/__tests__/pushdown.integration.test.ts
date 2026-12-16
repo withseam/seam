@@ -8,7 +8,7 @@
 
 import fc from "fast-check"
 import { afterAll, beforeAll, describe, expect, test } from "vitest"
-import { Bytes, Decimal, Instant, valueEquals, type Record_, type SeamValue } from "seam-core"
+import { Bytes, Decimal, Instant, valueEquals, type StoreRecord, type SeamValue } from "seam-core"
 import type { Dialect } from "../dialect.js"
 import { sqlStore, type SqlStore } from "../store.js"
 import { databases, required } from "./dialects.js"
@@ -97,9 +97,9 @@ for (const database of databases) {
               Object.fromEntries(pairs.map(([f, i]) => [f, i === null ? null : value(f, i)])),
             )
             const pushed = await store.discover("pushdown_values", wanted)
-            const key = (r: Record_) => String(r.id)
+            const key = (r: StoreRecord) => String(r.id)
             const got = new Set(pushed.map(key))
-            const matches = (r: Record_, f: Record<string, SeamValue>) =>
+            const matches = (r: StoreRecord, f: Record<string, SeamValue>) =>
               Object.entries(f).every(([k, v]) => valueEquals(r[k] ?? null, v))
             for (const r of all) {
               if (wanted.some((f) => matches(r, f))) {
