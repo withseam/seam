@@ -56,9 +56,7 @@ writeFileSync(join(dir, "schema.ts"), schema)
 
 const table = (i) => `t${i % T}`
 const fields = (i, ref) =>
-  typed
-    ? `{ id: expr.generated(), ref_id: ${ref}, s1: "x${i}", s3: "y", n1: ${i}, state: "open" }`
-    : `{ id: expr.generated(), ref_id: ${ref}, s1: "x${i}", s3: "y", n1: ${i}, state: "open" }`
+  `{ id: expr.generated(), ref_id: ${ref}, s1: "x${i}", s3: "y", n1: ${i}, state: "open" }`
 const refTo = (key) => (typed ? `expr.ref(${key}, "id")` : `expr.ref("${key}", "id")`)
 
 let manifest = typed

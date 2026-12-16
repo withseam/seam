@@ -7,7 +7,7 @@
  */
 
 import type { Rule } from "./rules.js"
-import type { EntryHandle, FieldsOf, Resource } from "./schema.js"
+import type { AnyResource, EntryHandle, FieldsOf } from "./schema.js"
 import { toSeamValue, type Bytes, type Instant, type SeamValue } from "./values.js"
 
 export abstract class Expr<T = SeamValue> {
@@ -140,7 +140,7 @@ export type MemberValue<X> =
 /** Builders for the DSL. */
 export const expr = {
   /** The observed value of an entry's field; typed by the entry's resource. */
-  ref: <R extends Resource, K extends keyof FieldsOf<R> & string>(
+  ref: <R extends AnyResource, K extends keyof FieldsOf<R> & string>(
     entry: EntryHandle<R>,
     field: K,
   ): RefExpr<FieldsOf<R>[K]> => new RefExpr(entry.key, field, entry),

@@ -5,7 +5,7 @@
  */
 
 import { Expr, GeneratedExpr, refsOf, toExpr } from "./expr.js"
-import type { EntryFields, EntryHandle, FieldConditions, Resource, Untyped } from "./schema.js"
+import type { AnyResource, EntryFields, EntryHandle, FieldConditions, Resource } from "./schema.js"
 
 export interface FieldDef {
   readonly expr: Expr
@@ -42,27 +42,30 @@ export interface RemovalDef {
 
 export interface ManifestBuilder {
   /** Declares a new entry and returns its handle. */
-  entry<R extends Resource>(key: string, resource: R, fields: EntryFields<R>): EntryHandle<R>
+  entry<R extends AnyResource>(key: string, resource: R, fields: EntryFields<R>): EntryHandle<R>
   /** Changes fields of an inherited entry. */
-  update<R extends Resource>(entry: EntryHandle<R>, fields: FieldConditions<R>): void
+  update<R extends AnyResource>(entry: EntryHandle<R>, fields: FieldConditions<R>): void
   /** Removes an inherited entry: the resource must no longer exist. */
-  remove(entry: EntryHandle): void
+  remove(entry: EntryHandle<AnyResource>): void
   /** The resources matching `where` are exactly the manifest's entries among them. */
-  complete<R extends Resource>(resource: R, where: FieldConditions<R>): void
+  complete<R extends AnyResource>(resource: R, where: FieldConditions<R>): void
   /** No resource matches `where`. */
-  absent<R extends Resource>(resource: R, where: FieldConditions<R>): void
+  absent<R extends AnyResource>(resource: R, where: FieldConditions<R>): void
   /**
    * The handle of an entry a parent manifest declared, for a parent that did
    * not publish it. The entry must be of `resource`; checked here, when the
    * manifest is defined.
    */
-  inherited<R extends Resource>(key: string, resource: R): EntryHandle<R>
+  inherited<R extends AnyResource>(key: string, resource: R): EntryHandle<R>
 }
 
 /** The entry handles a manifest's definition returns, for references and child manifests. */
-export type Handles = { readonly [key: string]: EntryHandle }
+export type Handles = { readonly [key: string]: EntryHandle<AnyResource> }
 
-export class Manifest<H extends Handles = Handles> {
+/** What a definition may return: nothing, one handle, or an object of handles. */
+export type Definition = Handles | EntryHandle<AnyResource> | void | undefined
+
+export class Manifest<H extends Handles = {}> {
   /** Names of the layers from the root to this manifest. */
   readonly layers: readonly string[]
   /**
@@ -93,12 +96,18 @@ export class Manifest<H extends Handles = Handles> {
   }
 
   /** @internal */
-  static define<R>(name: string, build: (s: ManifestBuilder) => R): Manifest<HandlesOf<R>> {
+  static define<R extends Definition>(
+    name: string,
+    build: (s: ManifestBuilder) => R,
+  ): Manifest<HandlesOf<R>> {
     return Manifest.compose(name, [], [], new Map(), new Map(), [], {}, build) as never
   }
 
   /** A child manifest: this manifest plus a delta. */
-  extend<R>(name: string, build: (s: ManifestBuilder) => R): Manifest<H & HandlesOf<R>> {
+  extend<R extends Definition>(
+    name: string,
+    build: (s: ManifestBuilder) => R,
+  ): Manifest<H & HandlesOf<R>> {
     if (this.layers.includes(name))
       throw new Error(`[seam] manifest "${name}" is already one of its ancestors`)
     return Manifest.compose(
@@ -153,8 +162,8 @@ export class Manifest<H extends Handles = Handles> {
       Object.freeze({ ...entry, touched: Object.freeze([...entry.touched]) })
 
     /** The live entry `handle` declared, if this manifest holds that declaration. */
-    const declared = (handle: EntryHandle, method: string, from = entries): EntryDef => {
-      const entry = typeof handle?.key === "string" ? from.get(handle.key) : undefined
+    const declared = (handle: EntryHandle<AnyResource>, method: string): EntryDef => {
+      const entry = typeof handle?.key === "string" ? entries.get(handle.key) : undefined
       if (!entry || entry.declaration !== handle)
         throw new Error(
           `[seam] manifest "${name}": ${method}() got a handle not declared by this manifest ` +
@@ -358,24 +367,32 @@ function publish(
     entries.get((value as EntryHandle).key)?.declaration === value
   // A concise arrow may return nothing or the one handle it declared.
   if (returned === undefined || live(returned)) return parent
-  if (typeof returned !== "object" || returned === null || Array.isArray(returned))
+  // A plain object only: a promise (an async definition) or another class
+  // instance would publish nothing while entries declared later are lost.
+  const prototype =
+    typeof returned === "object" && returned !== null ? Object.getPrototypeOf(returned) : undefined
+  if (prototype !== Object.prototype && prototype !== null)
     throw new Error(
-      `[seam] manifest "${name}": a definition returns nothing or an object of entry handles`,
+      `[seam] manifest "${name}": a definition must be synchronous and return nothing, an entry handle or a plain object of entry handles` +
+        (typeof (returned as { then?: unknown })?.then === "function"
+          ? " (it returned a promise)"
+          : ""),
     )
-  const handles: Record<string, EntryHandle> = { ...parent }
-  for (const [key, value] of Object.entries(returned)) {
+  const handles: Record<string, EntryHandle<AnyResource>> = { ...parent }
+  for (const [key, value] of Object.entries(returned as object)) {
     if (!live(value))
       throw new Error(
         `[seam] manifest "${name}": "${key}" is not an entry handle declared by this manifest`,
       )
     if (Object.hasOwn(parent, key) && parent[key] !== value)
       throw new Error(`[seam] manifest "${name}": a parent already publishes "${key}"`)
-    handles[key] = value
+    // defineProperty: a name like __proto__ stays an own property.
+    Object.defineProperty(handles, key, { value, enumerable: true })
   }
   return Object.freeze(handles)
 }
 
-export function defineManifest<R>(
+export function defineManifest<R extends Definition>(
   name: string,
   build: (s: ManifestBuilder) => R,
 ): Manifest<HandlesOf<R>> {

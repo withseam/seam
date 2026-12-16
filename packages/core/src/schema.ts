@@ -37,19 +37,24 @@ export function resourceType<
 
 /**
  * A resource of a store, as a manifest names it. Without type arguments it
- * stands for any resource (the builder's constraint), typed or not.
+ * has no fields, so an unannotated handle never silently accepts any field.
  */
 export interface Resource<
-  // oxlint-disable-next-line no-explicit-any -- "any resource" must accept interfaces too
-  F extends object = any,
-  // oxlint-disable-next-line no-explicit-any
-  G extends keyof F = any,
+  F extends object = object,
+  G extends PropertyKey = never,
   S extends string = string,
 > {
   readonly store: S
   readonly resource: string
   readonly [typesBrand]?: { readonly fields: F; readonly generated: G }
 }
+
+/**
+ * The constraint for "some resource, typed or not", in generic signatures
+ * only. As a declared type it would switch field checking off.
+ */
+// oxlint-disable-next-line no-explicit-any -- the constraint must admit every field type
+export type AnyResource = Resource<any, any>
 
 /** A store's resource handles, keyed as the schema keys them. */
 export type Store<S extends string, T> = {
@@ -71,12 +76,25 @@ export function defineStore<const S extends string, T extends object>(
 ): Store<S, T> {
   return Object.freeze(
     Object.fromEntries(
-      Object.entries(types as Record<string, ResourceType>).map(([key, type]) => [
+      Object.entries(types as Record<string, unknown>).map(([key, type]) => [
         key,
-        Object.freeze({ store: name, resource: type.name ?? key }),
+        Object.freeze({ store: name, resource: resourceName(name, key, type) }),
       ]),
     ),
   ) as Store<S, T>
+}
+
+/** A resource type is `{}` or `{ name }` (from resourceType or a schema package); anything else is refused. */
+function resourceName(store: string, key: string, type: unknown): string {
+  const keys = typeof type === "object" && type !== null ? Object.keys(type) : undefined
+  const name = (type as ResourceType | undefined)?.name
+  if (
+    !keys ||
+    keys.some((k) => k !== "name") ||
+    (keys.includes("name") && (typeof name !== "string" || name === ""))
+  )
+    throw new Error(`[seam] defineStore("${store}"): "${key}" is not a resource type`)
+  return name ?? key
 }
 
 /** Fields of a resource no schema describes: any name, any value type. */
@@ -91,7 +109,7 @@ export function resource<const S extends string>(
 }
 
 /** A declared entry: names it in references, updates and removals. */
-export interface EntryHandle<R extends Resource = Resource> {
+export interface EntryHandle<R extends AnyResource = Resource> {
   readonly key: string
   readonly store: R["store"]
   readonly resource: string
@@ -112,14 +130,19 @@ export type Input<T> =
   | (Instant extends T ? Date : never)
   | (Bytes extends T ? Uint8Array : never)
 
-/** An entry's fields; `generated()` only where the store generates. */
-export type EntryFields<R extends Resource> = {
-  readonly [K in keyof FieldsOf<R>]?:
-    | Input<FieldsOf<R>[K]>
-    | (K extends GeneratedOf<R> ? GeneratedExpr : never)
-}
+/**
+ * An entry's fields; `generated()` only where the store generates. A
+ * resource without fields (an unannotated handle) accepts none.
+ */
+export type EntryFields<R extends AnyResource> = [keyof FieldsOf<R>] extends [never]
+  ? never
+  : {
+      readonly [K in keyof FieldsOf<R>]?:
+        | Input<FieldsOf<R>[K]>
+        | (K extends GeneratedOf<R> ? GeneratedExpr : never)
+    }
 
 /** Fields of an update, or of a scope's condition: no `generated()`. */
-export type FieldConditions<R extends Resource> = {
-  readonly [K in keyof FieldsOf<R>]?: Input<FieldsOf<R>[K]>
-}
+export type FieldConditions<R extends AnyResource> = [keyof FieldsOf<R>] extends [never]
+  ? never
+  : { readonly [K in keyof FieldsOf<R>]?: Input<FieldsOf<R>[K]> }

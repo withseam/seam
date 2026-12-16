@@ -28,7 +28,9 @@ const ext = defineStore("ext", { items: resourceType<{ id: string; qty: number }
 const rows = resource("db", "rows") // no static types: any field, checked at bind time
 ```
 
-At run time a handle is only `{ store, resource }`. The field types and the generated fields are phantom. A schema package supplies the descriptions, such as seam-drizzle's `drizzleSchema`, or an adapter's own schema such as `mailpitSchema`. The core only defines the shape.
+At run time a handle is only `{ store, resource }`. `defineStore` refuses values that are not resource types.
+
+An unparameterized `Resource`, `EntryHandle` or `Manifest` has no fields and publishes no handles, so a helper typed with the bare names cannot silently switch checking off. Generic signatures use `AnyResource` as their constraint only. The field types and the generated fields are phantom. A schema package supplies the descriptions, such as seam-drizzle's `drizzleSchema`, or an adapter's own schema such as `mailpitSchema`. The core only defines the shape.
 
 ### 2. Entry handles and declaration identity
 
@@ -59,6 +61,9 @@ A definition may return an object of its handles. They are published as `manifes
 - The same handle under two names is allowed.
 - A removed entry's handle stays published, and using it is refused. This keeps the type `Manifest<H & HandlesOf<R>>` and the runtime object in agreement.
 - Returning nothing, or a single handle from a concise arrow, publishes nothing.
+- A definition is synchronous. Anything else it returns, such as a promise from an `async` callback, is refused both by the types and at run time, so later entries cannot be lost silently.
+- A name such as `__proto__` stays an own property.
+- If the definition's return type is an interface or a union, the published type may be `{}` while the runtime publishes the handles. The types then claim less than the runtime, which is safe.
 
 A parent does not have to publish every entry. For one it did not publish, `m.inherited(key, resource)` returns the inherited declaration. The resource is required and checked when the manifest is defined.
 
@@ -103,21 +108,23 @@ TypeScript cannot know some things, so the types are deliberately loose there an
 
 | Case (200 tables unless noted)   | Instantiations | Check time | Strings: instantiations / time |
 | -------------------------------- | -------------- | ---------- | ------------------------------ |
-| schema only                      | 57 k           | 0.12 s     | 33 k / 0.25 s                  |
-| 200 entries over all 200 tables  | 1.82 M         | 1.06 s     | 33 k / 0.99 s*                 |
-| 1,000 entries                    | 2.13 M         | 1.51 s     | 33 k / 0.22 s                  |
-| 2,000 entries                    | 2.50 M         | 3.03 s     | 33 k / 0.41 s                  |
-| 200 entries, 50 layers           | 1.93 M         | 1.02 s     | 33 k / 0.13 s                  |
-| 200 entries + 500 in a loop      | 1.83 M         | 1.00 s     | 33 k / 0.13 s                  |
-| 50 tables, 200 entries           | 0.54 M         | 0.28 s     | 26 k / 0.08 s                  |
-| 400 tables, 200 entries over 200 | 1.84 M         | 1.09 s     | 42 k / 0.29 s                  |
+| schema only                      | 69 k           | 0.09 s     | 33 k / 0.25 s                  |
+| 200 entries over all 200 tables  | 1.77 M         | 0.93 s     | 33 k / 0.99 s*                 |
+| 1,000 entries                    | 2.07 M         | 1.39 s     | 33 k / 0.22 s                  |
+| 2,000 entries                    | 2.44 M         | 2.80 s     | 33 k / 0.41 s                  |
+| 200 entries, 50 layers           | 1.88 M         | 0.91 s     | 33 k / 0.13 s                  |
+| 200 entries + 500 in a loop      | 1.77 M         | 0.89 s     | 33 k / 0.13 s                  |
+| 50 tables, 200 entries           | 0.54 M         | 0.26 s     | 26 k / 0.08 s                  |
+| 400 tables, 200 entries over 200 | 1.79 M         | 1.02 s     | 42 k / 0.29 s                  |
+
+\* The first run, with a cold cache. The strings column was measured on the previous main with the same generator.
 
 \* The first run, with a cold cache.
 
 **Growth:**
 
 - **Per table used:** about 8.5 k instantiations. A table that no manifest uses costs nothing.
-  - Drizzle's own `InferSelectModel` costs about 5.5 k per table (1.09 M for 200 tables), so most of this is the work of materializing Drizzle's table types. An application that queries those tables pays it already.
+  - Drizzle's own `InferSelectModel` costs about 5.5 k per table (1.09 M for 200 tables), so most of this is the work of materializing Drizzle's table types. The strings baseline never materializes them. An application pays that cost already only if its typed query code is in the same TypeScript program as the tests; otherwise the test project pays it.
   - The mapping adds about 3 k per table. A lookup table replaced a chain of conditional types.
 - **Per entry:** about 0.4 k.
 - **Layers and loops:** close to nothing.

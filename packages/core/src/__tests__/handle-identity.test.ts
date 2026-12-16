@@ -190,3 +190,69 @@ describe("published handles", () => {
     expect(() => a.extend("same", () => ({ customer: a.handles.customer }))).not.toThrow()
   })
 })
+
+describe("review of #119", () => {
+  test("an async definition is refused, never truncated", async () => {
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown) => unhandled.push(reason)
+    process.on("unhandledRejection", onUnhandled)
+    try {
+      expect(() =>
+        // @ts-expect-error a definition is synchronous
+        defineManifest("async", async (m) => {
+          m.entry("c", db.customers, { id: 1, name: "C" })
+          await null
+          m.entry("d", db.customers, { id: 2, name: "D" })
+        }),
+      ).toThrow(/synchronous.*promise/)
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    } finally {
+      process.off("unhandledRejection", onUnhandled)
+    }
+  })
+
+  test("other non-plain return values are refused", () => {
+    class Box {
+      constructor(readonly customer: unknown) {}
+    }
+    expect(() =>
+      defineManifest(
+        "box",
+        // @ts-expect-error not a plain object of handles
+        (m) => new Box(m.entry("c", db.customers, { id: 1, name: "C" })),
+      ),
+    ).toThrow(/plain object/)
+  })
+
+  test("a handle published as __proto__ is an own property", () => {
+    const m = defineManifest("proto", (m) => ({
+      ["__proto__"]: m.entry("c", db.customers, { id: 1, name: "C" }),
+    }))
+    expect(Object.keys(m.handles)).toEqual(["__proto__"])
+    expect(Object.getPrototypeOf(m.handles)).toBe(Object.prototype)
+  })
+
+  test("defineStore refuses values that are not resource types", () => {
+    expect(() => defineStore("x", { a: { qty: 1 } })).toThrow(/not a resource type/)
+    expect(() => defineStore("x", { a: "rows" })).toThrow(/not a resource type/)
+    expect(() => defineStore("x", { a: { name: 3 } })).toThrow(/not a resource type/)
+    expect(defineStore("x", { a: resourceType<{ id: number }>("t_a") }).a).toEqual({
+      store: "x",
+      resource: "t_a",
+    })
+  })
+
+  test("an unannotated manifest or handle checks nothing silently: it has no fields", () => {
+    const compileTimeOnly = (p: import("../index.js").Manifest, h: EntryHandle) => {
+      // @ts-expect-error an unparameterized manifest publishes no handles
+      void p.handles.customer
+      // @ts-expect-error an unparameterized handle has no fields
+      void expr.ref(h, "id")
+      defineManifest("x", (m) => {
+        // @ts-expect-error nor does an update through it accept any
+        m.update(h, { name: "A" })
+      })
+    }
+    void compileTimeOnly
+  })
+})
