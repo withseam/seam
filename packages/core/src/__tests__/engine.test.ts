@@ -224,12 +224,19 @@ describe("identity (ADR 0004)", () => {
         }
         for (const key of order) defs[key]!()
       })
+    // Every permutation in which the author precedes what references it.
+    const permutations = (items: string[]): string[][] =>
+      items.length <= 1
+        ? [items]
+        : items.flatMap((x, i) =>
+            permutations([...items.slice(0, i), ...items.slice(i + 1)]).map((rest) => [x, ...rest]),
+          )
+    const writable = permutations(["author", "a", "b", "scope"]).filter(
+      (o) => o.indexOf("author") < o.indexOf("b") && o.indexOf("author") < o.indexOf("scope"),
+    )
+    expect(writable).toHaveLength(8)
     const outcomes = []
-    for (const order of [
-      ["author", "a", "b", "scope"],
-      ["a", "author", "scope", "b"],
-      ["author", "scope", "b", "a"],
-    ]) {
+    for (const order of writable) {
       const { db, seam } = world()
       const alice = db.insert("authors", { name: "alice" })
       db.insert("posts", { title: "t", author_id: 99 })
@@ -243,8 +250,7 @@ describe("identity (ADR 0004)", () => {
         ),
       })
     }
-    expect(outcomes[1]).toEqual(outcomes[0])
-    expect(outcomes[2]).toEqual(outcomes[0])
+    for (const outcome of outcomes) expect(outcome).toEqual(outcomes[0])
   })
 })
 

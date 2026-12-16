@@ -332,10 +332,8 @@ describe("C. verdict and budget", () => {
     const db = memoryStore({ p: gen, c: gen })
     const seam = createSeam({ stores: { db }, clock, random: seededRandom(1) })
     const m = defineManifest("many", (m) => {
-      const parents = new Map<string, EntryHandle<ReturnType<typeof rows>>>()
       for (let i = 0; i < N; i++) {
         const p = m.entry(`p${i}`, rows("p"), { id: expr.generated(), kind: "p" })
-        parents.set(`p${i}`, p)
         m.entry(`c${i}`, rows("c"), { id: expr.generated(), parent: expr.ref(p, "id") })
       }
     })

@@ -122,7 +122,6 @@ describe("a manifest's meaning is fixed by its declarations", () => {
     let kept!: ManifestBuilder
     const root = defineManifest("root", (m) => {
       const a = m.entry("a", resource("db", "rows"), { id: 1 })
-      kept = m
       return { a }
     })
     const child = root.extend("child", (m) => {

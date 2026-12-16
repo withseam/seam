@@ -5,3 +5,4 @@ dist/
 reports/mutation/
 .stryker-tmp*/
 packages/drizzle/.type-bench/
+.vitest/

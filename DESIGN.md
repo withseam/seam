@@ -299,7 +299,7 @@ shape. Seam separates them by type (ADR 0001).
   `RuleExpr`, `RefExpr`, `GeneratedExpr`, `ObjectExpr`/`ArrayExpr` (structures
   with expressions inside).
 - The DSL converts its input **once, at the boundary**. A builder call such as
-  `rule.token()` or `ref("author", "id")` returns an `Expr`. Any other value,
+  `rule.token()` or `expr.ref(author, "id")` returns an `Expr`. Any other value,
   including objects and arrays, becomes a `Literal`. A literal is never
   reinterpreted, so JSON that happens to contain `kind` is data.
 - Observations are **values**, not expressions. They enter a manifest
@@ -512,7 +512,7 @@ is an error. It is never silently omitted.
   - `generated()` means the first value cannot be predicted. It does not mean
     the value may change freely afterwards. A column the store updates by
     itself (`updated_at`) changes only where the manifest declares it again,
-    for example `update("order", { status: "paid", updated_at: expr.generated() })`.
+    for example `update(order, { status: "paid", updated_at: expr.generated() })`.
 - **References are live relations** (ADR 0010 §1). A field holding a
   reference is always checked against the referenced value in this run, never
   against a carried literal.
