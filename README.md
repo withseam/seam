@@ -19,6 +19,12 @@ Seam is not released yet ([status](#status)).
 
 ## Getting started
 
+Build and install [a local tarball](./docs/packages.md), then run the
+[one-file example](./examples/getting-started.mjs) with Node 22 or 24. It
+uses memory, so you can try setup and verification without a database.
+
+## Example: PostgreSQL, Drizzle and Mailpit
+
 ```ts
 import {
   Instant,
