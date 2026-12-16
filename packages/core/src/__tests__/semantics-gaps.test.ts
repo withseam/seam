@@ -217,3 +217,60 @@ describe("local dates and times are real dates and times", () => {
     expect(() => new LocalDateTime(text)).toThrow()
   })
 })
+
+describe("time without implicit zones (ADR 0016)", () => {
+  const f = (type: "instant" | "localDateTime") => ({ type, nullable: false }) as const
+  const db = () =>
+    memoryStore({
+      t: {
+        key: ["id"],
+        fields: { id: { type: "number", nullable: false }, at: f("localDateTime") },
+      },
+    })
+
+  test("a local date-time never equals an instant, even with the same digits as a UTC instant", () => {
+    expect(
+      valueEquals(new LocalDateTime("2026-06-01T10:00:00"), Instant.parse("2026-06-01T10:00:00Z")),
+    ).toBe(false)
+  })
+
+  test("instantInWindow is refused on a local date-time field", async () => {
+    const m = defineManifest("m", (s) =>
+      s.entry("x", "db", "t", { id: 1, at: rule.instantInWindow() }),
+    )
+    await expect(createSeam({ stores: { db: db() }, clock }).verify(m)).rejects.toThrow(
+      /instantInWindow produces instant/,
+    )
+  })
+
+  test("on a store without field types, a local date-time never satisfies instantInWindow", async () => {
+    const store = memoryStore({ t: { key: ["id"] } })
+    store.insert("t", { id: 1, at: new LocalDateTime("2026-06-01T10:00:05") })
+    const m = defineManifest("m", (s) =>
+      s.entry("x", "db", "t", { id: 1, at: rule.instantInWindow() }),
+    )
+    const window = {
+      start: Instant.parse("2026-06-01T10:00:00Z"),
+      end: Instant.parse("2026-06-01T10:00:10Z"),
+    }
+    const result = await createSeam({ stores: { db: store }, clock }).verify(m, { window })
+    expect(result.passed).toBe(false)
+    expect(result.failures.map((f) => f.message).join("\n")).toMatch(
+      /instantInWindow expects a instant, got a localDateTime/,
+    )
+  })
+
+  test("a local date-time is compared as written, without conversion", async () => {
+    const store = db()
+    store.insert("t", { id: 1, at: new LocalDateTime("2026-06-01T19:00:00") })
+    const seam = createSeam({ stores: { db: store }, clock })
+    const same = defineManifest("same", (s) =>
+      s.entry("x", "db", "t", { id: 1, at: new LocalDateTime("2026-06-01T19:00:00") }),
+    )
+    const shifted = defineManifest("shifted", (s) =>
+      s.entry("x", "db", "t", { id: 1, at: new LocalDateTime("2026-06-01T10:00:00") }),
+    )
+    expect((await seam.verify(same)).passed).toBe(true)
+    expect((await seam.verify(shifted)).passed).toBe(false)
+  })
+})
