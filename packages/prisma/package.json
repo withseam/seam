@@ -1,0 +1,21 @@
+{
+  "name": "seam-prisma",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Prisma ORM 7 generator for typed Seam manifests and relational table descriptions.",
+  "license": "MIT",
+  "bin": {
+    "seam-prisma": "./dist/cli.js"
+  },
+  "type": "module",
+  "dependencies": {
+    "@prisma/generator-helper": "7.10.1",
+    "seam-sql": "workspace:*"
+  },
+  "devDependencies": {
+    "@prisma/dmmf": "7.10.1"
+  },
+  "engines": {
+    "node": "^22.12.0 || >=24.0.0"
+  }
+}

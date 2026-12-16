@@ -1,0 +1,339 @@
+import { existsSync, mkdtempSync, rmSync, symlinkSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { afterEach, beforeEach, describe, expect, test } from "vitest"
+import { Bytes, createSeam, defineManifest, expr, memoryStore, resource } from "seam-core"
+import { KIT_RESOURCES } from "seam-core/testkit"
+import { sqliteDialect, type SqliteDialect } from "../sqlite.js"
+import { sqlStore } from "../store.js"
+import { sqlConformance } from "./sql-conformance.js"
+
+// The relational kit uses number-valued IDs; the introspected default is bigint.
+sqlConformance({
+  name: "sqlite",
+  target: { kind: "memory" },
+  connect: () => sqliteDialect(),
+  ddl: KIT_RESOURCES.map(
+    (table) =>
+      `CREATE TABLE ${table} (id INTEGER PRIMARY KEY, label TEXT NOT NULL, code TEXT, parent INTEGER) STRICT`,
+  ),
+  mapTables: (tables) =>
+    tables.map((table) => ({
+      ...table,
+      columns: table.columns.map((column) =>
+        column.name === "id" || column.name === "parent" ? { ...column, type: "number" } : column,
+      ),
+    })),
+})
+
+const items = resource("db", "items")
+
+describe("SQLite storage guarantees", () => {
+  let dialect: SqliteDialect
+  beforeEach(() => {
+    dialect = sqliteDialect()
+  })
+  afterEach(async () => {
+    await dialect.close()
+  })
+
+  test("round-trips SQLite integer, real, blob, Unicode text and NULL without loss", async () => {
+    dialect.database.exec(`
+      CREATE TABLE items (id INTEGER PRIMARY KEY, score REAL, body TEXT NOT NULL, data BLOB, note TEXT) STRICT;
+    `)
+    const db = sqlStore({ dialect, tables: await dialect.introspect(["items"]) })
+    const seam = createSeam({ stores: { db } })
+    const manifest = defineManifest("exact values", (m) =>
+      m.entry("sample", items, {
+        id: 9_007_199_254_740_993n,
+        score: 0.13579135791357913,
+        body: "\uFEFF見本\0末尾",
+        data: new Bytes([0, 128, 255]),
+        note: null,
+      }),
+    )
+    const setup = await seam.setup(manifest)
+    expect(setup.entries.sample!.location).toEqual({ id: 9_007_199_254_740_993n })
+    const result = await seam.verify(manifest)
+    expect(result.snapshot.entries.sample!.fields.body!.value).toBe("\uFEFF見本\0末尾")
+    expect(result.snapshot.verdict).toBe("satisfied")
+
+    // The application writes the same prefix without the suffix: a reader
+    // that truncates at NUL cannot tell these rows apart.
+    await dialect.query("UPDATE items SET body = ?", ["\uFEFF見本"])
+    expect((await seam.verify(manifest)).snapshot.verdict).toBe("violated")
+  })
+
+  test.each(["CAST(x'80' AS TEXT)", "x'76616c6964'"])(
+    "a TEXT column storing %s aborts discovery rather than establishing absence",
+    async (body) => {
+      dialect.database.exec(`CREATE TABLE items (id INTEGER PRIMARY KEY, body TEXT NOT NULL);
+        INSERT INTO items VALUES (1, ${body});
+      `)
+      const db = sqlStore({ dialect, tables: await dialect.introspect(["items"]) })
+      const seam = createSeam({ stores: { db } })
+      const manifest = defineManifest("empty", (m) => m.absent(items, {}))
+      await expect(seam.verify(manifest)).rejects.toThrow(/body cannot be read losslessly/)
+    },
+  )
+
+  test("selects from main even when a temporary table has the same name", async () => {
+    dialect.database.exec(`
+      CREATE TABLE items (id INTEGER PRIMARY KEY, body TEXT NOT NULL) STRICT;
+      CREATE TEMP TABLE items (id INTEGER PRIMARY KEY, body TEXT NOT NULL) STRICT;
+      INSERT INTO temp.items VALUES (1, 'temporary');
+    `)
+    const seam = createSeam({
+      stores: { db: sqlStore({ dialect, tables: await dialect.introspect(["items"]) }) },
+    })
+    const manifest = defineManifest("main", (m) =>
+      m.entry("sample", items, { id: 1n, body: "main" }),
+    )
+    await seam.setup(manifest)
+    expect((await seam.verify(manifest)).passed).toBe(true)
+    expect(dialect.database.prepare("SELECT body FROM temp.items").get()?.body).toBe("temporary")
+  })
+
+  test("classifies rowid aliases, defaults, generated expressions and composite keys", async () => {
+    dialect.database.exec(`
+      CREATE TABLE items (
+        id INTEGER PRIMARY KEY,
+        label TEXT NOT NULL DEFAULT 'draft',
+        display TEXT AS ('item-' || label)
+      ) STRICT;
+      CREATE TABLE descending (id INTEGER NOT NULL PRIMARY KEY DESC, label TEXT NOT NULL);
+      CREATE TABLE part (serial INTEGER, tenant TEXT, PRIMARY KEY (tenant, serial)) WITHOUT ROWID;
+    `)
+    const [itemsTable, descending, part] = await dialect.introspect(["items", "descending", "part"])
+    expect(itemsTable?.columns).toEqual([
+      { name: "id", type: "bigint", nullable: false, generated: true },
+      { name: "label", type: "string", nullable: false, generated: true },
+      { name: "display", type: "string", nullable: true, generated: true },
+    ])
+    expect(descending?.columns[0]?.generated).toBe(false)
+    expect(part?.primaryKey).toEqual(["tenant", "serial"])
+    expect(part?.columns.every((column) => !column.nullable && !column.generated)).toBe(true)
+  })
+
+  test("reads the values actually stored by an AFTER trigger across references in both directions", async () => {
+    dialect.database.exec(`
+      CREATE TABLE items (id INTEGER PRIMARY KEY, owner TEXT NOT NULL, label TEXT DEFAULT 'before') STRICT;
+      CREATE TRIGGER update_label AFTER INSERT ON items
+      BEGIN UPDATE items SET label = 'after' WHERE id = NEW.id; END;
+    `)
+    const db = sqlStore({ dialect, tables: await dialect.introspect(["items"]) })
+    const cache = memoryStore({ sources: { key: ["id"] }, links: { key: ["id"] } })
+    const seam = createSeam({ stores: { db, cache } })
+    const sourceResource = resource("cache", "sources")
+    const linkResource = resource("cache", "links")
+    const manifest = defineManifest("after trigger", (m) => {
+      const source = m.entry("source", sourceResource, { id: "person" })
+      const item = m.entry("item", items, {
+        id: expr.generated(),
+        owner: expr.ref(source, "id"),
+        label: expr.generated(),
+      })
+      m.entry("link", linkResource, {
+        id: "link",
+        itemId: expr.ref(item, "id"),
+        label: expr.ref(item, "label"),
+      })
+    })
+    const before = await seam.setup(manifest)
+    expect(before.entries.item!.fields.label?.value).toBe("after")
+    expect(cache.all("links")).toEqual([{ id: "link", itemId: 1n, label: "after" }])
+    expect((await seam.verify(manifest)).passed).toBe(true)
+  })
+
+  test("rolls back if a trigger moves the returned key", async () => {
+    dialect.database.exec(`
+      CREATE TABLE items (id INTEGER PRIMARY KEY, label TEXT NOT NULL) STRICT;
+      CREATE TRIGGER move_id AFTER INSERT ON items
+      BEGIN UPDATE items SET id = NEW.id + 10 WHERE id = NEW.id; END;
+    `)
+    const store = sqlStore({ dialect, tables: await dialect.introspect(["items"]) })
+    await expect(store.materialize("items", { id: 1n, label: "will roll back" })).rejects.toThrow(
+      /cannot be read back/,
+    )
+    expect(dialect.database.prepare("SELECT * FROM items").all()).toEqual([])
+  })
+
+  test("does not let ON CONFLICT REPLACE consume existing data", async () => {
+    dialect.database.exec(`
+      CREATE TABLE items (id INTEGER PRIMARY KEY, label TEXT UNIQUE ON CONFLICT REPLACE) STRICT;
+      INSERT INTO items VALUES (1, 'existing');
+    `)
+    const store = sqlStore({ dialect, tables: await dialect.introspect(["items"]) })
+    await expect(store.materialize("items", { id: 2n, label: "existing" })).rejects.toThrow(
+      /UNIQUE/,
+    )
+    expect(dialect.database.prepare("SELECT id FROM items").all()).toEqual([{ id: 1 }])
+  })
+
+  test("does not mistake a case-insensitive key comparison for the original key", async () => {
+    dialect.database.exec(`
+      CREATE TABLE items (id TEXT NOT NULL PRIMARY KEY COLLATE NOCASE) STRICT;
+      CREATE TRIGGER rewrite_id AFTER INSERT ON items
+      BEGIN UPDATE items SET id = upper(NEW.id) WHERE id = NEW.id; END;
+    `)
+    const store = sqlStore({ dialect, tables: await dialect.introspect(["items"]) })
+    await expect(store.materialize("items", { id: "a" })).rejects.toThrow(/cannot be read back/)
+    expect(dialect.database.prepare("SELECT id FROM items").all()).toEqual([])
+  })
+
+  test("honors foreign keys and the caller's transaction", async () => {
+    dialect.database.exec(`
+      CREATE TABLE parent (id INTEGER PRIMARY KEY) STRICT;
+      CREATE TABLE items (id INTEGER PRIMARY KEY, parent INTEGER NOT NULL REFERENCES parent(id)) STRICT;
+      BEGIN;
+      INSERT INTO parent VALUES (1);
+    `)
+    const store = sqlStore({ dialect, tables: await dialect.introspect(["items"]) })
+    await expect(store.materialize("items", { parent: 2n })).rejects.toThrow(/FOREIGN KEY/)
+    await expect(store.materialize("items", { parent: 1n })).resolves.toEqual({
+      id: 1n,
+      parent: 1n,
+    })
+    dialect.database.exec("ROLLBACK")
+    expect(dialect.database.prepare("SELECT id FROM items").all()).toEqual([])
+  })
+
+  test("refuses ambiguous storage types, nullable primary keys and non-table names", async () => {
+    dialect.database.exec(`
+      CREATE TABLE numbers (id INTEGER PRIMARY KEY, amount NUMERIC);
+      CREATE TABLE names (name TEXT PRIMARY KEY);
+      CREATE VIEW selected AS SELECT id FROM numbers;
+    `)
+    await expect(dialect.introspect(["numbers"])).rejects.toThrow(/column type "NUMERIC"/)
+    await expect(dialect.introspect(["names"])).rejects.toThrow(/nullable primary key/)
+    await expect(dialect.introspect(["selected"])).rejects.toThrow(/not a main database table/)
+    await expect(dialect.introspect(["main.numbers"])).rejects.toThrow(/unsafe identifier/)
+  })
+
+  test("refuses unsupported malformed Unicode before writing", async () => {
+    dialect.database.exec("CREATE TABLE items (id INTEGER PRIMARY KEY, body TEXT NOT NULL) STRICT")
+    const store = sqlStore({ dialect, tables: await dialect.introspect(["items"]) })
+    await expect(store.materialize("items", { id: 1n, body: "\uD800" })).rejects.toThrow(
+      /body cannot be written losslessly/,
+    )
+    expect(dialect.database.prepare("SELECT id FROM items").all()).toEqual([])
+  })
+
+  test("refuses an unsafe integer when a hand-written schema opts into number", async () => {
+    dialect.database.exec(
+      "CREATE TABLE items (id INTEGER PRIMARY KEY) STRICT; INSERT INTO items VALUES (9007199254740993)",
+    )
+    const [table] = await dialect.introspect(["items"])
+    const store = sqlStore({
+      dialect,
+      tables: [{ ...table!, columns: [{ ...table!.columns[0]!, type: "number" }] }],
+    })
+    await expect(store.discover("items", [{}])).rejects.toThrow(
+      /id cannot be read losslessly as number/,
+    )
+  })
+
+  test("refuses a database whose text is stored as UTF-16", async () => {
+    dialect.database.exec(
+      "PRAGMA encoding = 'UTF-16le'; CREATE TABLE items (id INTEGER PRIMARY KEY)",
+    )
+    await expect(dialect.introspect(["items"])).rejects.toThrow(/requires a UTF-8 database/)
+  })
+})
+
+test("a filename stays subject to the connection guard even under a test directory", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "seam-test-"))
+  const path = join(directory, "application.sqlite")
+  const dialect = sqliteDialect({ path })
+  try {
+    dialect.database.exec("CREATE TABLE items (id INTEGER PRIMARY KEY, body TEXT NOT NULL) STRICT")
+    const db = sqlStore({ dialect, tables: await dialect.introspect(["items"]) })
+    expect(await db.target()).toEqual({
+      kind: "external",
+      system: "sqlite",
+      endpoint: path,
+      names: ["application.sqlite"],
+    })
+    const manifest = defineManifest("application", (m) =>
+      m.entry("sample", items, { id: 1n, body: "fixture" }),
+    )
+    await expect(createSeam({ stores: { db } }).setup(manifest)).rejects.toThrow(
+      /targets do not allow/,
+    )
+    expect(dialect.database.prepare("SELECT id FROM items").all()).toEqual([])
+    const allowed = createSeam({ stores: { db }, targets: [{ system: "sqlite", endpoint: path }] })
+    expect((await allowed.setup(manifest)).verdict).toBe("satisfied")
+  } finally {
+    await dialect.close()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test("a denied SQLite target is resolved without creating the database", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "seam-test-"))
+  const path = join(directory, "application.sqlite")
+  const dialect = sqliteDialect({ path })
+  try {
+    const db = sqlStore({
+      dialect,
+      tables: [
+        {
+          name: "items",
+          primaryKey: ["id"],
+          columns: [{ name: "id", type: "bigint", generated: false, nullable: false }],
+        },
+      ],
+    })
+    const manifest = defineManifest("application", (m) => m.entry("sample", items, { id: 1n }))
+    await expect(createSeam({ stores: { db } }).setup(manifest)).rejects.toThrow(
+      /targets do not allow/,
+    )
+    expect(existsSync(path)).toBe(false)
+
+    dialect.database.exec("CREATE TABLE items (id INTEGER PRIMARY KEY)")
+    const link = join(directory, "seam-test.sqlite")
+    symlinkSync(path, link)
+    const alias = sqliteDialect({ path: link })
+    try {
+      expect(await alias.target()).toMatchObject({ endpoint: path, names: ["application.sqlite"] })
+    } finally {
+      await alias.close()
+    }
+  } finally {
+    await dialect.close()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test("an approved path cannot be redirected before its first SQLite open", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "seam-test-"))
+  const path = join(directory, "seam-test.sqlite")
+  const other = join(directory, "application.sqlite")
+  const dialect = sqliteDialect({ path })
+  const application = sqliteDialect({ path: other })
+  try {
+    application.database.exec("CREATE TABLE items (id INTEGER PRIMARY KEY)")
+    const db = sqlStore({
+      dialect,
+      tables: [
+        {
+          name: "items",
+          primaryKey: ["id"],
+          columns: [{ name: "id", type: "bigint", generated: false, nullable: false }],
+        },
+      ],
+    })
+    const seam = createSeam({ stores: { db } })
+    expect((await seam.verify(defineManifest("empty", () => {}))).passed).toBe(true)
+    expect(existsSync(path)).toBe(false)
+    symlinkSync(other, path)
+
+    const fixture = defineManifest("fixture", (m) => m.entry("item", items, { id: 1n }))
+    await expect(seam.setup(fixture)).rejects.toThrow(/SQLite target path changed/)
+    expect(application.database.prepare("SELECT id FROM items").all()).toEqual([])
+  } finally {
+    await dialect.close()
+    await application.close()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})

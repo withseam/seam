@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process"
 import {
+  chmodSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -45,7 +46,7 @@ try {
     renameSync(join(dest, "src"), join(dest, "dist"))
 
     const exports = Object.fromEntries(
-      Object.entries(manifest.exports).map(([name, source]) => {
+      Object.entries(manifest.exports ?? {}).map(([name, source]) => {
         if (typeof source !== "string" || !/^\.\/src\/.+\.ts$/.test(source)) {
           throw new Error(`${manifest.name} has an unsupported source export ${name}`)
         }
@@ -57,6 +58,12 @@ try {
         return [name, entry]
       }),
     )
+    for (const entry of Object.values(manifest.bin ?? {})) {
+      if (typeof entry !== "string" || !/^\.\/dist\/[\w-]+\.js$/.test(entry)) {
+        throw new Error(`${manifest.name} has an unsupported binary entry ${entry}`)
+      }
+      chmodSync(join(dest, entry), 0o755)
+    }
 
     const dependencies = Object.fromEntries(
       Object.entries(manifest.dependencies ?? {}).map(([name, range]) => {
@@ -79,12 +86,13 @@ try {
       license: manifest.license,
       type: "module",
       sideEffects: false,
-      engines,
+      engines: manifest.engines ?? engines,
       homepage,
       repository,
       bugs,
       files: ["dist"],
       exports,
+      bin: manifest.bin,
       ...(Object.keys(dependencies).length > 0 && { dependencies }),
       peerDependencies: manifest.peerDependencies,
       peerDependenciesMeta: manifest.peerDependenciesMeta,
