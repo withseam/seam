@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest"
-import { createSeam, defineManifest, resource } from "@withseam/core"
+import { Instant, createSeam, defineManifest, expr, resource } from "@withseam/core"
 import { firebaseAuthStore, firestoreStore } from "../index.js"
 
 describe("Firebase Auth diagnostics and evidence", () => {
@@ -35,6 +35,25 @@ describe("Firebase Auth diagnostics and evidence", () => {
     const seam = createSeam({ stores: { auth: auth() } })
     const noUsers = defineManifest("no users", (m) => m.absent(resource("auth", "users"), {}))
     await expect(seam.verify(noUsers)).rejects.toThrow(/incomplete listing/)
+  })
+
+  test.each([
+    ["a null timestamp", { createdAt: null }],
+    ["an empty timestamp", { createdAt: "" }],
+    ["a numeric user ID", { localId: 7 }],
+    ["a string where a Boolean is expected", { disabled: "false" }],
+  ])("%s is not valid user evidence", async (_label, received) => {
+    vi.stubGlobal("fetch", async () =>
+      Response.json({ userInfo: [{ localId: user.uid, createdAt: "0", ...received }] }),
+    )
+    const seam = createSeam({ stores: { auth: auth() } })
+    const created = defineManifest("user created at the epoch", (m) =>
+      m.entry("user", resource("auth", "users"), {
+        uid: expr.generated(),
+        createdAt: Instant.fromEpochMilliseconds(0),
+      }),
+    )
+    await expect(seam.verify(created)).rejects.toThrow(/invalid user record/)
   })
 })
 

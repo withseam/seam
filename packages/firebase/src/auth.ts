@@ -86,7 +86,9 @@ export function firebaseAuthStore(options: FirebaseAuthOptions): FirebaseAuthSto
   checkId(options.projectId, "projectId")
   const cap = options.listingCap ?? MAX_QUERY_USERS
   if (!Number.isSafeInteger(cap) || cap < 1 || cap > MAX_QUERY_USERS) {
-    throw new Error(`[@withseam/firebase] listingCap must be an integer from 1 to ${MAX_QUERY_USERS}`)
+    throw new Error(
+      `[@withseam/firebase] listingCap must be an integer from 1 to ${MAX_QUERY_USERS}`,
+    )
   }
   const base = `${options.url.replace(/\/$/, "")}/identitytoolkit.googleapis.com/v1`
   const project = `${base}/projects/${options.projectId}`
@@ -120,15 +122,32 @@ export function firebaseAuthStore(options: FirebaseAuthOptions): FirebaseAuthSto
       throw new Error(`[@withseam/firebase] ${operation} failed: HTTP ${response.status}`)
     return readJson<T>(operation, response)
   }
-  const read = (user: UserInfo): StoreRecord =>
-    Object.freeze({
+  const read = (user: UserInfo): StoreRecord => {
+    const timestamp = user?.createdAt
+    if (
+      typeof user?.localId !== "string" ||
+      user.localId.length === 0 ||
+      typeof timestamp !== "string" ||
+      !/^-?(?:0|[1-9]\d*)$/.test(timestamp) ||
+      !Number.isSafeInteger(Number(timestamp)) ||
+      [user.email, user.displayName].some(
+        (value) => value !== undefined && typeof value !== "string",
+      ) ||
+      [user.emailVerified, user.disabled].some(
+        (value) => value !== undefined && typeof value !== "boolean",
+      )
+    ) {
+      throw new Error("[@withseam/firebase] invalid user record")
+    }
+    return Object.freeze({
       uid: user.localId,
       email: user.email ?? null,
       displayName: user.displayName ?? null,
       emailVerified: user.emailVerified ?? false,
       disabled: user.disabled ?? false,
-      createdAt: Instant.fromEpochMilliseconds(Number(user.createdAt)),
+      createdAt: Instant.fromEpochMilliseconds(Number(timestamp)),
     })
+  }
   // The query must return every user; if it reports more than it returned,
   // verification refuses to continue rather than miss users silently.
   const users = async (): Promise<UserInfo[]> => {
@@ -168,7 +187,8 @@ export function firebaseAuthStore(options: FirebaseAuthOptions): FirebaseAuthSto
     return found.find((u) => u.localId === localId)
   }
   const check = (resource: string) => {
-    if (resource !== "users") throw new Error(`[@withseam/firebase] unknown resource type "${resource}"`)
+    if (resource !== "users")
+      throw new Error(`[@withseam/firebase] unknown resource type "${resource}"`)
   }
   const optionalString = (value: SeamValue | undefined) =>
     typeof value === "string" ? value : undefined
@@ -183,18 +203,25 @@ export function firebaseAuthStore(options: FirebaseAuthOptions): FirebaseAuthSto
     }),
     async materialize(resource, values) {
       check(resource)
-      const { localId } = await post<{ localId: string }>("create user", `${project}/accounts`, {
-        localId: optionalString(values.uid),
-        email: optionalString(values.email),
-        password: optionalString(values.password),
-        displayName: optionalString(values.displayName),
-        emailVerified: values.emailVerified === true,
-        disabled: values.disabled === true,
-      })
+      const created = await post<{ localId?: string } | null>(
+        "create user",
+        `${project}/accounts`,
+        {
+          localId: optionalString(values.uid),
+          email: optionalString(values.email),
+          password: optionalString(values.password),
+          displayName: optionalString(values.displayName),
+          emailVerified: values.emailVerified === true,
+          disabled: values.disabled === true,
+        },
+      )
       // Read back this one user, not the whole listing, so a listing cap
       // cannot hide the write from setup's receipt.
-      const user = await lookup(localId)
-      if (!user) throw new Error(`[@withseam/firebase] the created user ${localId} cannot be read back`)
+      if (typeof created?.localId !== "string" || created.localId.length === 0) {
+        throw new Error("[@withseam/firebase] the create user response did not identify the user")
+      }
+      const user = await lookup(created.localId)
+      if (!user) throw new Error("[@withseam/firebase] the created user cannot be read back")
       return read(user)
     },
     async discover(resource, _filters: readonly Filter[]) {
