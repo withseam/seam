@@ -17,14 +17,14 @@ export interface ResourceConformanceHarness {
   store(): StoreAdapter
   readonly resource: string
   readonly targets?: readonly TargetPattern[]
-  /** A scope that matches the fixture and the extra resource. */
+  /** A scope that matches the fixture and any extra resource. */
   readonly where: Filter
   /** Expected fixture values, excluding any store-generated fields to exercise. */
   readonly fixture: StoreRecord
   /** Changes a fixture value while keeping the resource in scope. */
   readonly changed: StoreRecord
-  /** Produces a second resource in scope when applied to the fixture values. */
-  readonly extra: StoreRecord
+  /** Produces a second resource in scope. Only an exact-key scope may omit it. */
+  readonly extra?: StoreRecord
   /** Plays the application by inserting through the backing service, bypassing Seam. */
   insert(values: StoreRecord): Promise<void>
 }
@@ -145,18 +145,39 @@ export function resourceConformanceSuite(
       )
     })
 
-    api.test("a complete scope detects an extra resource", async () => {
-      const { complete, verify } = start()
-      await harness.insert(harness.fixture)
-      check((await verify(complete)).passed, "the single declared resource did not fill the scope")
-      await harness.insert({ ...harness.fixture, ...harness.extra })
-      const result = await verify(complete)
-      check(
-        result.snapshot.verdict === "violated" &&
-          result.failures.some((f) => f.kind === "unexpected"),
-        "the complete scope did not report the extra resource",
-      )
-    })
+    const { extra } = harness
+    api.test(
+      extra
+        ? "a complete scope detects an extra resource"
+        : "a complete scope covers its exact key",
+      async () => {
+        const { complete, spec, verify } = start()
+        if (!extra) {
+          check(
+            spec.key.every(
+              (key) =>
+                Object.hasOwn(harness.where, key) &&
+                Object.hasOwn(harness.fixture, key) &&
+                valueEquals(harness.where[key]!, harness.fixture[key]!),
+            ),
+            "the resource harness requires an extra record unless its scope covers exactly the fixture's key",
+          )
+        }
+        await harness.insert(harness.fixture)
+        check(
+          (await verify(complete)).passed,
+          "the single declared resource did not fill the scope",
+        )
+        if (!extra) return
+        await harness.insert({ ...harness.fixture, ...extra })
+        const result = await verify(complete)
+        check(
+          result.snapshot.verdict === "violated" &&
+            result.failures.some((f) => f.kind === "unexpected"),
+          "the complete scope did not report the extra resource",
+        )
+      },
+    )
 
     api.test("whole-resource discovery agrees with the adapter's declaration", async () => {
       const { discover, verify } = start()

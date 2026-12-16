@@ -18,17 +18,34 @@ project and use the workspace's current `0.0.0` version:
 # Memory store, with no database or ORM
 npm install ./packages/seam-core-0.0.0.tgz
 
+# SQLite, with no driver or Docker (Node 22.13+ or 24)
+npm install ./packages/seam-core-0.0.0.tgz ./packages/seam-sql-0.0.0.tgz
+
 # PostgreSQL, with no ORM
 npm install ./packages/seam-core-0.0.0.tgz ./packages/seam-sql-0.0.0.tgz pg
 
 # MySQL with Drizzle schema types
 npm install ./packages/seam-core-0.0.0.tgz ./packages/seam-sql-0.0.0.tgz \
   ./packages/seam-drizzle-0.0.0.tgz mysql2 drizzle-orm
+
+# PostgreSQL with Prisma 7 schema types
+npm install --save-dev ./packages/seam-core-0.0.0.tgz ./packages/seam-sql-0.0.0.tgz \
+  ./packages/seam-prisma-0.0.0.tgz pg prisma@7.10.1
+
+# Redis or Valkey, with the client used by the runnable example
+npm install ./packages/seam-core-0.0.0.tgz ./packages/seam-redis-0.0.0.tgz @redis/client@^5.12.5
 ```
 
 `seam-core` has no runtime dependencies. `seam-sql` has optional driver
 peers, so install `mysql2` or `pg` according to the dialect you import.
 `seam-drizzle` uses your installed `drizzle-orm` and the SQL package.
+See the [Prisma generator guide](../packages/prisma/README.md) for generation
+and the supported schema constructs.
+
+The `seam-sql/sqlite` entry point uses Node's own SQLite driver. See the
+[SQLite example](../examples/sqlite/README.md). TypeScript projects using
+that entry point need `@types/node` as a development dependency and `"node"`
+in their TypeScript `types` option.
 
 After installing the core tarball, copy [`getting-started.mjs`](../examples/getting-started.mjs)
 to the same project and run `node getting-started.mjs`. It sets up an open
@@ -38,4 +55,5 @@ result against the next contract. It needs no external services.
 Run `vp run test:packages` to build the tarballs and check npm installation,
 TypeScript declarations and ordinary Node ESM execution in fresh external
 projects. Set `SEAM_TEST_MYSQL_URL` and `SEAM_TEST_POSTGRES_URL` to test
-databases to run the SQL examples against those databases. CI requires both.
+databases to run the SQL examples. Set `SEAM_TEST_REDIS_URL` to run the
+packaged Redis example. CI requires all three services.
