@@ -24,7 +24,7 @@ import { failure, type Failure } from "./failure.js"
 import { locate, type Located } from "./location.js"
 import type { EntryDef } from "./manifest.js"
 import { decideType, filterOf, satisfies } from "./match.js"
-import { own, specOf, typeKey, type Plan, type PlanEnvironment } from "./plan.js"
+import { own, requireDiscovery, specOf, typeKey, type Plan, type PlanEnvironment } from "./plan.js"
 import { storedRange } from "./rules.js"
 import type { EntryObservation, Verdict } from "./snapshot.js"
 import type { Filter, Record_, ResourceSpec } from "./store.js"
@@ -181,7 +181,17 @@ export async function decide(
     t.filters.push(filter)
     types.set(typeKey(e), t)
   }
-  for (const v of vars.values()) want(v.entry, filterOf(v.free, v.spec))
+  for (const v of vars.values()) {
+    // A pin already restricts the candidate to its exact location. Use it for
+    // partitioned discovery, with separate filters for scopes on the same type.
+    const pin = plan.pins.get(v.entry.key)
+    want(
+      v.entry,
+      pin && typeof v.spec.capabilities.discover === "object"
+        ? pin.location
+        : filterOf(v.free, v.spec),
+    )
+  }
   for (const s of scopes) {
     if (!s.where) continue
     want(s.c, filterOf(new Map([...s.where].filter(([, e]) => !isLinked(e)))))
@@ -806,6 +816,7 @@ export async function fetch(
   filters: readonly Filter[],
 ): Promise<Map<string, Bound>> {
   const spec = specOf(env, { store, resource })
+  requireDiscovery(env, { store, resource }, filters)
   const found = new Map<string, Bound>()
   for (const raw of await env.stores[store]!.discover(resource, filters)) {
     const record = toSeamValue(raw, `${store}.${resource}`) as Record_

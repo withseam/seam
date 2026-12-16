@@ -598,21 +598,18 @@ type EntryObservation =
 The core talks to stores only through this protocol (ADR 0006):
 
 ```ts
-interface StoreAdapter<Types extends ResourceTypes> {
-  readonly resources: Types // value types, keys, generated fields
-  readonly capabilities: Capabilities // what this store supports
-  materialize?(op: Materialize): Promise<Materialized>
-  discover?(op: Discover): Promise<Candidate[]> // equality predicates in, normalized values out
-  events?(op: EventQuery): Promise<Candidate[]> // window-scoped resources
-  cleanup?(op: Cleanup): Promise<void>
+interface StoreAdapter {
+  readonly resources: Readonly<Record<string, ResourceSpec>>
+  target(): Promise<StoreTarget>
+  materialize(resource: string, values: Record_): Promise<Record_>
+  discover(resource: string, filters: readonly Filter[]): Promise<Record_[]>
+  checkSecret?(resource: string, location: Record_, field: string, value: SeamValue): Promise<boolean>
 }
 ```
 
 - **Resource kinds** (ADR 0006): `persistent` (rows, objects, documents),
   `event` (messages, published events, outbound calls: verified only within the
-  run window and never satisfied by resources that setup itself created),
-  `mock` (configuration, set up only) and `runtime` (browser storage and the
-  like, set up and read through a runtime handle).
+  run window and never satisfied by resources that setup itself created).
 - **Events** (`kind: "event"`, with an `occurredAt` field). An event
   satisfies an entry, a complete scope or an absence constraint only if
   both of the following hold:
@@ -642,10 +639,11 @@ interface StoreAdapter<Types extends ResourceTypes> {
   - Only a literal can be written to one.
   - A store that declares one without `checkSecret` is refused when the manifest
     is bound.
-- **Capabilities** are declared per resource type: `setup`, `discover`,
-  `generatedKeys`, `completeness`, `absence`, `cleanup`, `eventWindow`. Using a
-  capability that a resource type lacks is a validation error when the
-  manifest is bound to the instance.
+- **Capabilities** (ADR 0019) are declared per resource. `setup` allows a
+  fixture write. `discover` declares exhaustive reads of the whole resource,
+  reads within a named key partition, or unavailable discovery. The same
+  exhaustive contract underlies identity, completeness and absence. Setup
+  checks support before writing, and verification checks each discovery request.
 - **Values in, values out.** Adapters receive `SeamValue`s and return
   `SeamValue`s. Pushed-down predicates are plain equalities on concrete values;
   everything else (rules, references, scopes) is evaluated by the core.

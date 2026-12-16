@@ -39,6 +39,7 @@ export interface FirebaseAuthStore extends StoreAdapter {
 }
 
 const USERS: ResourceSpec = {
+  capabilities: { setup: true, discover: "all" },
   key: ["uid"],
   generated: ["uid", "emailVerified", "disabled", "createdAt"],
   secrets: ["password"],

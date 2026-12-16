@@ -43,6 +43,7 @@ export type {
   FieldType,
   Filter,
   Record_,
+  ResourceCapabilities,
   ResourceSpec,
   StoreAdapter,
   StoreTarget,

@@ -29,6 +29,7 @@ export interface GcsOptions {
 }
 
 const OBJECTS: ResourceSpec = {
+  capabilities: { setup: true, discover: { partition: ["bucket"] } },
   key: ["bucket", "name"],
   generated: ["contentType", "metadata", "size", "generation", "created"],
   fields: {

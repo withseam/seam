@@ -36,6 +36,21 @@ Describe each resource type:
 | `kind` / `occurredAt` | `event` for things that happen (messages, published events), with the field holding when. Events verify only if they occurred inside the run's window, and never when setup created them. |
 | `secrets`             | Fields the store accepts but never returns (passwords). Implement `checkSecret`.                                                                                                          |
 
+For example, an object store that can only list a specific bucket declares:
+
+```ts
+const objects = {
+  key: ["bucket", "name"],
+  capabilities: { setup: true, discover: { partition: ["bucket"] } },
+} satisfies ResourceSpec
+```
+
+Use `discover: "all"` for unfiltered reads, or `false` when discovery is
+unavailable. Fixture setup also needs readback. A partitioned scope must
+declare concrete values for its partition fields. An entry anchored by a
+previous snapshot or fixture write can use that recorded key. Within a read
+it supports, the adapter must return a superset of all candidates or throw.
+
 ### `target`
 
 Say what the adapter is connected to, for the sandbox's connection guard
