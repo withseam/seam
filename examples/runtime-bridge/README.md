@@ -40,11 +40,12 @@ origin after the test entry has run. The usual connection guard applies
 to that origin and its hostname.
 
 The verified range is one initialized client-side app per page in
-Chromium. A reload creates a new runtime identity. Tabs have separate
-runtime state, and setup refuses observe-only projections. Values must be
-plain JSON data, with no classes, accessors, holes, cycles, non-finite
-numbers or negative zero. The [Nuxt example](../runtime-nuxt) separately
-exercises an app using `useState` after client hydration.
+Chromium. After a reload, create a fresh `runtimeStore` and sandbox for the
+new document. Tabs have separate runtime state, and setup refuses
+observe-only projections. Values must be plain JSON data, with no
+classes, accessors, holes, cycles, non-finite numbers or negative zero.
+The [Nuxt example](../runtime-nuxt) exercises an app using `useState`
+after client hydration.
 
 Run `vp run --filter seam-example-runtime-bridge build` to build the two
 production pages. Their entry points share the app code and omit the

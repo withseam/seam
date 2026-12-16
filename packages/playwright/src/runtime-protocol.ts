@@ -9,11 +9,16 @@ export type RuntimeValue =
 export type RuntimeRecord = { readonly [key: string]: RuntimeValue }
 
 export const RUNTIME_BRIDGE = "__seamRuntimeBridge"
+export const RUNTIME_DOCUMENT_CHANGED =
+  "[seam-runtime] the runtime document changed; create a fresh runtime store and sandbox"
+
+export type RuntimeOperation =
+  | { readonly kind: "read"; readonly name: string }
+  | { readonly kind: "restore"; readonly name: string; readonly payload: string }
 
 export type RuntimeRequest =
   | { readonly kind: "connect"; readonly resources: readonly { name: string; setup: boolean }[] }
-  | { readonly kind: "read"; readonly name: string }
-  | { readonly kind: "restore"; readonly name: string; readonly payload: string }
+  | (RuntimeOperation & { readonly runtimeId: string })
 
 export interface RuntimeReply {
   readonly runtimeId: string

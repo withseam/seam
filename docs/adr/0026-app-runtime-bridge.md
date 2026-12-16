@@ -28,8 +28,11 @@ application-specific asynchronous work or controlling side effects is part
 of that callback's contract.
 
 Each installed hook supplies an opaque runtime identity for its document.
-A reload produces another identity. A state check can read the new
-document, while a `before` snapshot cannot pin the old identity to it.
+The adapter binds to that identity when it checks its target, and the hook
+checks the identity before each read or restore. A reload, including one
+during setup or verification, invalidates the connection. To use the new
+document, create a fresh runtime store and sandbox. Use a `before` snapshot
+from the new sandbox to verify continuity in that document.
 Each tab has its own hook even if browser storage is shared.
 
 Only explicitly projected JSON data crosses the hook. Unsupported values

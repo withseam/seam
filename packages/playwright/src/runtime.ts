@@ -3,8 +3,10 @@ import { resourceType, type FieldSpec, type ResourceSpec, type StoreAdapter } fr
 import { browserOrigin } from "./browser-origin.js"
 import {
   RUNTIME_BRIDGE,
+  RUNTIME_DOCUMENT_CHANGED,
   copyRuntimeRecord,
   type RuntimeBridge,
+  type RuntimeOperation,
   type RuntimeRecord,
   type RuntimeRequest,
   type RuntimeValue,
@@ -60,6 +62,7 @@ export function runtimeStore({
   const resources = Object.freeze(Object.fromEntries(declarations))
   const connect = declarations.map(([name, spec]) => ({ name, setup: spec.capabilities.setup }))
   if (!connect.length) throw new Error("[seam-runtime] declare at least one runtime resource")
+  let connectedRuntimeId: string | undefined
 
   const exchange = async (request: RuntimeRequest) => {
     if (page.isClosed() || new URL(page.url()).origin !== origin) {
@@ -112,8 +115,12 @@ export function runtimeStore({
       }
     }
   }
-  const record = async (request: Extract<RuntimeRequest, { kind: "read" | "restore" }>) => {
-    const { runtimeId, payload } = await exchange(request)
+  const record = async (request: RuntimeOperation) => {
+    const expectedId = connectedRuntimeId
+    if (expectedId === undefined)
+      throw new Error("[seam-runtime] connect to the runtime before use")
+    const { runtimeId, payload } = await exchange({ ...request, runtimeId: expectedId })
+    if (runtimeId !== expectedId) throw new Error(RUNTIME_DOCUMENT_CHANGED)
     if (typeof payload !== "string") throw new Error("[seam-runtime] runtime state was not read")
     const state = copyRuntimeRecord(JSON.parse(payload))
     validateFields(request.name, state, false)
@@ -122,7 +129,11 @@ export function runtimeStore({
   return {
     resources,
     async target() {
-      await exchange({ kind: "connect", resources: connect })
+      const { runtimeId } = await exchange({ kind: "connect", resources: connect })
+      if (connectedRuntimeId !== undefined && runtimeId !== connectedRuntimeId) {
+        throw new Error(RUNTIME_DOCUMENT_CHANGED)
+      }
+      connectedRuntimeId = runtimeId
       return {
         kind: "external",
         system: "playwright-runtime",

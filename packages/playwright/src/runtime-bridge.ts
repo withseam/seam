@@ -1,5 +1,6 @@
 import {
   RUNTIME_BRIDGE,
+  RUNTIME_DOCUMENT_CHANGED,
   copyRuntimeRecord,
   type RuntimeBridge,
   type RuntimeRecord,
@@ -39,6 +40,7 @@ export function installRuntimeBridge(ports: Readonly<Record<string, RuntimePort>
         }
         return { runtimeId }
       }
+      if (request.runtimeId !== runtimeId) throw new Error(RUNTIME_DOCUMENT_CHANGED)
       const current = port(request.name)
       if (request.kind === "restore") {
         if (typeof current.restore !== "function") {
