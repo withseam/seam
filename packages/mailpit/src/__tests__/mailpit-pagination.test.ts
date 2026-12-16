@@ -19,7 +19,11 @@ const page = (start: number, total: number, ...ids: string[]) => ({
   messages: ids.map(summary),
 })
 
-function mailbox(list: (start: number) => unknown, pageSize = 3) {
+function mailbox(
+  list: (start: number) => unknown,
+  pageSize = 3,
+  detail: Record<string, unknown> = {},
+) {
   const mail = mailpitStore({ url, pageSize })
   const target = new URL(url).host
   const seam = createSeam({ stores: { mail }, targets: [{ system: "mailpit", endpoint: target }] })
@@ -38,6 +42,7 @@ function mailbox(list: (start: number) => unknown, pageSize = 3) {
       Subject: id === "forbidden" ? "Forbidden" : "Welcome",
       Text: "Hello",
       HTML: "",
+      ...detail,
     })
   })
   return seam
@@ -74,6 +79,18 @@ describe("Mailpit pagination evidence", () => {
   test("a changing count between pages is refused", async () => {
     const seam = mailbox((start) => (start === 0 ? page(start, 2, "welcome") : page(start, 1)), 1)
     await expect(seam.verify(noForbiddenMail, { window })).rejects.toThrow(/message count changed/)
+  })
+
+  test.each([
+    { Subject: undefined },
+    { Subject: 17 },
+    { ID: "different-message", Subject: "Welcome" },
+    { To: [{ Address: undefined }], Subject: "Welcome" },
+  ])("malformed message detail is not evidence for absence", async (detail) => {
+    const seam = mailbox(() => page(0, 1, "forbidden"), 1, detail)
+    await expect(seam.verify(noForbiddenMail, { window })).rejects.toThrow(
+      /incomplete message detail/,
+    )
   })
 
   test.each([

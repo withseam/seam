@@ -94,7 +94,21 @@ export function mailpitStore(options: MailpitOptions): MailpitStore {
     return (await response.json()) as T
   }
   const read = async (summary: Summary): Promise<Record_> => {
-    const detail = await call<Detail>(`/api/v1/message/${encodeURIComponent(summary.ID)}`)
+    const detail = await call<Detail | null>(`/api/v1/message/${encodeURIComponent(summary.ID)}`)
+    const addresses = (value: Detail["To"]) =>
+      value === null ||
+      (Array.isArray(value) && value.every((item) => typeof item?.Address === "string"))
+    if (
+      detail?.ID !== summary.ID ||
+      typeof detail.From?.Address !== "string" ||
+      ![detail.MessageID, detail.Subject, detail.Text, detail.HTML].every(
+        (value) => typeof value === "string",
+      ) ||
+      !addresses(detail.To) ||
+      !addresses(detail.Cc)
+    ) {
+      throw new Error(`[seam-mailpit] incomplete message detail for ${summary.ID}`)
+    }
     return Object.freeze({
       id: detail.ID,
       messageId: detail.MessageID,
