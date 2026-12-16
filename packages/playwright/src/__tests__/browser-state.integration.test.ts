@@ -8,6 +8,7 @@ import {
   resource,
   resourceType,
 } from "seam-core"
+import { resourceConformanceSuite } from "seam-core/testkit"
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest"
 import { playwrightSchema, playwrightStore } from "../index.js"
 
@@ -46,6 +47,28 @@ describe.skipIf(!run)("Chromium browser state", () => {
 
   const browserStore = (exposeWebStorageValues = false) =>
     playwrightStore({ page, origin, prefix, exposeWebStorageValues })
+
+  for (const resource of ["localStorage", "sessionStorage", "cookies"] as const) {
+    resourceConformanceSuite(
+      "Chromium " + resource,
+      {
+        store: browserStore,
+        resource,
+        where: {},
+        fixture: { name: "seam-first", value: "expected" },
+        changed: { value: "different" },
+        extra: { name: "seam-extra" },
+        async insert({ name, value }) {
+          if (resource === "cookies") {
+            await context.addCookies([{ name: String(name), value: String(value), url: origin }])
+          } else {
+            await page[resource].setItem(String(name), String(value))
+          }
+        },
+      },
+      { describe, test },
+    )
+  }
 
   test("sets up and verifies all three resources without publishing their values", async () => {
     const seam = createSeam({ stores: { browser: browserStore() } })
@@ -178,6 +201,31 @@ describe.skipIf(!run)("Chromium browser state", () => {
     await expect(seam.verify(outside)).rejects.toThrow(/configured key namespace/)
   })
 
+  test("does not replace pre-existing Web Storage or expose state in a second context", async () => {
+    const otherContext = await browser.newContext()
+    try {
+      const otherPage = await otherContext.newPage()
+      await otherContext.route("**/*", (route) =>
+        route.fulfill({ contentType: "text/html", body: "<!doctype html>" }),
+      )
+      await otherPage.goto(origin)
+      await otherPage.localStorage.setItem("seam-key", "other context")
+      await page.localStorage.setItem("seam-key", "original")
+      const seam = createSeam({ stores: { browser: browserStore() } })
+      const manifest = defineManifest("duplicate key", (m) =>
+        m.entry("record", state.localStorage, {
+          name: "seam-key",
+          value: "replacement",
+        }),
+      )
+      await expect(seam.setup(manifest)).rejects.toThrow(/key already exists/)
+      expect(await page.localStorage.getItem("seam-key")).toBe("original")
+      expect(await otherPage.localStorage.getItem("seam-key")).toBe("other context")
+    } finally {
+      await otherContext.close()
+    }
+  })
+
   test("uses deliberate non-secret Web Storage values in references across stores", async () => {
     const db = memoryStore({
       customers: { key: ["id"] },
@@ -261,6 +309,25 @@ describe.skipIf(!run)("Chromium browser state", () => {
   test("refuses ambiguous cookie namespaces rather than passing an absence", async () => {
     await context.addCookies([
       { name: "seam-token", value: "domain-cookie", domain: ".example.test", path: "/" },
+    ])
+    const seam = createSeam({ stores: { browser: browserStore() } })
+    const absent = defineManifest("absence", (m) => m.absent(state.cookies, {}))
+    await expect(seam.verify(absent)).rejects.toThrow(
+      /namespace includes a domain or partitioned cookie/,
+    )
+  })
+
+  test("refuses a partitioned cookie in the selected root namespace", async () => {
+    await context.addCookies([
+      {
+        name: "seam-token",
+        value: "partitioned",
+        url: origin,
+        partitionKey: "https://example.test",
+      },
+    ])
+    expect(await context.cookies(origin)).toEqual([
+      expect.objectContaining({ partitionKey: "https://example.test" }),
     ])
     const seam = createSeam({ stores: { browser: browserStore() } })
     const absent = defineManifest("absence", (m) => m.absent(state.cookies, {}))
