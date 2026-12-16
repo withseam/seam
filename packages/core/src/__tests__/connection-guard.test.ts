@@ -8,12 +8,13 @@ import {
   expr,
   memoryStore,
   testTargets,
+  resource,
   type StoreAdapter,
   type StoreTarget,
 } from "../index.js"
 
 const manifest = defineManifest("m", (s) =>
-  s.entry("x", "db", "rows", { id: expr.generated(), v: 1 }),
+  s.entry("x", resource("db", "rows"), { id: expr.generated(), v: 1 }),
 )
 
 /** A memory store that claims an external target and counts its I/O. */

@@ -148,3 +148,5 @@ export function drizzleTables(tables: readonly Table[]): SqlTable[] {
     }
   })
 }
+
+export { drizzleSchema, type DrizzleSchema } from "./schema.js"

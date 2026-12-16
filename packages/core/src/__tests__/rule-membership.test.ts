@@ -16,6 +16,7 @@ import {
   memoryStore,
   rule,
   seededRandom,
+  resource,
   type Expr,
 } from "../index.js"
 import type { SeamValue } from "../values.js"
@@ -30,7 +31,7 @@ const window = {
 async function verdict(declared: Expr | SeamValue, stored: SeamValue) {
   const db = memoryStore({ rows: { key: ["id"] } })
   db.insert("rows", { id: 1, v: stored })
-  const m = defineManifest("m", (s) => s.entry("r", "db", "rows", { id: 1, v: declared }))
+  const m = defineManifest("m", (s) => s.entry("r", resource("db", "rows"), { id: 1, v: declared }))
   return (
     await createSeam({ stores: { db }, clock, random: seededRandom(1) }).verify(m, { window })
   ).passed

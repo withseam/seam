@@ -19,6 +19,7 @@ import {
   seededRandom,
   toSeamValue,
   valueEquals,
+  resource,
   type ManifestBuilder,
 } from "../index.js"
 
@@ -73,7 +74,9 @@ describe("time values keep their exact value", () => {
 async function verdict(declared: unknown, stored: unknown) {
   const db = memoryStore({ rows: { key: ["id"] } })
   db.insert("rows", { id: 1, v: stored as never })
-  const m = defineManifest("m", (s) => s.entry("r", "db", "rows", { id: 1, v: declared }))
+  const m = defineManifest("m", (s) =>
+    s.entry("r", resource("db", "rows"), { id: 1, v: declared as never }),
+  )
   return (await createSeam({ stores: { db }, clock, random: seededRandom(1) }).verify(m)).passed
 }
 
@@ -97,10 +100,12 @@ describe("a manifest's meaning is fixed by its declarations", () => {
     db.insert("rows", { id: 2, tag: "x" }) // breaks the parent's complete scope
     db.insert("rows", { id: 3, tag: "gone" }) // breaks the parent's absence
     const parent = defineManifest("parent", (m) => {
-      m.entry("a", "db", "rows", { id: 1, tag: "x" })
-      m.complete("db", "rows", { tag: "x" })
+      m.entry("a", resource("db", "rows"), { id: 1, tag: "x" })
+      m.complete(resource("db", "rows"), { tag: "x" })
     })
-    const withAbsence = defineManifest("p2", (m) => m.absent("db", "rows", { tag: "gone" }))
+    const withAbsence = defineManifest("p2", (m) =>
+      m.absent(resource("db", "rows"), { tag: "gone" }),
+    )
     const seam = createSeam({ stores: { db }, clock, random: seededRandom(1) })
     expect((await seam.verify(parent.extend("child", () => {}))).passed).toBe(false)
     expect((await seam.verify(withAbsence.extend("child", () => {}))).passed).toBe(false)
@@ -108,23 +113,25 @@ describe("a manifest's meaning is fixed by its declarations", () => {
   test("an entry key declared twice is refused", () => {
     expect(() =>
       defineManifest("m", (m) => {
-        m.entry("a", "db", "rows", { id: 1 })
-        m.entry("a", "db", "rows", { id: 2 })
+        m.entry("a", resource("db", "rows"), { id: 1 })
+        m.entry("a", resource("db", "rows"), { id: 2 })
       }),
     ).toThrow(/already declared/)
   })
   test("a builder kept after definition can no longer change anything", () => {
     let kept!: ManifestBuilder
     const root = defineManifest("root", (m) => {
-      m.entry("a", "db", "rows", { id: 1 })
+      const a = m.entry("a", resource("db", "rows"), { id: 1 })
+      return { a }
+    })
+    const child = root.extend("child", (m) => {
       kept = m
     })
-    const child = root.extend("child", (m) => (kept = m))
-    expect(() => kept.entry("b", "db", "rows", { id: 2 })).toThrow(/already defined/)
-    expect(() => kept.update("a", { id: 3 })).toThrow(/already defined/)
-    expect(() => kept.remove("a")).toThrow(/already defined/)
-    expect(() => kept.complete("db", "rows", {})).toThrow(/already defined/)
-    expect(() => kept.absent("db", "rows", {})).toThrow(/already defined/)
+    expect(() => kept.entry("b", resource("db", "rows"), { id: 2 })).toThrow(/already defined/)
+    expect(() => kept.update(root.handles.a, { id: 3 })).toThrow(/already defined/)
+    expect(() => kept.remove(root.handles.a)).toThrow(/already defined/)
+    expect(() => kept.complete(resource("db", "rows"), {})).toThrow(/already defined/)
+    expect(() => kept.absent(resource("db", "rows"), {})).toThrow(/already defined/)
     expect([...child.entries.keys()]).toEqual(["a"])
   })
 })
@@ -141,13 +148,21 @@ describe("a carried event is reserved", () => {
     }
     db.insert("mails", { to: "a", at: Instant.parse("2026-06-01T10:00:01Z") })
     const sent = defineManifest("sent", (m) =>
-      m.entry("m1", "db", "mails", { id: expr.generated(), at: rule.instantInWindow(), to: "a" }),
+      m.entry("m1", resource("db", "mails"), {
+        id: expr.generated(),
+        at: rule.instantInWindow(),
+        to: "a",
+      }),
     )
     const first = await seam.verify(sent, { window })
     expect(first.passed).toBe(true)
     // A second mail is declared; only the carried one exists, inside the same window.
     const again = sent.extend("again", (m) =>
-      m.entry("m2", "db", "mails", { id: expr.generated(), at: rule.instantInWindow(), to: "a" }),
+      m.entry("m2", resource("db", "mails"), {
+        id: expr.generated(),
+        at: rule.instantInWindow(),
+        to: "a",
+      }),
     )
     expect((await seam.verify(again, { before: first.snapshot, window })).passed).toBe(false)
     db.insert("mails", { to: "a", at: Instant.parse("2026-06-01T10:00:02Z") })
@@ -174,7 +189,8 @@ describe("the search budget is charged only to branching (ADR 0011, principle 5)
       random: seededRandom(1),
     }
     const twins = defineManifest("twins", (m) => {
-      for (let i = 0; i < 20; i++) m.entry(`t${i}`, "db", "p", { id: expr.generated(), kind: "x" })
+      for (let i = 0; i < 20; i++)
+        m.entry(`t${i}`, resource("db", "p"), { id: expr.generated(), kind: "x" })
     })
     for (let i = 0; i < 20; i++) db.insert("p", { kind: "x" })
     // A budget of 1 is spent at once; 20 identical entries need no branching.
@@ -183,8 +199,11 @@ describe("the search budget is charged only to branching (ADR 0011, principle 5)
     // With references that branch, the same budget runs out.
     const linked = defineManifest("linked", (m) => {
       for (let i = 0; i < 3; i++) {
-        m.entry(`p${i}`, "db", "p", { id: expr.generated(), kind: "x" })
-        m.entry(`c${i}`, "db", "c", { id: expr.generated(), parent: expr.ref(`p${i}`, "id") })
+        const p = m.entry(`p${i}`, resource("db", "p"), { id: expr.generated(), kind: "x" })
+        m.entry(`c${i}`, resource("db", "c"), {
+          id: expr.generated(),
+          parent: expr.ref(p, "id"),
+        })
       }
     })
     for (const p of db.all("p").slice(0, 3)) db.insert("c", { parent: p.id! })
@@ -236,7 +255,7 @@ describe("time without implicit zones (ADR 0016)", () => {
 
   test("instantInWindow is refused on a local date-time field", async () => {
     const m = defineManifest("m", (s) =>
-      s.entry("x", "db", "t", { id: 1, at: rule.instantInWindow() }),
+      s.entry("x", resource("db", "t"), { id: 1, at: rule.instantInWindow() }),
     )
     await expect(createSeam({ stores: { db: db() }, clock }).verify(m)).rejects.toThrow(
       /instantInWindow produces instant/,
@@ -247,7 +266,7 @@ describe("time without implicit zones (ADR 0016)", () => {
     const store = memoryStore({ t: { key: ["id"] } })
     store.insert("t", { id: 1, at: new LocalDateTime("2026-06-01T10:00:05") })
     const m = defineManifest("m", (s) =>
-      s.entry("x", "db", "t", { id: 1, at: rule.instantInWindow() }),
+      s.entry("x", resource("db", "t"), { id: 1, at: rule.instantInWindow() }),
     )
     const window = {
       start: Instant.parse("2026-06-01T10:00:00Z"),
@@ -265,10 +284,10 @@ describe("time without implicit zones (ADR 0016)", () => {
     store.insert("t", { id: 1, at: new LocalDateTime("2026-06-01T19:00:00") })
     const seam = createSeam({ stores: { db: store }, clock })
     const same = defineManifest("same", (s) =>
-      s.entry("x", "db", "t", { id: 1, at: new LocalDateTime("2026-06-01T19:00:00") }),
+      s.entry("x", resource("db", "t"), { id: 1, at: new LocalDateTime("2026-06-01T19:00:00") }),
     )
     const shifted = defineManifest("shifted", (s) =>
-      s.entry("x", "db", "t", { id: 1, at: new LocalDateTime("2026-06-01T10:00:00") }),
+      s.entry("x", resource("db", "t"), { id: 1, at: new LocalDateTime("2026-06-01T10:00:00") }),
     )
     expect((await seam.verify(same)).passed).toBe(true)
     expect((await seam.verify(shifted)).passed).toBe(false)

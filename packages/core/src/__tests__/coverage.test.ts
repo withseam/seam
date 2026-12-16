@@ -13,6 +13,7 @@ import {
   expr,
   fixedClock,
   memoryStore,
+  resource,
   rule,
   seededRandom,
   type StoreAdapter,
@@ -22,6 +23,7 @@ import { decide } from "../decide.js"
 import { makePlan } from "../plan.js"
 import { ledgerOf } from "../sandbox.js"
 
+const rows = (name: string) => resource("db", name)
 const clock = fixedClock(Instant.parse("2026-06-01T10:00:00Z"))
 const gen = { key: ["id"], generated: ["id"] }
 
@@ -32,9 +34,9 @@ describe("identity and verdict", () => {
     db.insert("orders", { status: "new" })
     db.insert("users", { email: "kim@example.test" })
     const m = defineManifest("m", (s) => {
-      s.entry("a", "db", "orders", { id: expr.generated(), status: "new" })
-      s.entry("b", "db", "orders", { id: expr.generated(), status: "new" })
-      s.entry("u", "db", "users", { id: expr.generated(), email: "kim@example.test" })
+      s.entry("a", rows("orders"), { id: expr.generated(), status: "new" })
+      s.entry("b", rows("orders"), { id: expr.generated(), status: "new" })
+      s.entry("u", rows("users"), { id: expr.generated(), email: "kim@example.test" })
     })
     const r = await createSeam({ stores: { db }, clock, random: seededRandom(1) }).verify(m)
     expect(r.coverage.verdict).toBe("satisfied")
@@ -48,7 +50,7 @@ describe("identity and verdict", () => {
     const db = memoryStore({ users: gen })
     db.insert("users", { email: "other@example.test" })
     const m = defineManifest("m", (s) =>
-      s.entry("u", "db", "users", { id: expr.generated(), email: "kim@example.test" }),
+      s.entry("u", rows("users"), { id: expr.generated(), email: "kim@example.test" }),
     )
     const r = await createSeam({ stores: { db }, clock }).verify(m)
     expect(r.coverage.verdict).toBe("violated")
@@ -65,8 +67,8 @@ describe("identity and verdict", () => {
     }
     const m = defineManifest("m", (s) => {
       for (let i = 0; i < 3; i++) {
-        s.entry(`p${i}`, "db", "p", { id: expr.generated(), kind: "p" })
-        s.entry(`c${i}`, "db", "c", { id: expr.generated(), parent: expr.ref(`p${i}`, "id") })
+        const p = s.entry(`p${i}`, rows("p"), { id: expr.generated(), kind: "p" })
+        s.entry(`c${i}`, rows("c"), { id: expr.generated(), parent: expr.ref(p, "id") })
       }
     })
     const env = {
@@ -112,15 +114,16 @@ describe("how each field was checked", () => {
     return { db, seam: createSeam({ stores: { db: store }, clock, random: seededRandom(1) }) }
   }
   const root = defineManifest("root", (s) => {
-    s.entry("customer", "db", "customers", { id: expr.generated(), name: "a" })
-    s.entry("order", "db", "orders", {
+    const customer = s.entry("customer", rows("customers"), { id: expr.generated(), name: "a" })
+    const order = s.entry("order", rows("orders"), {
       id: expr.generated(),
       status: "new",
-      meta: expr.object({ by: expr.ref("customer", "id"), tag: "x" }),
+      meta: expr.object({ by: expr.ref(customer, "id"), tag: "x" }),
       pin: "1234",
     })
+    return { order }
   })
-  const paid = root.extend("paid", (s) => s.update("order", { status: "paid" }))
+  const paid = root.extend("paid", (s) => s.update(root.handles.order, { status: "paid" }))
 
   test("without before: everything against its expression, nothing redeclared or pinned", async () => {
     const { seam } = world()
@@ -172,8 +175,8 @@ describe("how each field was checked", () => {
     db.insert("customers", { name: "a", email: "a@example.test" })
     db.insert("customers", { name: "b", email: "b@example.test" })
     const m = defineManifest("m", (s) => {
-      s.entry("a", "db", "customers", { id: expr.generated(), name: "a", email: "a@example.test" })
-      s.entry("b", "db", "customers", { id: expr.generated(), name: "b" })
+      s.entry("a", rows("customers"), { id: expr.generated(), name: "a", email: "a@example.test" })
+      s.entry("b", rows("customers"), { id: expr.generated(), name: "b" })
     })
     const c = (await createSeam({ stores: { db }, clock }).verify(m)).coverage
     expect(c.entries.a!.unconstrained).toBe("unknown")
@@ -203,21 +206,21 @@ describe("events, scopes and removals", () => {
     db.insert("users", { name: "u" })
     db.insert("orders", { state: "old" })
     const root = defineManifest("root", (s) => {
-      s.entry("mail", "db", "mails", {
+      s.entry("mail", rows("mails"), {
         id: expr.generated(),
         at: rule.instantInWindow(),
         to: "secret-address@example.test",
       })
-      s.entry("order", "db", "orders", { id: expr.generated(), state: "old" })
+      return { order: s.entry("order", rows("orders"), { id: expr.generated(), state: "old" }) }
     })
     const first = await seam.verify(root, { window })
     db.delete("orders", {})
     const next = root.extend("next", (s) => {
-      s.remove("order")
+      s.remove(root.handles.order)
       // Two users, so `u` is ambiguous; the scopes reference it.
-      s.entry("u", "db", "users", { id: expr.generated(), name: "u" })
-      s.complete("db", "orders", { owner: expr.ref("u", "id") })
-      s.absent("db", "users", { name: "nobody" })
+      const u = s.entry("u", rows("users"), { id: expr.generated(), name: "u" })
+      s.complete(rows("orders"), { owner: expr.ref(u, "id") })
+      s.absent(rows("users"), { name: "nobody" })
     })
     const c = (
       await seam.verify(next, {
@@ -256,7 +259,7 @@ describe("coverage never changes the decision and costs no I/O", () => {
     const sandbox = createSandbox({ stores: { db: store } })
     const seam = createSeam({ sandbox, clock })
     const m = defineManifest("m", (s) =>
-      s.entry("u", "db", "users", { id: expr.generated(), email: "y@example.test" }),
+      s.entry("u", rows("users"), { id: expr.generated(), email: "y@example.test" }),
     )
     const silent = await seam.verify(m, { explain: false })
     const explained = await seam.verify(m)
@@ -329,10 +332,10 @@ describe("the published JSON Schema describes the coverage", () => {
     db.insert("users", { name: "a" })
     const seam = createSeam({ stores: { db }, clock })
     const ok = defineManifest("ok", (s) =>
-      s.entry("u", "db", "users", { id: expr.generated(), name: "a" }),
+      s.entry("u", rows("users"), { id: expr.generated(), name: "a" }),
     )
     const bad = defineManifest("bad", (s) =>
-      s.entry("u", "db", "users", { id: expr.generated(), name: "b" }),
+      s.entry("u", rows("users"), { id: expr.generated(), name: "b" }),
     )
     for (const m of [ok, bad]) expect(valid((await seam.verify(m)).coverage, schema)).toBe(true)
     expect(
@@ -362,7 +365,7 @@ describe("review of #106", () => {
     const db = memoryStore({ rows: { key: ["id"] } })
     db.insert("rows", JSON.parse('{"id":1,"__proto__":"x"}'))
     const m = defineManifest("m", (s) =>
-      s.entry("__proto__", "db", "rows", JSON.parse('{"id":1,"__proto__":"x"}')),
+      s.entry("__proto__", rows("rows"), JSON.parse('{"id":1,"__proto__":"x"}')),
     )
     const c = (await createSeam({ stores: { db }, clock }).verify(m)).coverage
     expect(Object.hasOwn(c.entries, "__proto__")).toBe(true)
@@ -379,11 +382,11 @@ describe("review of #106", () => {
     }
     db.insert("mails", { to: "a", at: Instant.parse("2026-06-01T10:00:01Z") })
     const root = defineManifest("root", (s) =>
-      s.entry("mail", "db", "mails", { id: expr.generated(), at: rule.instantInWindow(), to: "a" }),
+      s.entry("mail", rows("mails"), { id: expr.generated(), at: rule.instantInWindow(), to: "a" }),
     )
     const first = await seam.verify(root, { window })
     const next = root.extend("next", (s) =>
-      s.entry("u", "db", "users", { id: expr.generated(), name: "missing" }),
+      s.entry("u", rows("users"), { id: expr.generated(), name: "missing" }),
     )
     const c = (await seam.verify(next, { before: first.snapshot, window })).coverage
     expect(c.verdict).toBe("violated")
@@ -394,12 +397,12 @@ describe("review of #106", () => {
     const db = memoryStore({ orders: gen, gone: gen, users: gen })
     const seam = createSeam({ stores: { db }, clock, random: seededRandom(1) })
     db.insert("gone", { k: 1 })
-    const root = defineManifest("root", (s) =>
-      s.entry("g", "db", "gone", { id: expr.generated(), k: 1 }),
-    )
+    const root = defineManifest("root", (s) => ({
+      g: s.entry("g", rows("gone"), { id: expr.generated(), k: 1 }),
+    }))
     const fixture = await seam.verify(root)
     db.delete("gone", {})
-    const removed = root.extend("removed", (s) => s.remove("g"))
+    const removed = root.extend("removed", (s) => s.remove(root.handles.g))
     const c = (await seam.verify(removed, { before: fixture.snapshot })).coverage
     expect(c.resourceTypes).toEqual([{ store: "db", resource: "gone" }])
   })

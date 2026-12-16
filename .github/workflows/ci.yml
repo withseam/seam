@@ -85,6 +85,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run typecheck
       - run: pnpm run typecost
+      - run: node scripts/type-bench.mjs --tables 200 --entries 1000 --check
       - name: Wait for emulators
         run: |
           for i in $(seq 1 90); do

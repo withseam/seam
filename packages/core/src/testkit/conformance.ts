@@ -12,15 +12,26 @@
  */
 
 import { cryptoRandom, fixedClock, seededRandom, type Random } from "../context.js"
-import { RuleExpr, expr } from "../expr.js"
+import { RuleExpr, expr, type Expr } from "../expr.js"
 import { rules } from "../rules.js"
 import { createSandbox, type Sandbox } from "../sandbox.js"
 import { createSeam, type Seam } from "../seam.js"
 import { defineManifest, type ManifestBuilder } from "../manifest.js"
+import { resource, type EntryHandle } from "../schema.js"
 import type { Record_, StoreAdapter } from "../store.js"
 import { Instant, valueEquals, type SeamValue } from "../values.js"
 
 export const KIT_RESOURCES = ["kit_a", "kit_b", "kit_c"] as const
+
+type KitResource = (typeof KIT_RESOURCES)[number]
+
+/** Untyped handles: the kit runs against any adapter, which checks the fields at bind time. */
+const kit = {
+  kit_a: resource("db", "kit_a"),
+  kit_b: resource("db", "kit_b"),
+  kit_c: resource("db", "kit_c"),
+}
+type KitHandle = EntryHandle<(typeof kit)[KitResource]>
 
 export interface ConformanceHarness {
   readonly store: StoreAdapter
@@ -59,50 +70,84 @@ function forwarded(store: StoreAdapter): StoreAdapter {
   }
 }
 
-type Decl = (s: ManifestBuilder) => void
+/**
+ * One declaration of a generated manifest. A reference names the handle its
+ * target's declaration returned, so a declaration runs after the entries it
+ * `needs`; `handles` holds the handles declared so far, by key.
+ */
+interface Decl {
+  /** The key an entry's declaration declares. */
+  readonly declares?: string
+  readonly needs: readonly string[]
+  readonly run: (s: ManifestBuilder, handles: Map<string, KitHandle>) => void
+}
 
 interface Generated {
   readonly decls: Decl[]
-  readonly entries: { key: string; resource: string }[]
+  readonly entries: { key: string; resource: KitResource }[]
 }
 
 function generate(random: Random): Generated {
   const pick = <T>(items: readonly T[]): T => items[Math.floor(random.next() * items.length)]!
   const decls: Decl[] = []
-  const entries: { key: string; resource: string }[] = []
+  const entries: { key: string; resource: KitResource }[] = []
   const count = 1 + Math.floor(random.next() * 5)
   for (let i = 0; i < count; i++) {
     const key = `e${i}`
     const resource = pick(KIT_RESOURCES)
-    const fields: Record<string, unknown> = {
-      id: expr.generated(),
-      label: `${key}-${Math.floor(random.next() * 3)}`,
-    }
-    if (random.next() < 0.5) fields.code = new RuleExpr(rules.token({ length: 6 }))
+    const label = `${key}-${Math.floor(random.next() * 3)}`
+    const code = random.next() < 0.5 ? new RuleExpr(rules.token({ length: 6 })) : undefined
+    let parent: string | undefined
     if (entries.length > 0 && random.next() < 0.6) {
-      const parent = pick(entries).key
-      fields.parent = expr.ref(parent, "id")
+      const target = pick(entries).key
+      parent = target
       if (random.next() < 0.5) {
-        decls.push((s) => s.complete("db", resource, { parent: expr.ref(parent, "id") }))
+        decls.push({
+          needs: [target],
+          run: (s, handles) =>
+            s.complete(kit[resource], { parent: expr.ref(handles.get(target)!, "id") }),
+        })
       }
     }
-    decls.push((s) => s.entry(key, "db", resource, fields))
+    decls.push({
+      declares: key,
+      needs: parent === undefined ? [] : [parent],
+      run: (s, handles) => {
+        const fields: { [field: string]: Expr | SeamValue } = { id: expr.generated(), label }
+        if (code) fields.code = code
+        if (parent !== undefined) fields.parent = expr.ref(handles.get(parent)!, "id")
+        handles.set(key, s.entry(key, kit[resource], fields))
+      },
+    })
     entries.push({ key, resource })
   }
   return { decls, entries }
 }
 
-function shuffled<T>(items: readonly T[], random: Random): T[] {
-  const copy = [...items]
-  for (let i = copy.length - 1; i > 0; i--) {
-    const j = Math.floor(random.next() * (i + 1))
-    ;[copy[i], copy[j]] = [copy[j]!, copy[i]!]
+/**
+ * A random order of the declarations in which every reference follows its
+ * target: a handle exists only once its entry is declared, so these are all
+ * the orders a manifest can be written in.
+ */
+function shuffled(decls: readonly Decl[], random: Random): Decl[] {
+  const pending = [...decls]
+  const declared = new Set<string>()
+  const order: Decl[] = []
+  while (pending.length > 0) {
+    const ready = pending.filter((d) => d.needs.every((key) => declared.has(key)))
+    const next = ready[Math.floor(random.next() * ready.length)]!
+    pending.splice(pending.indexOf(next), 1)
+    order.push(next)
+    if (next.declares !== undefined) declared.add(next.declares)
   }
-  return copy
+  return order
 }
 
 const manifestOf = (decls: readonly Decl[]) =>
-  defineManifest("kit", (s) => decls.forEach((d) => d(s)))
+  defineManifest("kit", (s) => {
+    const handles = new Map<string, KitHandle>()
+    decls.forEach((d) => d.run(s, handles))
+  })
 
 class PropertyFailure extends Error {}
 
@@ -250,10 +295,10 @@ export function conformanceSuite(
 
     test("one resource never satisfies two entries, and twins stay ambiguous", async () => {
       await harness.reset()
-      const twins = manifestOf([
-        (s) => s.entry("x", "db", "kit_a", { id: expr.generated(), label: "twin" }),
-        (s) => s.entry("y", "db", "kit_a", { id: expr.generated(), label: "twin" }),
-      ])
+      const twins = defineManifest("kit", (s) => {
+        s.entry("x", kit.kit_a, { id: expr.generated(), label: "twin" })
+        s.entry("y", kit.kit_a, { id: expr.generated(), label: "twin" })
+      })
       const seam = seamFor()
       await harness.insert("kit_a", { label: "twin" })
       check(!(await seam.verify(twins)).passed, "two entries passed against one resource")
@@ -275,16 +320,15 @@ export function conformanceSuite(
       const twins = await harness.store.discover("kit_a", [{ label: "twin" }])
       const first = twins[0]
       const second = twins.find((r) => !valueEquals(r.id!, first!.id!))
-      const s = manifestOf([
-        (s) => s.entry("x", "db", "kit_a", { id: expr.generated(), label: "twin" }),
-        (s) => s.entry("y", "db", "kit_a", { id: expr.generated(), label: "twin" }),
-        (s) =>
-          s.entry("child", "db", "kit_b", {
-            id: expr.generated(),
-            label: "c",
-            parent: expr.ref("x", "id"),
-          }),
-      ])
+      const s = defineManifest("kit", (s) => {
+        const x = s.entry("x", kit.kit_a, { id: expr.generated(), label: "twin" })
+        s.entry("y", kit.kit_a, { id: expr.generated(), label: "twin" })
+        s.entry("child", kit.kit_b, {
+          id: expr.generated(),
+          label: "c",
+          parent: expr.ref(x, "id"),
+        })
+      })
       const seam = seamFor()
       await harness.insert("kit_b", { label: "c", parent: null })
       check(!(await seam.verify(s)).passed, "a child referencing no twin passed")
@@ -307,10 +351,9 @@ export function conformanceSuite(
       await harness.insert("kit_a", { label: "page", code: "needle" })
       // The rule is not pushed down, so the read returns every "page" resource:
       // a store that stops after one page misses the needle.
-      const s = manifestOf([
-        (s) =>
-          s.absent("db", "kit_a", { label: "page", code: new RuleExpr(rules.oneOf(["needle"])) }),
-      ])
+      const s = defineManifest("kit", (s) =>
+        s.absent(kit.kit_a, { label: "page", code: new RuleExpr(rules.oneOf(["needle"])) }),
+      )
       check(
         !(await seamFor().verify(s)).passed,
         "an absence passed on a resource beyond the first page",
@@ -330,7 +373,7 @@ export function conformanceSuite(
         stores: { db: failing },
         clock: fixedClock(Instant.parse("2026-06-01T10:00:00Z")),
       })
-      const s = manifestOf([(s) => s.absent("db", "kit_a", { label: "x" })])
+      const s = defineManifest("kit", (s) => s.absent(kit.kit_a, { label: "x" }))
       let error: unknown
       try {
         await seam.verify(s)
@@ -353,9 +396,9 @@ export function conformanceSuite(
           return [...rows, ...rows]
         },
       }
-      const s = manifestOf([
-        (s) => s.entry("x", "db", "kit_a", { id: expr.generated(), label: "twin" }),
-      ])
+      const s = defineManifest("kit", (s) =>
+        s.entry("x", kit.kit_a, { id: expr.generated(), label: "twin" }),
+      )
       const clock = fixedClock(Instant.parse("2026-06-01T10:00:00Z"))
       const once = await createSeam({ stores: { db: harness.store }, clock }).verify(s)
       const twice = await createSeam({ stores: { db: doubled }, clock }).verify(s)
@@ -372,16 +415,15 @@ export function conformanceSuite(
 
     test("a complete scope detects an extra resource", async () => {
       await harness.reset()
-      const s = manifestOf([
-        (s) => s.entry("p", "db", "kit_a", { id: expr.generated(), label: "parent" }),
-        (s) =>
-          s.entry("c", "db", "kit_b", {
-            id: expr.generated(),
-            label: "child",
-            parent: expr.ref("p", "id"),
-          }),
-        (s) => s.complete("db", "kit_b", { parent: expr.ref("p", "id") }),
-      ])
+      const s = defineManifest("kit", (s) => {
+        const p = s.entry("p", kit.kit_a, { id: expr.generated(), label: "parent" })
+        s.entry("c", kit.kit_b, {
+          id: expr.generated(),
+          label: "child",
+          parent: expr.ref(p, "id"),
+        })
+        s.complete(kit.kit_b, { parent: expr.ref(p, "id") })
+      })
       const seam = seamFor()
       const fixture = await seam.setup(s)
       await harness.insert("kit_b", { label: "extra", parent: fixture.entries.p!.fields.id!.value })
@@ -394,9 +436,9 @@ export function conformanceSuite(
 
     test("snapshots do not cross sandboxes", async () => {
       await harness.reset()
-      const s = manifestOf([
-        (s) => s.entry("p", "db", "kit_a", { id: expr.generated(), label: "p" }),
-      ])
+      const s = defineManifest("kit", (s) =>
+        s.entry("p", kit.kit_a, { id: expr.generated(), label: "p" }),
+      )
       const next = s.extend("next", () => {})
       const fixture = await seamFor("one").setup(s)
       let refused = false

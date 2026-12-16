@@ -1,7 +1,10 @@
 import { describe, expect, test } from "vitest"
 import {
   Instant,
+  defineManifest,
+  defineStore,
   expr,
+  resourceType,
   rule,
   seededRandom,
   toSeamValue,
@@ -11,6 +14,14 @@ import {
   type SeamValue,
 } from "../index.js"
 import { Expr, Literal, RefExpr, RuleExpr, refsOf, toExpr } from "../expr.js"
+
+const db = defineStore("db", {
+  rows: resourceType<{ id: number; name: string; n: number }>(),
+})
+const { a, b } = defineManifest("handles", (m) => ({
+  a: m.entry("a", db.rows, { id: 1 }),
+  b: m.entry("b", db.rows, { id: 2 }),
+})).handles
 
 const ctx = { now: Instant.parse("2026-01-01T00:00:00Z"), random: seededRandom(0) }
 
@@ -30,25 +41,28 @@ describe("expressions are not data (ADR 0001)", () => {
 
   test("builders return expressions, recognized by class", () => {
     expect(toExpr(rule.token())).toBeInstanceOf(RuleExpr)
-    expect(toExpr(expr.ref("a", "id"))).toBeInstanceOf(RefExpr)
+    expect(toExpr(expr.ref(a, "id"))).toBeInstanceOf(RefExpr)
   })
 
   test("a spread copy of an expression is not an expression", () => {
-    const copy = { ...expr.ref("a", "id") }
+    const copy = { ...expr.ref(a, "id") }
     expect(copy).not.toBeInstanceOf(Expr)
     expect(toExpr(copy)).toBeInstanceOf(Literal)
   })
 
   test("an expression nested in plain data is rejected, not silently copied", () => {
-    expect(() => toExpr({ author: expr.ref("a", "id") })).toThrow(/seam.object/)
+    expect(() => toExpr({ author: expr.ref(a, "id") })).toThrow(/seam.object/)
   })
 
   test("structures with expressions are explicit and expose their references", () => {
     const e = expr.object({
-      author: expr.ref("a", "id"),
-      tags: expr.array(["x", expr.ref("b", "name")]),
+      author: expr.ref(a, "id"),
+      tags: expr.array(["x", expr.ref(b, "name")]),
     })
     expect(refsOf(e).map((r) => `${r.entry}.${r.field}`)).toEqual(["a.id", "b.name"])
+    // A reference keeps the handle of the declaration it names (ADR 0018).
+    expect(refsOf(e).map((r) => r.declaration)).toEqual([a, b])
+    expect(refsOf(e)[0]!.declaration).toBe(a)
   })
 
   test("a literal does not change when the caller mutates its input", () => {
@@ -124,7 +138,7 @@ describe("expressions are not data (ADR 0001)", () => {
 
   test("an ArrayExpr rejects holes, as literal arrays do", () => {
     // eslint-disable-next-line no-sparse-arrays
-    expect(() => expr.array([1, , expr.ref("a", "id")])).toThrow(/\[1\]: a sparse array/)
+    expect(() => expr.array([1, , expr.ref(a, "id")])).toThrow(/\[1\]: a sparse array/)
     expect(() => expr.array(new Array(2))).toThrow(/sparse array/)
   })
 })
@@ -132,23 +146,23 @@ describe("expressions are not data (ADR 0001)", () => {
 // Type-level: the nominal type agrees with `instanceof`.
 // eslint-disable-next-line no-constant-condition
 if (false) {
-  const ref = expr.ref("a", "id")
+  const ref = expr.ref(a, "id")
   // @ts-expect-error a spread copy is not an expression
   const copy: RefExpr = { ...ref }
   // @ts-expect-error a hand-written object is not an expression
-  const handWritten: Expr = { entry: "a", field: "id" }
+  const handWritten: Expr = { entry: "a", field: "id", declaration: a }
   const real: Expr = ref
   void [copy, handWritten, real]
 
   // Structures keep their members' value types (one level, no deep types).
   const typed: Expr<{ readonly name: string; readonly n: number }> = expr.object({
-    name: expr.ref<string>("a", "name"),
+    name: expr.ref(a, "name"),
     n: 1,
   })
-  const list: Expr<readonly number[]> = expr.array([1, expr.ref<number>("b", "n")])
+  const list: Expr<readonly number[]> = expr.array([1, expr.ref(b, "n")])
   // @ts-expect-error a member of another type is rejected
   const wrong: Expr<{ readonly name: number }> = expr.object({
-    name: expr.ref<string>("a", "name"),
+    name: expr.ref(a, "name"),
   })
   // Members normalize: a Date is an Instant, a Uint8Array is Bytes.
   const normalized: Expr<{ readonly at: Instant; readonly blob: Bytes }> = expr.object({

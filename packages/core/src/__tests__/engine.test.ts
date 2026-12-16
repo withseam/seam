@@ -6,11 +6,17 @@ import {
   expr,
   fixedClock,
   memoryStore,
+  resource,
   rule,
   seededRandom,
+  type EntryHandle,
   type MemoryStore,
   type Manifest,
 } from "../index.js"
+
+const authors = resource("db", "authors")
+const posts = resource("db", "posts")
+const comments = resource("db", "comments")
 
 const resources = {
   authors: { key: ["id"], generated: ["id"] },
@@ -32,13 +38,17 @@ const kinds = (result: { failures: readonly { kind: string }[] }) =>
   result.failures.map((f) => f.kind).sort()
 
 const blog = defineManifest("draft", (s) => {
-  s.entry("author", "db", "authors", { id: expr.generated(), name: "alice", token: rule.token() })
-  s.entry("post", "db", "posts", {
+  const author = s.entry("author", authors, {
     id: expr.generated(),
-    author_id: expr.ref("author", "id"),
+    name: "alice",
+    token: rule.token(),
+  })
+  s.entry("post", posts, {
+    id: expr.generated(),
+    author_id: expr.ref(author, "id"),
     status: "draft",
   })
-  s.complete("db", "posts", { author_id: expr.ref("author", "id") })
+  s.complete(posts, { author_id: expr.ref(author, "id") })
 })
 
 describe("setup and verification agree (round trip)", () => {
@@ -74,9 +84,7 @@ describe("setup and verification agree (round trip)", () => {
 
   test("a declared literal on a generated field is written and checked (#7)", async () => {
     const { db, seam } = world()
-    const manifest = defineManifest("s", (s) =>
-      s.entry("a", "db", "authors", { id: 42, name: "x" }),
-    )
+    const manifest = defineManifest("s", (s) => s.entry("a", authors, { id: 42, name: "x" }))
     await seam.setup(manifest)
     expect(db.all("authors")[0]!.id).toBe(42)
     db.update("authors", {}, { id: 43 })
@@ -89,8 +97,8 @@ describe("identity (ADR 0004)", () => {
     const { db, seam } = world()
     db.insert("authors", { name: "alice" })
     const manifest = defineManifest("s", (s) => {
-      s.entry("a", "db", "authors", { id: expr.generated(), name: "alice" })
-      s.entry("b", "db", "authors", { id: expr.generated(), name: "alice" })
+      s.entry("a", authors, { id: expr.generated(), name: "alice" })
+      s.entry("b", authors, { id: expr.generated(), name: "alice" })
     })
     const result = await seam.verify(manifest)
     expect(result.passed).toBe(false)
@@ -103,14 +111,19 @@ describe("identity (ADR 0004)", () => {
     db.insert("posts", { author_id: author.id!, status: "draft" })
     db.insert("posts", { author_id: author.id!, status: "draft" })
     const base = defineManifest("base", (s) => {
-      s.entry("author", "db", "authors", { id: expr.generated(), name: "alice" })
+      const author = s.entry("author", authors, { id: expr.generated(), name: "alice" })
+      const handles = new Map<string, EntryHandle<typeof posts>>()
       for (const key of ["p1", "p2"]) {
-        s.entry(key, "db", "posts", {
-          id: expr.generated(),
-          author_id: expr.ref("author", "id"),
-          status: "draft",
-        })
+        handles.set(
+          key,
+          s.entry(key, posts, {
+            id: expr.generated(),
+            author_id: expr.ref(author, "id"),
+            status: "draft",
+          }),
+        )
       }
+      return { p1: handles.get("p1")! }
     })
     const step1 = await seam.verify(base)
     expect(step1.passed).toBe(true)
@@ -119,9 +132,9 @@ describe("identity (ADR 0004)", () => {
     // An orphan comment must not satisfy ref("p1", "id").
     db.insert("comments", { post_id: null, body: "hi" })
     const commented = base.extend("commented", (s) =>
-      s.entry("comment", "db", "comments", {
+      s.entry("comment", comments, {
         id: expr.generated(),
-        post_id: expr.ref("p1", "id"),
+        post_id: expr.ref(base.handles.p1, "id"),
         body: "hi",
       }),
     )
@@ -136,13 +149,13 @@ describe("identity (ADR 0004)", () => {
     db.insert("posts", { author_id: author.id!, title: "t" })
     db.insert("posts", { author_id: author.id!, title: "t" })
     const manifest = defineManifest("s", (s) => {
-      s.entry("author", "db", "authors", { id: expr.generated(), name: "alice" })
-      s.entry("a", "db", "posts", { id: expr.generated(), title: "t" })
-      s.entry("b", "db", "posts", { id: expr.generated(), title: "t" })
-      s.entry("c", "db", "posts", {
+      const author = s.entry("author", authors, { id: expr.generated(), name: "alice" })
+      s.entry("a", posts, { id: expr.generated(), title: "t" })
+      s.entry("b", posts, { id: expr.generated(), title: "t" })
+      s.entry("c", posts, {
         id: expr.generated(),
         title: "t",
-        author_id: expr.ref("author", "id"),
+        author_id: expr.ref(author, "id"),
       })
     })
     const result = await seam.verify(manifest)
@@ -156,9 +169,9 @@ describe("identity (ADR 0004)", () => {
     db.insert("posts", { author_id: alice.id!, title: "hello" })
     db.insert("posts", { author_id: bob.id!, title: "hello" })
     const manifest = defineManifest("s", (s) => {
-      s.entry("alice", "db", "authors", { id: expr.generated(), name: "alice" })
-      s.entry("anyPost", "db", "posts", { id: expr.generated(), title: "hello" })
-      s.complete("db", "posts", { author_id: expr.ref("alice", "id") })
+      const alice = s.entry("alice", authors, { id: expr.generated(), name: "alice" })
+      s.entry("anyPost", posts, { id: expr.generated(), title: "hello" })
+      s.complete(posts, { author_id: expr.ref(alice, "id") })
     })
     const result = await seam.verify(manifest)
     expect(result.failures).toEqual([])
@@ -171,9 +184,9 @@ describe("identity (ADR 0004)", () => {
   test("a complete scope detects an extra resource even when every key is known (#20)", async () => {
     const { db, seam } = world()
     const manifest = defineManifest("s", (s) => {
-      s.entry("author", "db", "authors", { id: 1, name: "alice" })
-      s.entry("post", "db", "posts", { id: 10, author_id: 1 })
-      s.complete("db", "posts", { author_id: 1 })
+      s.entry("author", authors, { id: 1, name: "alice" })
+      s.entry("post", posts, { id: 10, author_id: 1 })
+      s.complete(posts, { author_id: 1 })
     })
     await seam.setup(manifest)
     expect((await seam.verify(manifest)).passed).toBe(true)
@@ -184,33 +197,46 @@ describe("identity (ADR 0004)", () => {
 
   test("an empty complete scope requires that no resource matches", async () => {
     const { db, seam } = world()
-    const manifest = defineManifest("s", (s) => s.complete("db", "posts", { author_id: 1 }))
+    const manifest = defineManifest("s", (s) => s.complete(posts, { author_id: 1 }))
     expect((await seam.verify(manifest)).passed).toBe(true)
     db.insert("posts", { author_id: 1 })
     expect(kinds(await seam.verify(manifest))).toEqual(["unexpected"])
   })
 
   test("the verdict does not depend on declaration order", async () => {
+    // A reference takes the handle its target's declaration returned, so
+    // the author is declared before what references it. Every entry order
+    // that allows is covered.
     const build = (order: string[]) =>
       defineManifest("s", (s) => {
+        let author: EntryHandle<typeof authors> | undefined
         const defs: Record<string, () => void> = {
-          author: () => s.entry("author", "db", "authors", { id: expr.generated(), name: "alice" }),
-          a: () => s.entry("a", "db", "posts", { id: expr.generated(), title: "t" }),
+          author: () => {
+            author = s.entry("author", authors, { id: expr.generated(), name: "alice" })
+          },
+          a: () => s.entry("a", posts, { id: expr.generated(), title: "t" }),
           b: () =>
-            s.entry("b", "db", "posts", {
+            s.entry("b", posts, {
               id: expr.generated(),
-              author_id: expr.ref("author", "id"),
+              author_id: expr.ref(author!, "id"),
             }),
-          scope: () => s.complete("db", "posts", { author_id: expr.ref("author", "id") }),
+          scope: () => s.complete(posts, { author_id: expr.ref(author!, "id") }),
         }
         for (const key of order) defs[key]!()
       })
+    // Every permutation in which the author precedes what references it.
+    const permutations = (items: string[]): string[][] =>
+      items.length <= 1
+        ? [items]
+        : items.flatMap((x, i) =>
+            permutations([...items.slice(0, i), ...items.slice(i + 1)]).map((rest) => [x, ...rest]),
+          )
+    const writable = permutations(["author", "a", "b", "scope"]).filter(
+      (o) => o.indexOf("author") < o.indexOf("b") && o.indexOf("author") < o.indexOf("scope"),
+    )
+    expect(writable).toHaveLength(8)
     const outcomes = []
-    for (const order of [
-      ["author", "a", "b", "scope"],
-      ["scope", "b", "a", "author"],
-      ["b", "author", "scope", "a"],
-    ]) {
+    for (const order of writable) {
       const { db, seam } = world()
       const alice = db.insert("authors", { name: "alice" })
       db.insert("posts", { title: "t", author_id: 99 })
@@ -224,34 +250,36 @@ describe("identity (ADR 0004)", () => {
         ),
       })
     }
-    expect(outcomes[1]).toEqual(outcomes[0])
-    expect(outcomes[2]).toEqual(outcomes[0])
+    for (const outcome of outcomes) expect(outcome).toEqual(outcomes[0])
   })
 })
 
 describe("observations and preconditions (ADR 0005)", () => {
   const chain = () => {
     const root = defineManifest("root", (s) => {
-      s.entry("author", "db", "authors", {
+      const author = s.entry("author", authors, {
         id: expr.generated(),
         name: "alice",
         token: rule.token(),
       })
-      s.entry("post", "db", "posts", {
+      const post = s.entry("post", posts, {
         id: expr.generated(),
-        author_id: expr.ref("author", "id"),
+        author_id: expr.ref(author, "id"),
         status: "draft",
       })
+      return { author, post }
     })
-    const mid = root.extend("mid", (s) => s.update("post", { status: "review" }))
+    const mid = root.extend("mid", (s) => s.update(root.handles.post, { status: "review" }))
     const leaf = mid.extend("leaf", (s) =>
-      s.entry("comment", "db", "comments", {
+      s.entry("comment", comments, {
         id: expr.generated(),
-        post_id: expr.ref("post", "id"),
+        post_id: expr.ref(root.handles.post, "id"),
         body: "ok",
       }),
     )
-    const sibling = root.extend("sibling", (s) => s.update("post", { status: "archived" }))
+    const sibling = root.extend("sibling", (s) =>
+      s.update(root.handles.post, { status: "archived" }),
+    )
     return { root, mid, leaf, sibling }
   }
 
@@ -312,10 +340,10 @@ describe("observations and preconditions (ADR 0005)", () => {
   test("a located entry keeps its resource: a new entry cannot claim it", async () => {
     const { seam } = world()
     const root = defineManifest("root", (s) =>
-      s.entry("a", "db", "authors", { id: expr.generated(), name: "alice" }),
+      s.entry("a", authors, { id: expr.generated(), name: "alice" }),
     )
     const next = root.extend("next", (s) =>
-      s.entry("b", "db", "authors", { id: expr.generated(), name: "alice" }),
+      s.entry("b", authors, { id: expr.generated(), name: "alice" }),
     )
     const fixture = await seam.setup(root)
     const result = await seam.verify(next, { before: fixture })
@@ -330,11 +358,11 @@ describe("observations and preconditions (ADR 0005)", () => {
     db.insert("authors", { name: "alice" })
     db.insert("authors", { name: "alice" })
     const root = defineManifest("root", (s) => {
-      s.entry("a", "db", "authors", { id: expr.generated(), name: "alice" })
-      s.entry("b", "db", "authors", { id: expr.generated(), name: "alice" })
+      s.entry("a", authors, { id: expr.generated(), name: "alice" })
+      s.entry("b", authors, { id: expr.generated(), name: "alice" })
     })
     const next = root.extend("next", (s) =>
-      s.entry("c", "db", "posts", { id: expr.generated(), title: "t" }),
+      s.entry("c", posts, { id: expr.generated(), title: "t" }),
     )
     const step1 = await seam.verify(root)
     expect(step1.snapshot.entries.a!.identity).toBe("ambiguous")
@@ -347,10 +375,10 @@ describe("observations and preconditions (ADR 0005)", () => {
 
   test("a removed entry must be gone", async () => {
     const { db, seam } = world()
-    const root = defineManifest("root", (s) =>
-      s.entry("a", "db", "authors", { id: expr.generated(), name: "alice" }),
-    )
-    const gone = root.extend("gone", (s) => s.remove("a"))
+    const root = defineManifest("root", (s) => ({
+      a: s.entry("a", authors, { id: expr.generated(), name: "alice" }),
+    }))
+    const gone = root.extend("gone", (s) => s.remove(root.handles.a))
     const fixture = await seam.setup(root)
     expect(kinds(await seam.verify(gone, { before: fixture }))).toEqual(["unexpected"])
     db.delete("authors", {})
@@ -361,7 +389,7 @@ describe("observations and preconditions (ADR 0005)", () => {
 
   test("an absence constraint fails when a resource matches", async () => {
     const { db, seam } = world()
-    const manifest = defineManifest("s", (s) => s.absent("db", "posts", { status: "deleted" }))
+    const manifest = defineManifest("s", (s) => s.absent(posts, { status: "deleted" }))
     expect((await seam.verify(manifest)).passed).toBe(true)
     db.insert("posts", { status: "deleted" })
     expect(kinds(await seam.verify(manifest))).toEqual(["unexpected"])
@@ -372,8 +400,8 @@ describe("observations and preconditions (ADR 0005)", () => {
     db.insert("authors", { name: "alice", meta: { kind: "ref", key: "x", column: "y" } })
     db.insert("posts", { meta: { kind: "ref", key: "x", column: "y" } })
     const manifest = defineManifest("s", (s) => {
-      s.entry("a", "db", "authors", { id: expr.generated(), name: "alice" })
-      s.entry("p", "db", "posts", { id: expr.generated(), meta: expr.ref("a", "meta") })
+      const a = s.entry("a", authors, { id: expr.generated(), name: "alice" })
+      s.entry("p", posts, { id: expr.generated(), meta: expr.ref(a, "meta") })
     })
     expect((await seam.verify(manifest)).failures).toEqual([])
   })
@@ -384,7 +412,7 @@ describe("configuration errors come before any I/O", () => {
     const { db, seam } = world()
     const discover = vi.spyOn(db, "discover")
     const manifest = defineManifest("s", (s) =>
-      s.entry("a", "db", "authors", { id: expr.generated(), at: rule.instantInWindow() }),
+      s.entry("a", authors, { id: expr.generated(), at: rule.instantInWindow() }),
     )
     await expect(seam.verify(manifest)).rejects.toThrow(/judges time/)
     expect(discover).not.toHaveBeenCalled()
@@ -394,30 +422,33 @@ describe("configuration errors come before any I/O", () => {
     const { seam } = world()
     await expect(
       seam.setup(
-        defineManifest("s", (s) =>
-          s.entry("a", "db", "authors", { id: 1, name: expr.generated() }),
-        ),
+        defineManifest("s", (s) => s.entry("a", authors, { id: 1, name: expr.generated() })),
       ),
     ).rejects.toThrow(/generated\(\) needs a field the store generates/)
     await expect(
       seam.setup(
         defineManifest("s", (s) => {
-          s.entry("a", "db", "authors", { id: 1 })
-          s.entry("b", "db", "posts", { id: 2, author: expr.ref("a", "missing") })
+          const a = s.entry("a", authors, { id: 1 })
+          s.entry("b", posts, { id: 2, author: expr.ref(a, "missing") })
         }),
       ),
     ).rejects.toThrow(/ref\("a", "missing"\) is not available/)
   })
 
   test("definitions reject refs to unknown entries and entries nothing can locate", () => {
+    // A reference names an entry by its handle: a handle no entry of this
+    // manifest declared (here, another manifest's) targets no entry.
+    const elsewhere = defineManifest("elsewhere", (s) => ({
+      nobody: s.entry("nobody", authors, { id: 1 }),
+    }))
     expect(() =>
       defineManifest("s", (s) =>
-        s.entry("b", "db", "posts", { id: 1, author_id: expr.ref("nobody", "id") }),
+        s.entry("b", posts, { id: 1, author_id: expr.ref(elsewhere.handles.nobody, "id") }),
       ),
-    ).toThrow(/targets no entry/)
-    expect(() =>
-      defineManifest("s", (s) => s.entry("b", "db", "posts", { id: expr.generated() })),
-    ).toThrow(/nothing can locate/)
+    ).toThrow(/names no live entry of this manifest/)
+    expect(() => defineManifest("s", (s) => s.entry("b", posts, { id: expr.generated() }))).toThrow(
+      /nothing can locate/,
+    )
   })
 })
 

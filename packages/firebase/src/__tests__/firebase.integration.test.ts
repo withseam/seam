@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from "vitest"
-import { Bytes, Instant, createSeam, defineManifest, expr, type Seam } from "seam-core"
+import { Bytes, Instant, createSeam, defineManifest, expr, resource, type Seam } from "seam-core"
 
 // Firebase "demo-" projects exist only in the emulator; allowed explicitly (ADR 0017).
 const emulatorProjects = [{ names: /^projects\/demo-[a-z0-9-]+(\/databases\/\(default\))?$/ }]
@@ -18,6 +18,9 @@ if ((!firestoreUrl || !authUrl) && process.env.SEAM_REQUIRE_INTEGRATION === "1")
   )
 }
 
+const users = resource("auth", "users")
+const profiles = resource("docs", "profiles")
+
 describe.skipIf(!firestoreUrl || !authUrl)("Firestore and Firebase Auth adapters", () => {
   const projectId = "demo-seam"
   // Built in a hook: a skipped suite's body still runs, and has no URLs.
@@ -33,14 +36,14 @@ describe.skipIf(!firestoreUrl || !authUrl)("Firestore and Firebase Auth adapters
   })
 
   const registered = defineManifest("registered", (s) => {
-    s.entry("user", "auth", "users", {
+    const user = s.entry("user", users, {
       uid: expr.generated(),
       email: "kim@example.test",
       displayName: "Kim",
       password: "correct horse",
     })
-    s.entry("profile", "docs", "profiles", {
-      id: expr.ref("user", "uid"),
+    const profile = s.entry("profile", profiles, {
+      id: expr.ref(user, "uid"),
       plan: "free",
       credits: 10n,
       ratio: 0.5,
@@ -49,7 +52,8 @@ describe.skipIf(!firestoreUrl || !authUrl)("Firestore and Firebase Auth adapters
       tags: ["a", "b"],
       address: { city: "Tokyo", zip: null },
     })
-    s.complete("docs", "profiles", { plan: "free" })
+    s.complete(profiles, { plan: "free" })
+    return { profile }
   })
 
   test("setup and verification round-trip, with a cross-store reference to the uid", async () => {
@@ -65,7 +69,7 @@ describe.skipIf(!firestoreUrl || !authUrl)("Firestore and Firebase Auth adapters
   test("the password is checked by signing in: another password fails", async () => {
     await seam.setup(registered)
     const otherPassword = defineManifest("registered", (s) => {
-      s.entry("user", "auth", "users", {
+      s.entry("user", users, {
         uid: expr.generated(),
         email: "kim@example.test",
         displayName: "Kim",
@@ -78,7 +82,9 @@ describe.skipIf(!firestoreUrl || !authUrl)("Firestore and Firebase Auth adapters
 
   test("Firestore values are lossless: an int64 is not a double", async () => {
     await seam.setup(registered)
-    const asDouble = registered.extend("asDouble", (s) => s.update("profile", { credits: 10 }))
+    const asDouble = registered.extend("asDouble", (s) =>
+      s.update(registered.handles.profile, { credits: 10 }),
+    )
     const result = await seam.verify(asDouble)
     // The failed profile no longer accounts for its document, so the complete
     // scope reports it too (ADR 0010 §7).
@@ -96,13 +102,15 @@ describe.skipIf(!firestoreUrl || !authUrl)("Firestore and Firebase Auth adapters
   })
 
   test("a secret field must be a literal", async () => {
-    const manifest = defineManifest("s", (s) =>
-      s.entry("u", "auth", "users", {
+    // A handle names only an entry already declared, so the reference is to another user.
+    const manifest = defineManifest("s", (s) => {
+      const other = s.entry("v", users, { uid: expr.generated(), email: "y@example.test" })
+      s.entry("u", users, {
         uid: expr.generated(),
         email: "x@example.test",
-        password: expr.ref("u", "email"),
-      }),
-    )
+        password: expr.ref(other, "email"),
+      })
+    })
     await expect(seam.verify(manifest)).rejects.toThrow(/secret field can only hold a literal/)
   })
 })

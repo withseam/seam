@@ -1,10 +1,10 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest"
 import * as my from "drizzle-orm/mysql-core"
 import * as pg from "drizzle-orm/pg-core"
-import { createSeam, defineManifest, expr } from "seam-core"
+import { createSeam, defineManifest, defineStore, expr } from "seam-core"
 import { sqlStore, type Dialect, type SqlTable } from "seam-sql"
 import { databases, required } from "../../../sql/src/__tests__/dialects.js"
-import { drizzleTables } from "../index.js"
+import { drizzleSchema, drizzleTables } from "../index.js"
 
 const bytea = pg.customType<{ data: Buffer }>({ dataType: () => "bytea" })
 
@@ -36,7 +36,7 @@ const mysqlSchema = (() => {
     { post_id: my.int("post_id").notNull(), tag: my.varchar("tag", { length: 50 }).notNull() },
     (t) => [my.primaryKey({ columns: [t.post_id, t.tag] })],
   )
-  return [blog_authors, blog_posts, blog_post_tags]
+  return { blog_authors, blog_posts, blog_post_tags }
 })()
 
 const pgSchema = (() => {
@@ -69,7 +69,7 @@ const pgSchema = (() => {
     { post_id: pg.integer("post_id").notNull(), tag: pg.varchar("tag", { length: 50 }).notNull() },
     (t) => [pg.primaryKey({ columns: [t.post_id, t.tag] })],
   )
-  return [blog_authors, blog_posts, blog_post_tags]
+  return { blog_authors, blog_posts, blog_post_tags }
 })()
 
 const comparable = (tables: SqlTable[]) =>
@@ -107,7 +107,7 @@ for (const database of databases) {
         "blog_posts",
         "blog_post_tags",
       ])
-      expect(comparable(drizzleTables(schema))).toEqual(comparable(introspected))
+      expect(comparable(drizzleTables(Object.values(schema)))).toEqual(comparable(introspected))
     })
 
     // PostgreSQL only: MySQL enums are column types, covered by drizzleTables' enum() mapping.
@@ -140,13 +140,14 @@ for (const database of databases) {
           const seam = createSeam({
             stores: { db: sqlStore({ dialect, tables: drizzleTables([labels]) }) },
           })
-          const open = defineManifest("open", (s) =>
-            s.entry("label", "db", "blog_labels", { id: expr.generated(), status: "open" }),
+          const db = defineStore("db", drizzleSchema({ labels }))
+          const open = defineManifest("open", (m) =>
+            m.entry("label", db.labels, { id: expr.generated(), status: "open" }),
           )
           await seam.setup(open)
           expect((await seam.verify(open)).failures).toEqual([])
-          const closed = defineManifest("closed", (s) =>
-            s.entry("label", "db", "blog_labels", { id: expr.generated(), status: "closed" }),
+          const closed = defineManifest("closed", (m) =>
+            m.entry("label", db.labels, { id: expr.generated(), status: "closed" }),
           )
           expect((await seam.verify(closed)).passed).toBe(false)
         } finally {
@@ -155,21 +156,37 @@ for (const database of databases) {
         }
       })
 
-    test("a store built from Drizzle tables sets up and verifies", async () => {
-      const seam = createSeam({
-        stores: { db: sqlStore({ dialect, tables: drizzleTables(schema) }) },
-      })
-      const manifest = defineManifest("draft", (s) => {
-        s.entry("author", "db", "blog_authors", { id: expr.generated(), name: "drizzle" })
-        s.entry("post", "db", "blog_posts", {
+    test("parent and child rows, a composite key, entries made in a loop, and a removal", async () => {
+      const store = sqlStore({ dialect, tables: drizzleTables(Object.values(schema)) })
+      const seam = createSeam({ stores: { db: store } })
+      const db = defineStore("db", drizzleSchema(schema))
+      for (const table of ["blog_post_tags", "blog_posts", "blog_authors"])
+        await dialect.query(`DELETE FROM ${table}`, [])
+
+      const draft = defineManifest("draft", (m) => {
+        const author = m.entry("author", db.blog_authors, { id: expr.generated(), name: "drizzle" })
+        const post = m.entry("post", db.blog_posts, {
           id: expr.generated(),
-          author_id: expr.ref("author", "id"),
+          author_id: expr.ref(author, "id"),
           title: "t",
         })
-        s.entry("tag", "db", "blog_post_tags", { post_id: expr.ref("post", "id"), tag: "x" })
+        // Entries made in a loop are ordinary entries.
+        const tags = ["x", "y", "z"].map((tag) =>
+          m.entry(`tag-${tag}`, db.blog_post_tags, { post_id: expr.ref(post, "id"), tag }),
+        )
+        m.complete(db.blog_post_tags, { post_id: expr.ref(post, "id") })
+        return { author, post, firstTag: tags[0]! }
       })
-      await seam.setup(manifest)
-      expect((await seam.verify(manifest)).failures).toEqual([])
+      await seam.setup(draft)
+      const before = await seam.verify(draft)
+      expect(before.failures).toEqual([])
+
+      // A child manifest removes one tag; the database must agree.
+      const untagged = draft.extend("untagged", (m) => m.remove(draft.handles.firstTag))
+      const options = { before: before.snapshot }
+      expect((await seam.verify(untagged, options)).passed).toBe(false)
+      await dialect.query(`DELETE FROM blog_post_tags WHERE tag = 'x'`, [])
+      expect((await seam.verify(untagged, options)).failures).toEqual([])
     })
   })
 }

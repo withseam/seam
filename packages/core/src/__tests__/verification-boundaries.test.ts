@@ -13,6 +13,7 @@ import {
   memoryStore,
   rule,
   seededRandom,
+  resource,
   type StoreAdapter,
 } from "../index.js"
 
@@ -51,15 +52,15 @@ describe("a setup on another instance never interleaves with a verification (ADR
     const b = createSeam({ sandbox, clock, random: seededRandom(2) })
     db.insert("users", { email: "a@example.test" })
     const welcomed = defineManifest("welcomed", (m) => {
-      m.entry("user", "db", "users", { id: expr.generated(), email: "a@example.test" })
-      m.entry("welcome", "db", "mails", {
+      m.entry("user", resource("db", "users"), { id: expr.generated(), email: "a@example.test" })
+      m.entry("welcome", resource("db", "mails"), {
         id: expr.generated(),
         sentAt: expr.generated(),
         to: "a@example.test",
       })
     })
     const mailOnly = defineManifest("mailOnly", (m) =>
-      m.entry("welcome", "db", "mails", {
+      m.entry("welcome", resource("db", "mails"), {
         id: expr.generated(),
         sentAt: expr.generated(),
         to: "a@example.test",
@@ -82,10 +83,13 @@ describe("references read the current state (ADR 0010 §1)", () => {
     const db = memoryStore({ rows: { key: ["id"] } })
     const seam = createSeam({ stores: { db }, clock, random: seededRandom(1) })
     const root = defineManifest("root", (m) =>
-      m.entry("p", "db", "rows", { id: 1, code: rule.matches(/.+/, { sample: "x" }) }),
+      m.entry("p", resource("db", "rows"), { id: 1, code: rule.matches(/.+/, { sample: "x" }) }),
     )
     const withChild = root.extend("child", (m) =>
-      m.entry("c", "db", "rows", { id: 2, code: expr.ref("p", "code") }),
+      m.entry("c", resource("db", "rows"), {
+        id: 2,
+        code: expr.ref(m.inherited("p", resource("db", "rows")), "code"),
+      }),
     )
     db.insert("rows", { id: 1, code: "old" })
     const before = await seam.verify(root)
@@ -103,13 +107,14 @@ describe("only the reference leaves of a structure follow their source (ADR 0010
     const db = memoryStore({ rows: { key: ["id"] } })
     const seam = createSeam({ stores: { db }, clock, random: seededRandom(1) })
     const root = defineManifest("root", (m) => {
-      m.entry("parent", "db", "rows", { id: 1, code: "old" })
-      m.entry("child", "db", "rows", {
+      const parent = m.entry("parent", resource("db", "rows"), { id: 1, code: "old" })
+      m.entry("child", resource("db", "rows"), {
         id: 2,
-        obj: expr.object({ code: expr.ref("parent", "code"), nonce: rule.oneOf(["a", "b"]) }),
+        obj: expr.object({ code: expr.ref(parent, "code"), nonce: rule.oneOf(["a", "b"]) }),
       })
+      return { parent }
     })
-    const renamed = root.extend("renamed", (m) => m.update("parent", { code: "new" }))
+    const renamed = root.extend("renamed", (m) => m.update(root.handles.parent, { code: "new" }))
     const fixture = await seam.setup(root)
     const nonce = (db.all("rows").find((r) => r.id === 2)!.obj as { nonce: string }).nonce
     db.update("rows", { id: 1 }, { code: "new" })

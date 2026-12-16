@@ -3,18 +3,23 @@ import {
   Instant,
   createSeam,
   defineManifest,
+  defineStore,
   expr,
   memoryStore,
+  resourceType,
   rule,
   testTargets,
   type Seam,
 } from "seam-core"
-import { mailpitStore, type MailpitStore } from "../index.js"
+import { mailpitSchema, mailpitStore, type MailpitStore } from "../index.js"
 
 const url = process.env.SEAM_TEST_MAILPIT_URL
 if (!url && process.env.SEAM_REQUIRE_INTEGRATION === "1") {
   throw new Error("[test] MailPit (SEAM_TEST_MAILPIT_URL) is required but not configured")
 }
+
+const app = defineStore("db", { users: resourceType<{ id: number; email: string }, "id">() })
+const inbox = defineStore("mail", mailpitSchema)
 
 const now = () => Instant.fromEpochMilliseconds(Date.now())
 const pause = () => new Promise((resolve) => setTimeout(resolve, 5))
@@ -47,26 +52,28 @@ describe.skipIf(!url)("MailPit adapter", () => {
     seam = createSeam({ stores: { db, mail }, targets })
   })
 
-  const signedUp = defineManifest("signedUp", (s) =>
-    s.entry("user", "db", "users", { id: expr.generated(), email: "new@example.test" }),
-  )
+  const signedUp = defineManifest("signedUp", (s) => {
+    const user = s.entry("user", app.users, { id: expr.generated(), email: "new@example.test" })
+    return { user }
+  })
+  const { user } = signedUp.handles
   const welcomed = signedUp.extend("welcomed", (s) => {
-    s.entry("welcome", "mail", "messages", {
+    s.entry("welcome", inbox.messages, {
       id: expr.generated(),
       from: "app@example.test",
-      to: expr.array([expr.ref("user", "email")]),
+      to: expr.array([expr.ref(user, "email")]),
       subject: "Welcome",
       text: rule.matches(/Hello/, { sample: "Hello" }),
     })
-    s.complete("mail", "messages", { to: expr.array([expr.ref("user", "email")]) })
+    s.complete(inbox.messages, { to: expr.array([expr.ref(user, "email")]) })
   })
 
   // The same contract with a literal body, which setup can send as a fixture.
   const seeded = signedUp.extend("seeded", (s) => {
-    s.entry("welcome", "mail", "messages", {
+    s.entry("welcome", inbox.messages, {
       id: expr.generated(),
       from: "app@example.test",
-      to: expr.array([expr.ref("user", "email")]),
+      to: expr.array([expr.ref(user, "email")]),
       subject: "Welcome",
       text: "Hello",
     })
@@ -89,10 +96,10 @@ describe.skipIf(!url)("MailPit adapter", () => {
     const start = now()
     const fixture = await seam.setup(seeded) // setup sends a real welcome mail
     const again = seeded.extend("again", (s) =>
-      s.entry("second", "mail", "messages", {
+      s.entry("second", inbox.messages, {
         id: expr.generated(),
         from: "app@example.test",
-        to: expr.array([expr.ref("user", "email")]),
+        to: expr.array([expr.ref(user, "email")]),
         subject: "Welcome",
       }),
     )

@@ -156,6 +156,7 @@ export function bind(env: PlanEnvironment, manifest: Manifest): void {
     const spec = specOf(env, constraint)
     for (const [field, expr] of constraint.where) {
       const path = `${constraint.kind}(${constraint.resource}).${field}`
+      rejectNestedGenerated(expr, path, false)
       checkFieldType(env, spec, constraint.resource, field, expr, path, byKey)
       if (spec.secrets?.includes(field)) {
         throw new Error(`[seam] ${path}: a secret field cannot select resources for a scope`)

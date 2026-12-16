@@ -22,6 +22,22 @@ export type {
   Verdict,
 } from "./snapshot.js"
 export { defineManifest, type Manifest, type ManifestBuilder } from "./manifest.js"
+export {
+  defineStore,
+  resource,
+  resourceType,
+  type EntryFields,
+  type EntryHandle,
+  type FieldConditions,
+  type FieldTypes,
+  type FieldsOf,
+  type GeneratedOf,
+  type Input,
+  type Resource,
+  type ResourceType,
+  type Store,
+  type Untyped,
+} from "./schema.js"
 export type {
   FieldSpec,
   FieldType,

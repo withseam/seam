@@ -1,5 +1,12 @@
 import { describe, expect, test } from "vitest"
-import { createSeam, defineManifest, expr, memoryStore, type StoreAdapter } from "../index.js"
+import {
+  createSeam,
+  defineManifest,
+  expr,
+  memoryStore,
+  resource,
+  type StoreAdapter,
+} from "../index.js"
 
 /** A store that keeps passwords privately and only answers "does it match?". */
 function withSecrets(checkable = true) {
@@ -26,7 +33,11 @@ function withSecrets(checkable = true) {
 
 const manifest = (password: string) =>
   defineManifest("s", (s) =>
-    s.entry("u", "db", "users", { id: expr.generated(), email: "a@example.test", password }),
+    s.entry("u", resource("db", "users"), {
+      id: expr.generated(),
+      email: "a@example.test",
+      password,
+    }),
   )
 
 describe("secret fields are written by setup, checked by the store, never observed", () => {
@@ -72,13 +83,13 @@ describe("secret fields are written by setup, checked by the store, never observ
     const { store } = withSecrets(false)
     const seam = createSeam({ stores: { db: store } })
     const noSecret = defineManifest("s", (s) =>
-      s.entry("u", "db", "users", { id: expr.generated(), email: "a@x.test" }),
+      s.entry("u", resource("db", "users"), { id: expr.generated(), email: "a@x.test" }),
     )
     await expect(seam.verify(noSecret)).rejects.toThrow(
       /declares secret fields, but the store cannot check them/,
     )
     const constraintOnly = defineManifest("s", (s) =>
-      s.absent("db", "users", { email: "a@x.test" }),
+      s.absent(resource("db", "users"), { email: "a@x.test" }),
     )
     await expect(seam.verify(constraintOnly)).rejects.toThrow(/cannot check them/)
   })
