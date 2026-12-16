@@ -8,7 +8,8 @@ The proposed stable version is `0.2.0` under `latest`. The former
 ## Build and review
 
 Run the **Beta package dry run** on the protected main commit, or run the
-same commands locally after installing workspace dependencies:
+same commands locally in a clean checkout after installing workspace
+dependencies:
 
 ```sh
 vp run pack:packages dist/beta --release
@@ -61,7 +62,7 @@ inspection; build the release artifact from the approved main commit.
    workflow and environment are an activation design for a later approval.
    Configure them before registering: npm validates the workflow filename,
    and a newly registered connection must complete its first successful
-   publish within the expiry documented by npm.
+   publish within two days.
 4. Use a GitHub-hosted runner, Node 24, and npm 11.15 or newer for staged
    publishing. Give only the future publishing job `id-token: write` and
    `contents: read`; require protected-environment approval. Stage-only

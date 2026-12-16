@@ -37,7 +37,13 @@ for (const { directory, manifest } of packages) {
   assert.equal(manifest.license, "MIT")
   assert.equal(manifest.version, packages[0].manifest.version, "Seam versions must match")
 }
-if (release) assert.match(packages[0].manifest.version, /^\d+\.\d+\.\d+-beta\.\d+$/)
+let sourceCommit
+if (release) {
+  assert.match(packages[0].manifest.version, /^\d+\.\d+\.\d+-beta\.\d+$/)
+  const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim()
+  assert.equal(git("status", "--porcelain"), "", "Build release artifacts from a clean commit")
+  sourceCommit = git("rev-parse", "HEAD")
+}
 const versions = new Map(packages.map(({ manifest }) => [manifest.name, manifest.version]))
 const staging = mkdtempSync(join(tmpdir(), "seam-package-build-"))
 const archives = []
@@ -141,6 +147,7 @@ try {
     console.log(archive.filename)
   }
   writeFileSync(join(output, "pack-index.json"), `${JSON.stringify(archives, null, 2)}\n`)
+  if (sourceCommit) writeFileSync(join(output, "source-commit.txt"), `${sourceCommit}\n`)
 } finally {
   rmSync(staging, { recursive: true, force: true })
 }

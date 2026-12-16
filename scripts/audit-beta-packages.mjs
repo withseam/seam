@@ -14,6 +14,10 @@ const root = fileURLToPath(new URL("../", import.meta.url))
 const archives = resolve(process.argv[2] ?? join(root, "dist/beta"))
 const readJson = (path) => JSON.parse(readFileSync(path, "utf8"))
 const index = readJson(join(archives, "pack-index.json"))
+const sourceCommit = readFileSync(join(archives, "source-commit.txt"), "utf8").trim()
+assert.match(sourceCommit, /^[a-f0-9]{40}$/)
+assert.equal(sourceCommit,
+  execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim())
 const packages = new Map()
 const placed = new Set()
 const sha256 = []
@@ -155,9 +159,6 @@ try {
     console.log(`${manifest.name}@${manifest.version}: ${artifact.size} bytes, install and dry-run passed`)
   }
   writeFileSync(join(archives, "SHA256SUMS"), `${sha256.join("\n")}\n`)
-  writeFileSync(join(archives, "source-commit.txt"),
-    execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }),
-  )
 } finally {
   server.close()
   rmSync(work, { recursive: true, force: true })
