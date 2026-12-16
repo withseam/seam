@@ -208,7 +208,7 @@ importers:
         specifier: ^3
         version: 3.26.6(@types/node@25.9.12)
       pg:
-        specifier: ^8
+        specifier: ^8.23.1
         version: 8.23.1
     devDependencies:
       '@withseam/core':
