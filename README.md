@@ -6,6 +6,8 @@ a real run against it, or use the same manifest to set up the starting
 state of the next test. A manifest can cover rows, emails, objects, and
 other state across stores.
 
+In a test with your application's actions and manifests:
+
 ```ts
 await signUpThroughTheApi()
 const before = await seam.assert(signedUp)

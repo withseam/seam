@@ -88,4 +88,10 @@ Drizzle's optional driver declarations while keeping checks on your test code.
 checks their TypeScript declarations, and executes the consumers with
 Node. For live adapter checks, set `SEAM_TEST_MYSQL_URL`,
 `SEAM_TEST_POSTGRES_URL`, `SEAM_TEST_REDIS_URL` and `SEAM_TEST_S3_URL` to
-disposable services. Set `SEAM_TEST_PLAYWRIGHT=1` to exercise Chromium.
+disposable services. The GCS, Firestore, Firebase Auth and Mailpit package
+checks use `SEAM_TEST_GCS_URL`, `SEAM_TEST_FIRESTORE_URL`,
+`SEAM_TEST_FIREBASE_AUTH_URL` and `SEAM_TEST_MAILPIT_URL` on loopback.
+Set `SEAM_TEST_PLAYWRIGHT=1` to exercise Chromium.
+
+For release candidates and the isolated registry audit, see
+[Preparing the first beta](releasing.md).

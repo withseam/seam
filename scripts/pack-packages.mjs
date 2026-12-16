@@ -120,6 +120,7 @@ try {
     writeFileSync(join(dest, "package.json"), `${JSON.stringify(packaged, null, 2)}\n`)
     copyFileSync(join(root, "LICENSE"), join(dest, "LICENSE"))
     const packageReadme = join(root, "packages", directory, "README.md")
+    if (release) assert.ok(existsSync(packageReadme), `Missing README for ${manifest.name}`)
     copyFileSync(
       existsSync(packageReadme) ? packageReadme : join(root, "README.md"),
       join(dest, "README.md"),
