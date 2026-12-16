@@ -21,6 +21,14 @@ function adapter(capabilities: ResourceCapabilities) {
 }
 
 describe("resource capabilities", () => {
+  test("a sparse partition declaration is refused", async () => {
+    const store = adapter({ setup: true, discover: { partition: new Array<string>(1) } })
+    const seam = createSeam({ stores: { db: store } })
+    const state = defineManifest("absent", (m) => m.absent(rows, {}))
+    await expect(seam.verify(state)).rejects.toThrow(/invalid resource capabilities/)
+    expect(store.discover).not.toHaveBeenCalled()
+  })
+
   test("a read-only resource is verified but cannot be written by setup", async () => {
     const store = adapter({ setup: false, discover: "all" })
     const seam = createSeam({ stores: { db: store } })

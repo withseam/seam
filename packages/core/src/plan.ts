@@ -140,8 +140,11 @@ export function bind(env: PlanEnvironment, manifest: Manifest): void {
         capability !== false &&
         (!Array.isArray(capability?.partition) ||
           capability.partition.length === 0 ||
-          !capability.partition.every(
-            (field) => spec.key.includes(field) && !spec.secrets?.includes(field),
+          !Array.from(capability.partition).every(
+            (field) =>
+              typeof field === "string" &&
+              spec.key.includes(field) &&
+              !spec.secrets?.includes(field),
           )))
     ) {
       throw new Error(`[seam] ${used.store}.${used.resource} has invalid resource capabilities`)
