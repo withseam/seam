@@ -29,6 +29,7 @@ function world(name = "events") {
   })
   // Setup "sends" a mail at the current time, as an SMTP server would stamp it.
   const store: StoreAdapter = {
+    target: async () => ({ kind: "memory" as const }),
     resources: db.resources,
     discover: (r, f) => db.discover(r, f),
     async materialize(resource, values) {

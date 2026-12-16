@@ -29,6 +29,7 @@ describe("a setup on another instance never interleaves with a verification (ADR
     let release!: () => void
     const gate = new Promise<void>((resolve) => (release = resolve))
     const store: StoreAdapter = {
+      target: async () => ({ kind: "memory" as const }),
       resources: db.resources,
       async discover(resource, filters) {
         if (resource === "mails") {

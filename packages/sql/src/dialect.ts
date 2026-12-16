@@ -4,7 +4,7 @@
  * knows which database it talks to.
  */
 
-import type { SeamValue } from "seam-core"
+import type { SeamValue, StoreTarget } from "seam-core"
 import type { SqlColumn, SqlTable } from "./schema.js"
 
 export type Row = Record<string, unknown>
@@ -21,7 +21,18 @@ export interface Dialect {
   fromDriver(raw: unknown, column: SqlColumn): SeamValue
   /** Reads the tables' columns and primary keys from the database. */
   introspect(tables: readonly string[]): Promise<SqlTable[]>
+  /** The server, and the database the server reports it is using (ADR 0017). */
+  target(): Promise<StoreTarget>
   close(): Promise<void>
+}
+
+/** The host and port of a connection URL, as configured; "" when it has none. */
+export function endpointOf(url: string): string {
+  try {
+    return new URL(url).host
+  } catch {
+    return ""
+  }
 }
 
 export function assertIdentifier(identifier: string): string {

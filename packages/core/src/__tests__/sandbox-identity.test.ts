@@ -47,6 +47,7 @@ describe("a sandbox owns its stores; sandboxes are identified by object", () => 
     const storeA = mails()
     const storeB = mails()
     const adapter = (db: ReturnType<typeof mails>): StoreAdapter => ({
+      target: async () => ({ kind: "memory" as const }),
       resources: db.resources,
       discover: (r, f) => db.discover(r, f),
       materialize: async (r, v) => db.insert(r, { sentAt: t("10:00:00"), ...v }),
@@ -80,6 +81,7 @@ describe("keys", () => {
   test("a resource type without key fields is refused before any write", async () => {
     const rows: Record<string, unknown>[] = []
     const store: StoreAdapter = {
+      target: async () => ({ kind: "memory" as const }),
       resources: { rows: { key: [] } },
       discover: async () => [],
       materialize: async (_r, v) => {

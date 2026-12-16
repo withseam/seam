@@ -4,7 +4,14 @@
  * API with ids observed in a snapshot, never guessed.
  */
 
-import { Instant, createSandbox, createSeam, type Seam, type Snapshot } from "seam-core"
+import {
+  Instant,
+  createSandbox,
+  createSeam,
+  testTargets,
+  type Seam,
+  type Snapshot,
+} from "seam-core"
 import { mailpitStore, type MailpitStore } from "seam-mailpit"
 import { sqlStore, type Dialect } from "seam-sql"
 import type { Filter, StoreAdapter } from "seam-core"
@@ -120,7 +127,12 @@ export async function openHarness(meter?: Meter): Promise<Harness> {
       })
       const db = counted(sqlStore({ dialect, tables }))
       const inner = createSeam({
-        sandbox: createSandbox({ name: "parking-example", stores: { db, mail: counted(mail) } }),
+        sandbox: createSandbox({
+          name: "parking-example",
+          stores: { db, mail: counted(mail) },
+          // A mailbox has no name, so the connection guard needs it named (ADR 0017).
+          targets: [testTargets, { system: "mailpit", endpoint: new URL(mailpitUrl!).host }],
+        }),
       })
       seam = meter
         ? {

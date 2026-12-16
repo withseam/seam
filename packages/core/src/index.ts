@@ -22,9 +22,23 @@ export type {
   Verdict,
 } from "./snapshot.js"
 export { defineManifest, type Manifest, type ManifestBuilder } from "./manifest.js"
-export type { FieldSpec, FieldType, Filter, Record_, ResourceSpec, StoreAdapter } from "./store.js"
+export type {
+  FieldSpec,
+  FieldType,
+  Filter,
+  Record_,
+  ResourceSpec,
+  StoreAdapter,
+  StoreTarget,
+} from "./store.js"
 export { memoryStore, type MemoryStore } from "./memory-store.js"
-export { createSandbox, type Sandbox, type SandboxOptions } from "./sandbox.js"
+export {
+  createSandbox,
+  testTargets,
+  type Sandbox,
+  type SandboxOptions,
+  type TargetPattern,
+} from "./sandbox.js"
 export { createSeam, type Seam, type SeamOptions } from "./seam.js"
 export { SetupError, type VerifyOptions, type VerifyResult } from "./engine.js"
 export type { Coverage, EntryCoverage, FieldCoverage, ScopeCoverage } from "./coverage.js"

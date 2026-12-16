@@ -50,8 +50,25 @@ export interface FieldSpec {
 /** A conjunction of equalities. An empty filter matches every resource. */
 export type Filter = Readonly<Record<string, SeamValue>>
 
+/**
+ * What an adapter is connected to (ADR 0017). `names` lists every namespace
+ * the adapter can read or write (a database, a project, buckets), asked from
+ * the server where it can tell; empty when the adapter cannot identify them.
+ */
+export type StoreTarget =
+  | { readonly kind: "memory" }
+  | {
+      readonly kind: "external"
+      readonly system: string
+      /** Where the client is configured to connect; never resolved. */
+      readonly endpoint: string
+      readonly names: readonly string[]
+    }
+
 export interface StoreAdapter {
   readonly resources: Readonly<Record<string, ResourceSpec>>
+  /** What the adapter is connected to, for the sandbox's connection guard. */
+  target(): Promise<StoreTarget>
   /** Writes a resource and returns it as stored, generated fields included. */
   materialize(resource: string, values: Record_): Promise<Record_>
   /**

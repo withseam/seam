@@ -76,6 +76,7 @@ describe("a fixture is exactly what setup constructed, read back (ADR 0010 §3)"
     // Writing a log row "triggers" a change of the first row to the other
     // member of the same rule.
     const store: StoreAdapter = {
+      target: async () => ({ kind: "memory" as const }),
       resources: db.resources,
       discover: (r, f) => db.discover(r, f),
       async materialize(resource, values) {
@@ -125,6 +126,7 @@ describe("event provenance belongs to the sandbox (ADR 0010 §4)", () => {
       mails: { key: ["id"], generated: ["id", "sentAt"], kind: "event", occurredAt: "sentAt" },
     })
     const store: StoreAdapter = {
+      target: async () => ({ kind: "memory" as const }),
       resources: db.resources,
       discover: (r, f) => db.discover(r, f),
       materialize: async (r, v) =>
@@ -148,6 +150,7 @@ describe("event provenance belongs to the sandbox (ADR 0010 §4)", () => {
   test("an event write whose result cannot be recorded taints the type", async () => {
     const { db } = stores()
     const broken: StoreAdapter = {
+      target: async () => ({ kind: "memory" as const }),
       resources: db.resources,
       discover: (r, f) => db.discover(r, f),
       // Sends the mail, then returns a record without its key.
@@ -167,6 +170,7 @@ describe("event provenance belongs to the sandbox (ADR 0010 §4)", () => {
 describe("locations are canonical (ADR 0010 §5)", () => {
   /** A store whose discovery returns exactly the given records. */
   const fixed = (records: Record_[], key = ["id"]): StoreAdapter => ({
+    target: async () => ({ kind: "memory" as const }),
     resources: { rows: { key } },
     discover: async () => records,
     materialize: async (_r, v) => v,

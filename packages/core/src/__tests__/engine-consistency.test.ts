@@ -35,6 +35,7 @@ describe("setup satisfies its own contract", () => {
   test("a store that keeps a different value than declared fails setup", async () => {
     const db = memoryStore(resources)
     const lossy: StoreAdapter = {
+      target: async () => ({ kind: "memory" as const }),
       resources: db.resources,
       discover: (resource, filters) => db.discover(resource, filters),
       async materialize(resource, values) {
@@ -87,6 +88,7 @@ describe("setup satisfies its own contract", () => {
       })
       // A store that keeps seconds, as MySQL DATETIME(0) does.
       const seconds: StoreAdapter = {
+        target: async () => ({ kind: "memory" as const }),
         resources: db.resources,
         discover: (resource, filters) => db.discover(resource, filters),
         async materialize(resource, values) {

@@ -7,7 +7,7 @@
 import { cryptoRandom, systemClock, type Clock, type Random } from "./context.js"
 import { setup, verify, type VerifyOptions, type VerifyResult } from "./engine.js"
 import type { Manifest } from "./manifest.js"
-import { createSandbox, ledgerOf, type Sandbox } from "./sandbox.js"
+import { createSandbox, guard, ledgerOf, type Sandbox, type TargetPattern } from "./sandbox.js"
 import type { Snapshot } from "./snapshot.js"
 import type { StoreAdapter } from "./store.js"
 
@@ -19,10 +19,13 @@ export type SeamOptions = (
        */
       readonly sandbox: Sandbox
       readonly stores?: never
+      readonly targets?: never
     }
   | {
       /** Shorthand for a private sandbox with these stores. */
       readonly stores: Readonly<Record<string, StoreAdapter>>
+      /** The private sandbox's allowed targets (`SandboxOptions.targets`). */
+      readonly targets?: readonly TargetPattern[]
       readonly sandbox?: never
     }
 ) & {
@@ -39,7 +42,8 @@ export interface Seam {
 }
 
 export function createSeam(options: SeamOptions): Seam {
-  const sandbox = options.sandbox ?? createSandbox({ stores: options.stores! })
+  const sandbox =
+    options.sandbox ?? createSandbox({ stores: options.stores!, targets: options.targets })
   const ledger = ledgerOf(sandbox)
   const env = Object.freeze({
     sandbox: sandbox.name,
@@ -52,7 +56,8 @@ export function createSeam(options: SeamOptions): Seam {
   // Runs on one sandbox never overlap, across every instance that shares it
   // (ADR 0010 §4). Use separate sandboxes to run in parallel.
   const serial = <T>(run: () => Promise<T>): Promise<T> => {
-    const next = ledger.queue.then(run, run)
+    const guarded = () => guard(sandbox).then(run)
+    const next = ledger.queue.then(guarded, guarded)
     ledger.queue = next.catch(() => undefined)
     return next
   }

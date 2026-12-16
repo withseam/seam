@@ -9,7 +9,14 @@
  */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest"
-import { Instant, createSandbox, createSeam, type Seam, type Snapshot } from "seam-core"
+import {
+  Instant,
+  createSandbox,
+  createSeam,
+  testTargets,
+  type Seam,
+  type Snapshot,
+} from "seam-core"
 import { mailpitStore, type MailpitStore } from "seam-mailpit"
 import { sqlStore, type Dialect } from "seam-sql"
 import { postgresDialect } from "seam-sql/postgres"
@@ -48,7 +55,14 @@ describe.skipIf(!databaseUrl || !mailpitUrl)("sign-up flow, stitched by state co
     await dialect.query("DELETE FROM signup_users", [])
     await mail.clear()
     const db = sqlStore({ dialect, tables: await dialect.introspect(["signup_users"]) })
-    seam = createSeam({ sandbox: createSandbox({ name: "signup-example", stores: { db, mail } }) })
+    seam = createSeam({
+      sandbox: createSandbox({
+        name: "signup-example",
+        stores: { db, mail },
+        // A mailbox has no name, so the connection guard needs it named (ADR 0017).
+        targets: [testTargets, { system: "mailpit", endpoint: new URL(mailpitUrl!).host }],
+      }),
+    })
   })
 
   /** Scenario 1: sign up through the real API, then verify the contract. */

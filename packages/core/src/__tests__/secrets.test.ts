@@ -6,6 +6,7 @@ function withSecrets(checkable = true) {
   const db = memoryStore({ users: { key: ["id"], generated: ["id"], secrets: ["password"] } })
   const passwords = new Map<unknown, unknown>()
   const store: StoreAdapter = {
+    target: async () => ({ kind: "memory" as const }),
     resources: db.resources,
     discover: (r, f) => db.discover(r, f),
     async materialize(resource, { password, ...values }) {

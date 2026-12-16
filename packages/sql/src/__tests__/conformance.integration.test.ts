@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, test } from "vitest"
+import { afterAll, beforeAll, describe, expect, test } from "vitest"
 import type { Record_, SeamValue, StoreAdapter } from "seam-core"
 import { KIT_RESOURCES, conformanceSuite, type ConformanceHarness } from "seam-core/testkit"
 import type { Dialect } from "../dialect.js"
@@ -73,5 +73,14 @@ for (const database of databases) {
       await dialect?.close()
     })
     conformanceSuite(database.name, harness, { describe, test }, { cases: 25, timeout: 120_000 })
+    test("the target names the database the server reports (ADR 0017)", async () => {
+      const target = await connected().store.target()
+      expect(target).toEqual({
+        kind: "external",
+        system: database.name === "mysql" ? "mysql" : "postgresql",
+        endpoint: new URL(database.url!).host,
+        names: [new URL(database.url!).pathname.slice(1)],
+      })
+    })
   })
 }

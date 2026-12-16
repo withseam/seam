@@ -59,6 +59,7 @@ export function memoryStore(resources: Record<string, ResourceSpec>): MemoryStor
 
   return {
     resources,
+    target: async () => ({ kind: "memory" }),
     insert,
     async materialize(resource, values) {
       return insert(resource, values)

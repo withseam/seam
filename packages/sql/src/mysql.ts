@@ -6,7 +6,7 @@
 
 import mysql from "mysql2/promise"
 import { Instant, type SeamValue } from "seam-core"
-import { assertIdentifier, type Dialect, type Row } from "./dialect.js"
+import { assertIdentifier, endpointOf, type Dialect, type Row } from "./dialect.js"
 import { fractionalPrecision, type SqlColumn, type SqlTable } from "./schema.js"
 import { fromDriverValue, toDriverValue } from "./values.js"
 
@@ -86,6 +86,15 @@ export function mysqlDialect(options: MysqlOptions): Dialect {
 
   return {
     name: "mysql",
+    async target() {
+      const [{ name }] = (await query("SELECT DATABASE() AS name", [])) as [{ name: string | null }]
+      return {
+        kind: "external",
+        system: "mysql",
+        endpoint: endpointOf(options.uri),
+        names: name === null ? [] : [name],
+      }
+    },
     quote,
     placeholder: () => "?",
     query,

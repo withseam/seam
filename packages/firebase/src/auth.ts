@@ -19,7 +19,11 @@ export interface FirebaseAuthOptions {
   readonly projectId: string
   /** The emulator accepts "owner". */
   readonly token?: string
-  /** Any key works with the emulator. */
+  /**
+   * Any key works with the emulator. On the real service the key, not
+   * `projectId`, decides which project a password check reaches: use a key of
+   * `projectId`'s project (the connection guard sees only `projectId`).
+   */
   readonly apiKey?: string
   /**
    * The most users one query is trusted to return (default 500). The
@@ -59,7 +63,24 @@ interface UserInfo {
   readonly createdAt: string
 }
 
+/** The host and port of a URL, as configured; "" when it has none. */
+function endpointOf(url: string): string {
+  try {
+    return new URL(url).host
+  } catch {
+    return ""
+  }
+}
+
+/** A project id goes into request paths and the guard's names, so it must be a plain id. */
+function checkId(value: string, what: string): string {
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(value))
+    throw new Error(`[seam-firebase] ${what} "${value}" is not a valid id`)
+  return value
+}
+
 export function firebaseAuthStore(options: FirebaseAuthOptions): FirebaseAuthStore {
+  checkId(options.projectId, "projectId")
   const base = `${options.url.replace(/\/$/, "")}/identitytoolkit.googleapis.com/v1`
   const project = `${base}/projects/${options.projectId}`
   const headers = {
@@ -117,6 +138,12 @@ export function firebaseAuthStore(options: FirebaseAuthOptions): FirebaseAuthSto
 
   return {
     resources: { users: USERS },
+    target: async () => ({
+      kind: "external",
+      system: "firebase-auth",
+      endpoint: endpointOf(options.url),
+      names: [`projects/${options.projectId}`],
+    }),
     async materialize(resource, values) {
       check(resource)
       const { localId } = await post<{ localId: string }>(`${project}/accounts`, {

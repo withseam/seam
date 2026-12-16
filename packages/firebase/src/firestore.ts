@@ -50,6 +50,15 @@ interface Document {
   readonly fields?: Record<string, Value>
 }
 
+/** The host and port of a URL, as configured; "" when it has none. */
+function endpointOf(url: string): string {
+  try {
+    return new URL(url).host
+  } catch {
+    return ""
+  }
+}
+
 export function toFirestore(value: SeamValue, path: string): Value {
   switch (valueKind(value)) {
     case "null":
@@ -118,9 +127,16 @@ export function fromFirestore(value: Value, path: string): SeamValue {
 
 const DOCUMENT: ResourceSpec = { key: ["id"], generated: ["id"] }
 
+/** Project and database ids go into request paths and the guard's names, so they must be plain ids. */
+function checkId(value: string, what: string): string {
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(value) && value !== "(default)")
+    throw new Error(`[seam-firebase] ${what} "${value}" is not a valid id`)
+  return value
+}
+
 export function firestoreStore(options: FirestoreOptions): FirestoreStore {
   const base = options.url.replace(/\/$/, "")
-  const root = `projects/${options.projectId}/databases/${options.database ?? "(default)"}`
+  const root = `projects/${checkId(options.projectId, "projectId")}/databases/${checkId(options.database ?? "(default)", "database")}`
   const headers = {
     "content-type": "application/json",
     authorization: `Bearer ${options.token ?? "owner"}`,
@@ -159,6 +175,12 @@ export function firestoreStore(options: FirestoreOptions): FirestoreStore {
 
   return {
     resources: Object.fromEntries(options.collections.map((c) => [c, DOCUMENT])),
+    target: async () => ({
+      kind: "external",
+      system: "firestore",
+      endpoint: endpointOf(options.url),
+      names: [root],
+    }),
     async materialize(resource, values) {
       const { id, ...data } = values
       if (id !== undefined && typeof id !== "string")

@@ -49,6 +49,7 @@ export interface ConformanceOptions {
 function forwarded(store: StoreAdapter): StoreAdapter {
   return {
     resources: store.resources,
+    target: () => store.target(),
     materialize: (resource, values) => store.materialize(resource, values),
     discover: (resource, filters) => store.discover(resource, filters),
     ...(store.checkSecret && {

@@ -31,7 +31,7 @@ The packages are not published yet.
 ## Getting started
 
 ```ts
-import { createSeam, defineManifest, expr, rule } from "seam-core"
+import { createSeam, defineManifest, expr, rule, testTargets } from "seam-core"
 import { sqlStore } from "seam-sql"
 import { postgresDialect } from "seam-sql/postgres"
 import { mailpitStore } from "seam-mailpit"
@@ -43,6 +43,9 @@ const seam = createSeam({
     db: sqlStore({ dialect, tables: await dialect.introspect(["users"]) }),
     mail: mailpitStore({ url: "http://127.0.0.1:8025" }),
   },
+  // The connection guard allows databases named as test ones (seam_test) by default.
+  // A mailbox has no name, so it is allowed explicitly (ADR 0017).
+  targets: [testTargets, { system: "mailpit", endpoint: "127.0.0.1:8025" }],
 })
 
 // The state contract at a seam, declared once as a manifest.
