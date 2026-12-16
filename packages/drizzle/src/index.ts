@@ -6,7 +6,12 @@
 
 import { getTableColumns, getTableName, is, type Column, type Table } from "drizzle-orm"
 import { MySqlTable, getTableConfig as mysqlConfig } from "drizzle-orm/mysql-core"
-import { PgTable, getTableConfig as pgConfig } from "drizzle-orm/pg-core"
+import {
+  PgEnumColumn,
+  PgEnumObjectColumn,
+  PgTable,
+  getTableConfig as pgConfig,
+} from "drizzle-orm/pg-core"
 import { fractionalPrecision, type SqlColumn, type SqlTable } from "seam-sql"
 
 type Engine = "mysql" | "postgres"
@@ -78,7 +83,9 @@ function digits(sqlType: string, fallback: number): number {
 
 function column(c: Column, engine: Engine): SqlColumn {
   const sqlType = c.getSQLType()
-  const type = fieldType(sqlType, engine)
+  // A pgEnum column's SQL type is the enum's own name; its values are strings.
+  const type =
+    is(c, PgEnumColumn) || is(c, PgEnumObjectColumn) ? "string" : fieldType(sqlType, engine)
   const meta = c as Column & {
     autoIncrement?: boolean
     generatedIdentity?: unknown
