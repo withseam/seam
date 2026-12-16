@@ -43,6 +43,40 @@ describe("GCS reads", () => {
     await expect(seam.verify(manifest)).rejects.toThrow(/incomplete listing/)
   })
 
+  test("metadata changed during a media response without a metageneration header is refused", async () => {
+    const requests: URL[] = []
+    vi.stubGlobal("fetch", async (url: string) => {
+      const request = new URL(url)
+      requests.push(request)
+      if (request.searchParams.get("alt") === "media") {
+        return new Response(Uint8Array.of(1, 2), { headers: { "x-goog-generation": "7" } })
+      }
+      if (request.pathname.endsWith("/o/o")) {
+        return Response.json({ ...object, metageneration: "2", metadata: { state: "new" } })
+      }
+      return Response.json({
+        kind: "storage#objects",
+        items: [{ ...object, metadata: { state: "old" } }],
+      })
+    })
+    const gcs = gcsStore({ url: "http://gcs.invalid", buckets: [object.bucket] })
+    const seam = createSeam({ stores: { gcs } })
+    const manifest = defineManifest("object with old metadata", (m) =>
+      m.entry("object", resource("gcs", "objects"), {
+        bucket: object.bucket,
+        name: object.name,
+        content: new Bytes([1, 2]),
+        metadata: { state: "old" },
+      }),
+    )
+    await expect(seam.verify(manifest)).rejects.toThrow(/object revision changed/)
+    expect(
+      requests.map(
+        ({ pathname, searchParams }) => searchParams.get("alt") ?? pathname.split("/").at(-1),
+      ),
+    ).toEqual(["o", "media", "o"])
+  })
+
   test.each([
     ["deleted", 404],
     ["overwritten with a retained old revision", 412],

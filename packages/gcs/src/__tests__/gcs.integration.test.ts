@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from "vitest"
+import { beforeEach, describe, expect, test, vi } from "vitest"
 import {
   Bytes,
   createSeam,
@@ -106,6 +106,39 @@ describe.skipIf(!url)("GCS adapter", () => {
     await expect(seam.setup(uploaded)).rejects.toThrow(/HTTP 412/)
     expect(await (await api(`${path}?alt=media`)).text()).toBe("existing")
     expect((await (await api(path)).json()).contentType).toBe("text/plain")
+  })
+
+  test("cannot combine listed metadata with replacement bytes during discovery", async () => {
+    const name = "avatars/alice.png"
+    const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0xfe])
+    await seam.setup(uploaded)
+    const impossible = defineManifest("replacement with old metadata", (m) =>
+      m.entry("object", objects, {
+        bucket,
+        name,
+        content: new Bytes(bytes),
+        metadata: { owner: "alice" },
+      }),
+    )
+    const directFetch = globalThis.fetch
+    let replaced = false
+    vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+      if (!replaced && new URL(input).searchParams.get("alt") === "media") {
+        replaced = true
+        const response = await directFetch(
+          `${url}/upload/storage/v1/b/${bucket}/o?uploadType=media&name=${encodeURIComponent(name)}`,
+          { method: "POST", headers: { "content-type": "image/png" }, body: bytes },
+        )
+        expect(response.ok).toBe(true)
+      }
+      return directFetch(input, init)
+    })
+    try {
+      await expect(seam.verify(impossible)).rejects.toThrow(/object revision changed|HTTP 412/)
+      expect(replaced).toBe(true)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   test("one different byte, a changed content type or an extra object fails", async () => {

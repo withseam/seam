@@ -127,11 +127,37 @@ export function gcsStore(options: GcsOptions): StoreAdapter {
       ifGenerationMatch: object.generation,
       ifMetagenerationMatch: object.metageneration,
     })
-    const response = await call(`${objectPath(object.bucket, object.name)}?${params}`)
+    const path = objectPath(object.bucket, object.name)
+    const response = await call(`${path}?${params}`, { cache: "no-store" })
     const content = new Uint8Array(await response.arrayBuffer())
     const size = BigInt(object.size)
     if (response.status !== 200 || BigInt(content.byteLength) !== size) {
       throw new Error("[@withseam/gcs] incomplete content in an object download")
+    }
+    const generation = response.headers.get("x-goog-generation")
+    const metageneration = response.headers.get("x-goog-metageneration")
+    const changed = "[@withseam/gcs] object revision changed during download"
+    if (
+      (generation !== null && generation !== object.generation) ||
+      (metageneration !== null && metageneration !== object.metageneration)
+    ) {
+      throw new Error(changed)
+    }
+    // Some endpoints omit revision headers or ignore media preconditions.
+    // Re-read live metadata when a header is missing. GCS does not reuse live
+    // generations or metagenerations, so a change during the read is visible.
+    if (generation === null || metageneration === null) {
+      const live = objectMetadata(
+        await (await call(path, { cache: "no-store" })).json(),
+        object.bucket,
+      )
+      if (
+        live.name !== object.name ||
+        live.generation !== object.generation ||
+        live.metageneration !== object.metageneration
+      ) {
+        throw new Error(changed)
+      }
     }
     return Object.freeze({
       bucket: object.bucket,

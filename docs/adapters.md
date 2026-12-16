@@ -275,8 +275,9 @@ capability, connection guard, and runnable example.
 generation precondition. Setup refuses a live object at the same key.
 Discovery validates list pages, uses [preconditions](https://docs.cloud.google.com/storage/docs/request-preconditions)
 to match the live object's generation and metageneration against the listed
-values, and checks the downloaded byte count. A failed or incomplete read
-cannot establish absence or completeness.
+values, and checks the downloaded byte count. It checks the revision headers
+on the media response and reads live metadata again when either header is
+missing. A failed or incomplete read cannot establish absence or completeness.
 
 [`@withseam/s3`](../packages/s3/README.md) uses bucket-scoped discovery and content
 readback. It runs the same resource suite with a pinned RustFS server. It
