@@ -174,6 +174,9 @@ Firebase Auth refuses a listing that reaches `listingCap`. Configure an
 integer from 1 to 500 (the default). The service may report only the capped
 count, so that count cannot establish that every user was read.
 
-Firestore's direct read by id answers 404 both for a missing document and for
-a missing database; seam-firebase lists the collection once before trusting a
-404, so a misnamed `database` fails instead of reading as absent.
+Firestore accepts collection paths such as `projects/team/tasks`, where
+collection and document IDs alternate. Invalid paths and document IDs are
+refused before the adapter sends a request. Firestore's direct read by id
+answers 404 both for a missing document and for a missing database;
+seam-firebase lists the collection once before trusting a 404, so a misnamed
+`database` fails instead of reading as absent.

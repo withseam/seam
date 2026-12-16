@@ -134,9 +134,43 @@ function checkId(value: string, what: string): string {
   return value
 }
 
+function validPathSegment(segment: string, allowImportedId = false): boolean {
+  // Datastore imports can expose reserved-form document ids such as __id123__.
+  return (
+    segment !== "" &&
+    segment !== "." &&
+    segment !== ".." &&
+    !segment.includes("/") &&
+    Buffer.byteLength(segment, "utf8") <= 1_500 &&
+    (!/^__.*__$/s.test(segment) || (allowImportedId && /^__id[0-9]+__$/.test(segment)))
+  )
+}
+
+function collectionPath(resource: string): string {
+  const segments = resource.split("/")
+  // Collection and document ids alternate. Never let fetch normalize dot segments.
+  if (
+    segments.length % 2 === 0 ||
+    segments.some((segment, index) => !validPathSegment(segment, index % 2 === 1))
+  ) {
+    throw new Error(`[seam-firebase] invalid collection path "${resource}"`)
+  }
+  return segments.map(encodeURIComponent).join("/")
+}
+
+function documentId(id: string, allowImportedId = false): string {
+  if (!validPathSegment(id, allowImportedId)) {
+    throw new Error(`[seam-firebase] invalid document id "${id}"`)
+  }
+  return encodeURIComponent(id)
+}
+
 export function firestoreStore(options: FirestoreOptions): FirestoreStore {
   const base = options.url.replace(/\/$/, "")
   const root = `projects/${checkId(options.projectId, "projectId")}/databases/${checkId(options.database ?? "(default)", "database")}`
+  const collections = new Map(
+    options.collections.map((resource) => [resource, collectionPath(resource)]),
+  )
   const headers = {
     "content-type": "application/json",
     authorization: `Bearer ${options.token ?? "owner"}`,
@@ -148,12 +182,13 @@ export function firestoreStore(options: FirestoreOptions): FirestoreStore {
     return (await response.json()) as T
   }
   const collection = (resource: string) => {
-    if (!options.collections.includes(resource)) {
+    const path = collections.get(resource)
+    if (path === undefined) {
       throw new Error(
-        `[seam-firebase] unknown collection "${resource}" (configured: ${options.collections.join(", ")})`,
+        `[seam-firebase] unknown collection "${resource}" (configured: ${[...collections.keys()].join(", ")})`,
       )
     }
-    return `/v1/${root}/documents/${resource.split("/").map(encodeURIComponent).join("/")}`
+    return `/v1/${root}/documents/${path}`
   }
   const read = (resource: string, document: Document): Record_ => {
     const id = document.name.slice(document.name.lastIndexOf("/") + 1)
@@ -174,7 +209,7 @@ export function firestoreStore(options: FirestoreOptions): FirestoreStore {
   }
 
   return {
-    resources: Object.fromEntries(options.collections.map((c) => [c, DOCUMENT])),
+    resources: Object.fromEntries([...collections.keys()].map((c) => [c, DOCUMENT])),
     target: async () => ({
       kind: "external",
       system: "firestore",
@@ -188,7 +223,7 @@ export function firestoreStore(options: FirestoreOptions): FirestoreStore {
       const fields = Object.fromEntries(
         Object.entries(data).map(([k, v]) => [k, toFirestore(v, `${resource}.${k}`)]),
       )
-      const query = id === undefined ? "" : `?documentId=${encodeURIComponent(id)}`
+      const query = id === undefined ? "" : `?documentId=${documentId(id)}`
       const document = await call<Document>(`${collection(resource)}${query}`, {
         method: "POST",
         body: JSON.stringify({ fields }),
@@ -197,11 +232,13 @@ export function firestoreStore(options: FirestoreOptions): FirestoreStore {
     },
     async discover(resource, filters: readonly Filter[]) {
       // A known id is a direct read; anything else lists the collection.
-      const ids = filters.map((f) => (typeof f.id === "string" ? f.id : undefined))
+      const ids = filters.map((f) =>
+        typeof f.id === "string" ? documentId(f.id, true) : undefined,
+      )
       if (filters.length > 0 && ids.every((id) => id !== undefined)) {
         const found: Record_[] = []
         for (const id of new Set(ids as string[])) {
-          const response = await fetch(`${base}${collection(resource)}/${encodeURIComponent(id)}`, {
+          const response = await fetch(`${base}${collection(resource)}/${id}`, {
             headers,
           })
           if (response.status === 404) {
