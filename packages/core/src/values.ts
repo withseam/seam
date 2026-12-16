@@ -322,7 +322,7 @@ export function toSeamValue(input: unknown, path = "value"): SeamValue {
   if (!isPlainObject(object)) {
     const name = (object as { constructor?: { name?: string } }).constructor?.name ?? "object"
     throw new Error(
-      `[seam] ${path}: a ${name} instance is not a value. Expressions inside a structure need seam.object() or seam.array().`,
+      `[seam] ${path}: a ${name} instance is not a value. Expressions inside a structure need expr.object() or expr.array().`,
     )
   }
   // Object.fromEntries defines own properties, so a "__proto__" key stays data

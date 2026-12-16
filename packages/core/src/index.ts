@@ -1,7 +1,17 @@
 // The public API of @withseam/core. Internals (the assignment solver, raw rule
 // factories, expression helpers) are not exported.
 
-export * from "./values.js"
+export {
+  Bytes,
+  Decimal,
+  Instant,
+  LocalDate,
+  LocalDateTime,
+  type RoundingMode,
+  type SeamObject,
+  type SeamScalar,
+  type SeamValue,
+} from "./values.js"
 export {
   cryptoRandom,
   fixedClock,
@@ -13,7 +23,7 @@ export {
 } from "./context.js"
 export type { Rule, RuleContext, RuleVerdict, TimePrecision, ValueType } from "./rules.js"
 export { expr, type Expr, type MemberValue } from "./expr.js"
-export type { Failure, FailureKind } from "./failure.js"
+export { VerificationError, type Failure, type FailureKind } from "./failure.js"
 export type {
   EntryObservation,
   FieldObservation,

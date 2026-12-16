@@ -8,7 +8,8 @@
 
 import fc from "fast-check"
 import { afterAll, beforeAll, describe, expect, test } from "vitest"
-import { Bytes, Decimal, Instant, valueEquals, type StoreRecord, type SeamValue } from "@withseam/core"
+import { Bytes, Decimal, Instant, type StoreRecord, type SeamValue } from "@withseam/core"
+import { valueEquals } from "@withseam/core/adapter"
 import type { Dialect } from "../dialect.js"
 import { sqlStore, type SqlStore } from "../store.js"
 import { databases, required } from "./dialects.js"

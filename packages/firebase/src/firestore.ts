@@ -9,14 +9,13 @@
 import {
   Bytes,
   Instant,
-  formatValue,
-  valueKind,
   type Filter,
   type StoreRecord,
   type ResourceSpec,
   type SeamValue,
   type StoreAdapter,
 } from "@withseam/core"
+import { valueKind } from "@withseam/core/adapter"
 
 export interface FirestoreOptions {
   /** e.g. http://127.0.0.1:8080 for the emulator, https://firestore.googleapis.com otherwise. */
@@ -27,11 +26,6 @@ export interface FirestoreOptions {
   readonly collections: readonly string[]
   /** A bearer token; the emulator accepts "owner", which bypasses security rules. */
   readonly token?: string
-}
-
-export interface FirestoreStore extends StoreAdapter {
-  /** Deletes every document (emulator only). */
-  clear(): Promise<void>
 }
 
 type Value =
@@ -60,7 +54,8 @@ function endpointOf(url: string): string {
 }
 
 export function toFirestore(value: SeamValue, path: string): Value {
-  switch (valueKind(value)) {
+  const kind = valueKind(value)
+  switch (kind) {
     case "null":
       return { nullValue: null }
     case "boolean":
@@ -93,9 +88,7 @@ export function toFirestore(value: SeamValue, path: string): Value {
         },
       }
     default:
-      throw new Error(
-        `[@withseam/firebase] ${path}: Firestore has no type for ${formatValue(value)}`,
-      )
+      throw new Error(`[@withseam/firebase] ${path}: Firestore has no type for ${kind}`)
   }
 }
 
@@ -215,7 +208,7 @@ function documentId(id: string, allowImportedId = false): string {
   return encodeURIComponent(id)
 }
 
-export function firestoreStore(options: FirestoreOptions): FirestoreStore {
+export function firestoreStore(options: FirestoreOptions): StoreAdapter {
   const base = options.url.replace(/\/$/, "")
   const root = `projects/${checkId(options.projectId, "projectId")}/databases/${checkId(options.database ?? "(default)", "database")}`
   const collections = new Map(
@@ -369,9 +362,6 @@ export function firestoreStore(options: FirestoreOptions): FirestoreStore {
         }
       } while (pageToken)
       return records
-    },
-    async clear() {
-      await fetch(`${base}/emulator/v1/${root}/documents`, { method: "DELETE" })
     },
   }
 }

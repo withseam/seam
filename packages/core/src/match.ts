@@ -10,27 +10,33 @@ import { evaluateMembership, type RuleContext } from "./rules.js"
 import type { Filter, StoreRecord, ResourceSpec } from "./store.js"
 import { formatValue, valueEquals, valueKind, type SeamObject, type SeamValue } from "./values.js"
 
+interface Mismatch {
+  readonly path: string
+  readonly message: string
+}
+
 /** Why `actual` does not satisfy `expr`; empty when it does. */
-export function mismatches(
+function mismatches(
   expr: Expr,
   actual: SeamValue | undefined,
   path: string,
   ctx: RuleContext,
-): string[] {
-  if (actual === undefined) return [`${path}: missing`]
+): Mismatch[] {
+  const problem = (reason: string): Mismatch[] => [{ path, message: `${path}: ${reason}` }]
+  if (actual === undefined) return problem("missing")
   if (expr instanceof GeneratedExpr) return []
   if (expr instanceof Literal) {
     return valueEquals(expr.value, actual)
       ? []
-      : [`${path}: expected ${formatValue(expr.value)}, got ${formatValue(actual)}`]
+      : problem(`expected ${formatValue(expr.value)}, got ${formatValue(actual)}`)
   }
   if (expr instanceof RuleExpr) {
     const verdict = evaluateMembership(expr.rule, actual, ctx)
-    return verdict.ok ? [] : [`${path}: ${verdict.reason}`]
+    return verdict.ok ? [] : problem(verdict.reason)
   }
   if (expr instanceof ObjectExpr) {
     if (valueKind(actual) !== "object")
-      return [`${path}: expected an object, got ${formatValue(actual)}`]
+      return problem(`expected an object, got ${formatValue(actual)}`)
     const object = actual as SeamObject
     const keys = new Set([...Object.keys(expr.fields), ...Object.keys(object)])
     return [...keys].flatMap((key) =>
@@ -41,17 +47,17 @@ export function mismatches(
             `${path}.${key}`,
             ctx,
           )
-        : [`${path}.${key}: unexpected`],
+        : [{ path, message: `${path}.${key}: unexpected` }],
     )
   }
   if (expr instanceof ArrayExpr) {
-    if (!Array.isArray(actual)) return [`${path}: expected an array, got ${formatValue(actual)}`]
+    if (!Array.isArray(actual)) return problem(`expected an array, got ${formatValue(actual)}`)
     const list = actual as readonly SeamValue[]
     if (list.length !== expr.items.length)
-      return [`${path}: expected ${expr.items.length} items, got ${list.length}`]
+      return problem(`expected ${expr.items.length} items, got ${list.length}`)
     return expr.items.flatMap((item, i) => mismatches(item, list[i], `${path}[${i}]`, ctx))
   }
-  return [`${path}: unresolved expression`]
+  return problem("unresolved expression")
 }
 
 /** Mismatches of a record against resolved fields. Secret fields are checked by the store, not here. */
@@ -61,7 +67,7 @@ export function satisfies(
   record: StoreRecord,
   path: string,
   context: (field: string) => RuleContext,
-): string[] {
+): Mismatch[] {
   return [...fields]
     .filter(([field]) => !spec.secrets?.includes(field))
     .flatMap(([field, expr]) =>

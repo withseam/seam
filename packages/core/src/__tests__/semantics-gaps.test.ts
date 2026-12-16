@@ -17,11 +17,10 @@ import {
   memoryStore,
   rule,
   seededRandom,
-  toSeamValue,
-  valueEquals,
   resource,
   type ManifestBuilder,
 } from "../index.js"
+import { toSeamValue, valueEquals } from "../adapter.js"
 
 const clock = fixedClock(Instant.parse("2026-06-01T10:00:00Z"))
 

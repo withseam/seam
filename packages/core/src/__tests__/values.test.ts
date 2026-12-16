@@ -1,14 +1,6 @@
 import { describe, expect, test } from "vitest"
-import {
-  Bytes,
-  Decimal,
-  Instant,
-  LocalDate,
-  LocalDateTime,
-  toSeamValue,
-  valueEquals,
-  type SeamValue,
-} from "../index.js"
+import { Bytes, Decimal, Instant, LocalDate, LocalDateTime, type SeamValue } from "../index.js"
+import { toSeamValue, valueEquals } from "../adapter.js"
 
 describe("values are lossless (ADR 0002)", () => {
   test("different bytes are never equal, even when both decode as replacement text (#25)", () => {

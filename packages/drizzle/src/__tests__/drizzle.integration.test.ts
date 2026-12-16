@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, describe, expect, test } from "vitest"
 import * as my from "drizzle-orm/mysql-core"
 import * as pg from "drizzle-orm/pg-core"
-import { createSeam, defineManifest, defineStore, expr } from "@withseam/core"
-import { sqlStore, type Dialect, type SqlTable } from "@withseam/sql"
+import { createSeam, defineManifest, expr } from "@withseam/core"
+import { type Dialect, type SqlTable } from "@withseam/sql"
 import { databases, required } from "../../../sql/src/__tests__/dialects.js"
-import { drizzleSchema, drizzleTables } from "../index.js"
+import { defineDrizzleStore } from "../index.js"
+import { drizzleTables } from "../table-metadata.js"
 
 const bytea = pg.customType<{ data: Buffer }>({ dataType: () => "bytea" })
 
@@ -137,17 +138,15 @@ for (const database of databases) {
           } finally {
             await dialect.query("DROP SCHEMA seam_shadow_test CASCADE", [])
           }
-          const seam = createSeam({
-            stores: { db: sqlStore({ dialect, tables: drizzleTables([labels]) }) },
-          })
-          const db = defineStore("db", drizzleSchema({ labels }))
+          const db = defineDrizzleStore("db", { labels, status })
+          const seam = createSeam({ stores: db.bind(dialect) })
           const open = defineManifest("open", (m) =>
-            m.entry("label", db.labels, { id: expr.generated(), status: "open" }),
+            m.entry("label", db.resources.labels, { id: expr.generated(), status: "open" }),
           )
           await seam.setup(open)
           expect((await seam.verify(open)).failures).toEqual([])
           const closed = defineManifest("closed", (m) =>
-            m.entry("label", db.labels, { id: expr.generated(), status: "closed" }),
+            m.entry("label", db.resources.labels, { id: expr.generated(), status: "closed" }),
           )
           expect((await seam.verify(closed)).passed).toBe(false)
         } finally {
@@ -157,24 +156,29 @@ for (const database of databases) {
       })
 
     test("parent and child rows, a composite key, entries made in a loop, and a removal", async () => {
-      const store = sqlStore({ dialect, tables: drizzleTables(Object.values(schema)) })
-      const seam = createSeam({ stores: { db: store } })
-      const db = defineStore("db", drizzleSchema(schema))
+      const db = defineDrizzleStore("db", schema)
+      const seam = createSeam({ stores: db.bind(dialect) })
       for (const table of ["blog_post_tags", "blog_posts", "blog_authors"])
         await dialect.query(`DELETE FROM ${table}`, [])
 
       const draft = defineManifest("draft", (m) => {
-        const author = m.entry("author", db.blog_authors, { id: expr.generated(), name: "drizzle" })
-        const post = m.entry("post", db.blog_posts, {
+        const author = m.entry("author", db.resources.blog_authors, {
+          id: expr.generated(),
+          name: "drizzle",
+        })
+        const post = m.entry("post", db.resources.blog_posts, {
           id: expr.generated(),
           author_id: expr.ref(author, "id"),
           title: "t",
         })
         // Entries made in a loop are ordinary entries.
         const tags = ["x", "y", "z"].map((tag) =>
-          m.entry(`tag-${tag}`, db.blog_post_tags, { post_id: expr.ref(post, "id"), tag }),
+          m.entry(`tag-${tag}`, db.resources.blog_post_tags, {
+            post_id: expr.ref(post, "id"),
+            tag,
+          }),
         )
-        m.complete(db.blog_post_tags, { post_id: expr.ref(post, "id") })
+        m.complete(db.resources.blog_post_tags, { post_id: expr.ref(post, "id") })
         return { author, post, firstTag: tags[0]! }
       })
       await seam.setup(draft)

@@ -7,6 +7,7 @@
 import { cryptoRandom, systemClock, type Clock, type Random } from "./context.js"
 import { cleanup, type CleanupResult } from "./cleanup.js"
 import { setup, verify, type SetupError, type VerifyOptions, type VerifyResult } from "./engine.js"
+import { VerificationError } from "./failure.js"
 import type { Manifest } from "./manifest.js"
 import { createSandbox, guard, ledgerOf, type Sandbox, type TargetPattern } from "./sandbox.js"
 import type { Snapshot } from "./snapshot.js"
@@ -38,6 +39,8 @@ export interface Seam {
   readonly sandbox: Sandbox
   /** Materializes the state the manifest declares, as a fixture. */
   setup(manifest: Manifest): Promise<Snapshot>
+  /** Returns the verified snapshot or throws VerificationError if the manifest does not pass. */
+  assert(manifest: Manifest, options?: VerifyOptions): Promise<Snapshot>
   /** Cleans up the owned resources of an original setup, in reverse dependency order. */
   cleanup(source: Snapshot | SetupError): Promise<CleanupResult>
   /** Checks that the stores hold the state the manifest declares. */
@@ -64,11 +67,17 @@ export function createSeam(options: SeamOptions): Seam {
     ledger.queue = next.catch(() => undefined)
     return next
   }
+  const verifyManifest: Seam["verify"] = (manifest, verifyOptions) =>
+    serial(() => verify(env, manifest, verifyOptions))
   return Object.freeze({
     sandbox,
     setup: (manifest: Manifest) => serial(() => setup(env, manifest)),
+    async assert(manifest: Manifest, options?: VerifyOptions) {
+      const result = await verifyManifest(manifest, options)
+      if (!result.passed) throw new VerificationError(manifest.name, result)
+      return result.snapshot
+    },
     cleanup: (source: Snapshot | SetupError) => serial(() => cleanup(ledger, source)),
-    verify: (manifest: Manifest, verifyOptions?: VerifyOptions) =>
-      serial(() => verify(env, manifest, verifyOptions)),
+    verify: verifyManifest,
   })
 }

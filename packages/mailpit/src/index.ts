@@ -27,11 +27,6 @@ export interface MailpitOptions {
   readonly maxMessages?: number
 }
 
-export interface MailpitStore extends StoreAdapter {
-  /** Deletes every message (for test isolation). */
-  clear(): Promise<void>
-}
-
 const MESSAGES: ResourceSpec = {
   capabilities: { setup: true, discover: "all" },
   key: ["id"],
@@ -86,7 +81,7 @@ function endpointOf(url: string): string {
   }
 }
 
-export function mailpitStore(options: MailpitOptions): MailpitStore {
+export function mailpitStore(options: MailpitOptions): StoreAdapter {
   const base = options.url.replace(/\/$/, "")
   const call = async <T>(path: string, init?: RequestInit): Promise<T> => {
     const response = await fetch(`${base}${path}`, init)
@@ -229,9 +224,6 @@ export function mailpitStore(options: MailpitOptions): MailpitStore {
       // Every message is listed: MailPit's search language rewrites some
       // addresses, so a pushed-down search could miss a matching message.
       return Promise.all((await list()).map(read))
-    },
-    async clear() {
-      await fetch(`${base}/api/v1/messages`, { method: "DELETE" })
     },
   }
 }

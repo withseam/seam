@@ -108,7 +108,7 @@ const MUTANTS = [
     id: "rule-membership-ignored",
     guarantee: "a value outside its rule fails",
     file: core("match.ts"),
-    find: "return verdict.ok ? [] : [`${path}: ${verdict.reason}`]",
+    find: "return verdict.ok ? [] : problem(verdict.reason)",
     replace: "return []",
   },
   {

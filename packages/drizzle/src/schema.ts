@@ -6,7 +6,7 @@
  * column holds a Seam `bigint`.
  */
 
-import { getTableName, is, Table } from "drizzle-orm"
+import type { Table } from "drizzle-orm"
 import type {
   Bytes,
   Decimal,
@@ -143,20 +143,4 @@ export type DrizzleSchema<S> = {
   readonly [K in keyof S as K extends symbol ? never : K]: S[K] extends Table
     ? ResourceType<Fields<S[K]>, Generated<S[K]> & keyof Fields<S[K]>>
     : undefined
-}
-
-/**
- * Resource types from Drizzle tables, for `defineStore`. Pass the tables, or
- * the whole schema module: `defineStore("db", drizzleSchema(schema))`.
- */
-export function drizzleSchema<const S extends Record<string, unknown>>(
-  schema: S,
-): DrizzleSchema<S> {
-  return Object.freeze(
-    Object.fromEntries(
-      Object.entries(schema)
-        .filter(([, value]) => is(value, Table))
-        .map(([key, table]) => [key, Object.freeze({ name: getTableName(table as Table) })]),
-    ),
-  ) as DrizzleSchema<S>
 }

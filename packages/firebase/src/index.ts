@@ -1,2 +1,2 @@
-export * from "./auth.js"
-export * from "./firestore.js"
+export { firebaseAuthStore, type FirebaseAuthOptions } from "./auth.js"
+export { firestoreStore, type FirestoreOptions } from "./firestore.js"

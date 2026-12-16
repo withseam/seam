@@ -4,12 +4,8 @@ import { resourceConformanceSuite } from "@withseam/core/testkit"
 
 // Firebase "demo-" projects exist only in the emulator; allowed explicitly (ADR 0017).
 const emulatorProjects = [{ names: /^projects\/demo-[a-z0-9-]+(\/databases\/\(default\))?$/ }]
-import {
-  firebaseAuthStore,
-  firestoreStore,
-  type FirebaseAuthStore,
-  type FirestoreStore,
-} from "../index.js"
+import { firebaseAuthStore, firestoreStore } from "../index.js"
+import { resetEmulators } from "./reset-emulators.js"
 
 const firestoreUrl = process.env.SEAM_TEST_FIRESTORE_URL
 const authUrl = process.env.SEAM_TEST_FIREBASE_AUTH_URL
@@ -25,14 +21,13 @@ const profiles = resource("docs", "profiles")
 describe.skipIf(!firestoreUrl || !authUrl)("Firestore and Firebase Auth adapters", () => {
   const projectId = "demo-seam"
   // Built in a hook: a skipped suite's body still runs, and has no URLs.
-  let docs: FirestoreStore
-  let auth: FirebaseAuthStore
+  let docs: ReturnType<typeof firestoreStore>
+  let auth: ReturnType<typeof firebaseAuthStore>
   let seam: Seam
   beforeEach(async () => {
     docs = firestoreStore({ url: firestoreUrl!, projectId, collections: ["profiles", "orders"] })
     auth = firebaseAuthStore({ url: authUrl!, projectId })
-    await docs.clear()
-    await auth.clear()
+    await resetEmulators(firestoreUrl!, authUrl!, projectId)
     seam = createSeam({ stores: { docs, auth }, targets: emulatorProjects })
   })
 

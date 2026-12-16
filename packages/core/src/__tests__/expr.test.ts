@@ -7,12 +7,11 @@ import {
   resourceType,
   rule,
   seededRandom,
-  toSeamValue,
-  valueEquals,
   type Bytes,
   type Rule,
   type SeamValue,
 } from "../index.js"
+import { toSeamValue, valueEquals } from "../adapter.js"
 import { Expr, Literal, RefExpr, RuleExpr, refsOf, toExpr } from "../expr.js"
 
 const db = defineStore("db", {
@@ -51,7 +50,9 @@ describe("expressions are not data (ADR 0001)", () => {
   })
 
   test("an expression nested in plain data is rejected, not silently copied", () => {
-    expect(() => toExpr({ author: expr.ref(a, "id") })).toThrow(/seam.object/)
+    expect(() => toExpr({ author: expr.ref(a, "id") })).toThrow(
+      /expr\.object\(\) or expr\.array\(\)/,
+    )
   })
 
   test("structures with expressions are explicit and expose their references", () => {
