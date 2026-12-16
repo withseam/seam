@@ -18,7 +18,7 @@ import { createSandbox, type Sandbox } from "../sandbox.js"
 import { createSeam, type Seam } from "../seam.js"
 import { defineManifest, type ManifestBuilder } from "../manifest.js"
 import { resource, type EntryHandle } from "../schema.js"
-import type { Record_, StoreAdapter } from "../store.js"
+import type { StoreRecord, StoreAdapter } from "../store.js"
 import { Instant, valueEquals, type SeamValue } from "../values.js"
 
 export const KIT_RESOURCES = ["kit_a", "kit_b", "kit_c"] as const
@@ -39,8 +39,8 @@ export interface ConformanceHarness {
   reset(): Promise<void>
   /** Plays the application: writes a resource directly, bypassing Seam. */
   insert(resource: string, values: Record<string, SeamValue>): Promise<void>
-  update(resource: string, location: Record_, changes: Record<string, SeamValue>): Promise<void>
-  remove(resource: string, location: Record_): Promise<void>
+  update(resource: string, location: StoreRecord, changes: Record<string, SeamValue>): Promise<void>
+  remove(resource: string, location: StoreRecord): Promise<void>
 }
 
 /** The parts of a test runner the kit uses (Vitest, Jest and node:test fit). */

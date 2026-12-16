@@ -4,7 +4,7 @@
  * evaluates everything else.
  */
 
-import type { Filter, Record_, StoreAdapter } from "seam-core"
+import type { Filter, StoreRecord, StoreAdapter } from "seam-core"
 import type { Dialect, Row } from "./dialect.js"
 import { resourceSpec, type SqlColumn, type SqlTable } from "./schema.js"
 
@@ -32,7 +32,7 @@ export function sqlStore({ dialect, tables }: SqlStoreOptions): SqlStore {
     if (!column) throw new Error(`[seam-sql] ${table.name} has no column "${name}"`)
     return column
   }
-  const read = (table: SqlTable, row: Row): Record_ =>
+  const read = (table: SqlTable, row: Row): StoreRecord =>
     Object.freeze(
       Object.fromEntries(
         table.columns.map((c) => {

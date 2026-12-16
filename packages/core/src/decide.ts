@@ -27,7 +27,7 @@ import { decideType, filterOf, satisfies } from "./match.js"
 import { own, specOf, typeKey, type Plan, type PlanEnvironment } from "./plan.js"
 import { storedRange } from "./rules.js"
 import type { EntryObservation, Verdict } from "./snapshot.js"
-import type { Filter, Record_, ResourceSpec } from "./store.js"
+import type { Filter, StoreRecord, ResourceSpec } from "./store.js"
 import type { Random } from "./context.js"
 import {
   Bytes,
@@ -59,14 +59,14 @@ export interface Participant {
 }
 
 export interface Bound {
-  readonly record: Record_
+  readonly record: StoreRecord
   readonly located: Located
 }
 
 export interface MissingContext {
   readonly participant: Participant
   readonly spec: ResourceSpec
-  readonly records: readonly Record_[]
+  readonly records: readonly StoreRecord[]
   readonly secretMismatch: ReadonlySet<string>
 }
 
@@ -808,7 +808,7 @@ export async function fetch(
   const spec = specOf(env, { store, resource })
   const found = new Map<string, Bound>()
   for (const raw of await env.stores[store]!.discover(resource, filters)) {
-    const record = toSeamValue(raw, `${store}.${resource}`) as Record_
+    const record = toSeamValue(raw, `${store}.${resource}`) as StoreRecord
     const located = locate(store, resource, spec, record)
     const seen = found.get(located.id)
     if (seen) {

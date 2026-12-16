@@ -4,7 +4,9 @@
  * a run, each with its provenance, never declared expectations.
  */
 
-import type { Record_ } from "./store.js"
+import type { Manifest } from "./manifest.js"
+import type { AnyResource, EntryHandle, FieldsOf } from "./schema.js"
+import type { StoreAdapter, StoreRecord } from "./store.js"
 import type { SeamValue } from "./values.js"
 
 export type Provenance = "materialized" | "observed" | "carried"
@@ -20,6 +22,10 @@ export interface FieldObservation {
   readonly provenance: Provenance
 }
 
+export type SnapshotRead<T> =
+  | { readonly status: "observed"; readonly value: T; readonly provenance: Provenance }
+  | { readonly status: "absent" | "ambiguous" | "unobserved" | "secret" }
+
 /**
  * An entry's identity in a satisfied run (ADR 0011 §2). Bound: every
  * solution gives it this resource, so its fields are observed. Ambiguous:
@@ -33,7 +39,7 @@ export type EntryObservation =
       readonly store: string
       readonly resource: string
       /** The resource's key values. */
-      readonly location: Record_
+      readonly location: StoreRecord
       readonly fields: Readonly<Record<string, FieldObservation>>
     }
   | {
@@ -60,6 +66,11 @@ export interface Snapshot {
   /** The sandbox object's unique id: what `before` is checked against. */
   readonly sandboxId: string
   readonly entries: Readonly<Record<string, EntryObservation>>
+  /** Read a field using the declaration handle from this manifest or an ancestor. */
+  get<R extends AnyResource, K extends keyof FieldsOf<R> & string>(
+    entry: EntryHandle<R>,
+    field: K,
+  ): SnapshotRead<FieldsOf<R>[K]>
 }
 
 /** Snapshots this process returned: only these are accepted as `before`. */
@@ -69,14 +80,48 @@ export function isIssued(snapshot: Snapshot): boolean {
   return issued.has(snapshot)
 }
 
-export function freezeSnapshot(snapshot: Snapshot): Snapshot {
+export function freezeSnapshot(
+  snapshot: Omit<Snapshot, "get">,
+  manifest: Manifest,
+  stores: Readonly<Record<string, StoreAdapter>>,
+): Snapshot {
+  const secrets = new Map<string, Set<string>>()
   for (const entry of Object.values(snapshot.entries)) {
     for (const field of Object.values(entry.fields)) Object.freeze(field)
     Object.freeze(entry.fields)
     if (entry.location) Object.freeze(entry.location)
     Object.freeze(entry)
+    const secretFields = stores[entry.store]?.resources[entry.resource]?.secrets
+    if (secretFields?.length) {
+      const type = JSON.stringify([entry.store, entry.resource])
+      if (!secrets.has(type)) secrets.set(type, new Set(secretFields))
+    }
   }
   Object.freeze(snapshot.entries)
-  issued.add(snapshot)
-  return Object.freeze(snapshot)
+
+  const get: Snapshot["get"] = <R extends AnyResource, K extends keyof FieldsOf<R> & string>(
+    handle: EntryHandle<R>,
+    field: K,
+  ): SnapshotRead<FieldsOf<R>[K]> => {
+    const key = handle.key
+    if (
+      !Object.is(manifest.entries.get(key)?.declaration, handle) ||
+      !Object.hasOwn(snapshot.entries, key)
+    )
+      return { status: "absent" }
+    const entry = snapshot.entries[key]!
+    if (entry.identity === "ambiguous") return { status: "ambiguous" }
+    if (secrets.get(JSON.stringify([entry.store, entry.resource]))?.has(field))
+      return { status: "secret" }
+    const observation = Object.hasOwn(entry.fields, field) ? entry.fields[field] : undefined
+    if (!observation) return { status: "unobserved" }
+    return {
+      status: "observed",
+      value: observation.value as FieldsOf<R>[K],
+      provenance: observation.provenance,
+    }
+  }
+  const result = Object.defineProperty(snapshot, "get", { value: get }) as Snapshot
+  issued.add(result)
+  return Object.freeze(result)
 }

@@ -5,7 +5,7 @@
  * one. Display formatting is for messages only.
  */
 
-import type { Record_, ResourceSpec } from "./store.js"
+import type { StoreRecord, ResourceSpec } from "./store.js"
 import {
   Bytes,
   Decimal,
@@ -37,7 +37,7 @@ function canonical(value: SeamValue): string {
 }
 
 export interface Located {
-  readonly location: Record_
+  readonly location: StoreRecord
   readonly id: string
 }
 
@@ -50,7 +50,7 @@ export function locate(
   store: string,
   resource: string,
   spec: ResourceSpec,
-  record: Record_,
+  record: StoreRecord,
 ): Located {
   if (spec.key.length === 0) throw new Error(`[seam] ${store}.${resource} declares no key fields`)
   const parts: [string, string, string][] = []

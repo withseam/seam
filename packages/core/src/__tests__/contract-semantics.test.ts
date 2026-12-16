@@ -17,7 +17,7 @@ import {
   rule,
   seededRandom,
   resource,
-  type Record_,
+  type StoreRecord,
   type StoreAdapter,
 } from "../index.js"
 
@@ -168,7 +168,7 @@ describe("event provenance belongs to the sandbox (ADR 0010 §4)", () => {
       // Sends the mail, then returns a record without its key.
       async materialize(r, v) {
         const row = db.insert(r, r === "mails" ? { sentAt: t("10:00:00"), ...v } : v)
-        return r === "mails" ? ({ ...row, id: undefined } as unknown as Record_) : row
+        return r === "mails" ? ({ ...row, id: undefined } as unknown as StoreRecord) : row
       },
     }
     const seam = createSeam({ stores: { db: broken }, clock, random: seededRandom(1) })
@@ -181,7 +181,7 @@ describe("event provenance belongs to the sandbox (ADR 0010 §4)", () => {
 
 describe("locations are canonical (ADR 0010 §5)", () => {
   /** A store whose discovery returns exactly the given records. */
-  const fixed = (records: Record_[], key = ["id"]): StoreAdapter => ({
+  const fixed = (records: StoreRecord[], key = ["id"]): StoreAdapter => ({
     target: async () => ({ kind: "memory" as const }),
     resources: { rows: { key } },
     discover: async () => records,
@@ -192,7 +192,7 @@ describe("locations are canonical (ADR 0010 §5)", () => {
     const store = fixed([
       { id: { "a: 1, b": 2 }, tag: "x" },
       { id: { a: 1, b: 2 }, tag: "x" },
-    ] as unknown as Record_[])
+    ] as unknown as StoreRecord[])
     const seam = createSeam({ stores: { db: store }, clock, random: seededRandom(1) })
     const manifest = defineManifest("s", (m) => m.complete(resource("db", "rows"), { tag: "x" }))
     await expect(seam.verify(manifest)).rejects.toThrow(/key field "id" must be a scalar/)

@@ -8,7 +8,7 @@ import {
   Instant,
   resourceType,
   type Filter,
-  type Record_,
+  type StoreRecord,
   type ResourceSpec,
   type StoreAdapter,
 } from "seam-core"
@@ -87,7 +87,7 @@ export function mailpitStore(options: MailpitOptions): MailpitStore {
       throw new Error(`[seam-mailpit] ${init?.method ?? "GET"} ${path}: HTTP ${response.status}`)
     return (await response.json()) as T
   }
-  const read = async (summary: Summary): Promise<Record_> => {
+  const read = async (summary: Summary): Promise<StoreRecord> => {
     const detail = await call<Detail>(`/api/v1/message/${encodeURIComponent(summary.ID)}`)
     return Object.freeze({
       id: detail.ID,

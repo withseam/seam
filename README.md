@@ -76,10 +76,12 @@ const now = () => Instant.fromEpochMilliseconds(Date.now())
 const start = now()
 await signUpThroughTheApi("kim@example.test")
 const result = await seam.verify(signedUp, { window: { start, end: now() } })
-expect(result.failures).toEqual([])
+expect(result.passed).toBe(true)
 
 // Scenario B: start from the same state without replaying A.
 const fixture = await seam.setup(signedUp)
+const id = fixture.get(signedUp.handles.user, "id")
+if (id.status === "observed") console.log(id.value)
 ```
 
 A later state extends an earlier one and names the entries it changes:
@@ -109,6 +111,11 @@ Without Drizzle, describe a table by hand with `resourceType`, or use
 `resource(store, name)` for a store without static types. The store still
 checks the manifest when it is bound.
 
+`snapshot.get(entry, field)` returns a typed observation with its provenance.
+An observed `null` is a value. The other statuses are `unobserved` (the field
+was not read), `ambiguous` (more than one identity fits), `absent` (the
+snapshot has no such declaration), and `secret` (the field is private).
+
 Runnable examples:
 
 - [examples/signup-flow](./examples/signup-flow): sign-up and upgrade, stitched by one contract, across PostgreSQL and MailPit, without an ORM.
@@ -123,15 +130,20 @@ Runnable examples:
   entry's identity, how each field was checked, the scopes and the resource
   types read. It holds no values and never changes the verdict
   ([ADR 0015](./docs/adr/0015-verification-coverage.md)).
-- **Sharing a sandbox.** `createSeam({ stores })` gives each instance its own
-  sandbox. Instances that work against the same stores and must see each
-  other's setups share one from `createSandbox` ([DESIGN.md](./DESIGN.md) §12).
 - **Connection guard.** Every run first checks what each store is connected
   to. It catches configuration mistakes; it does not replace separate
   credentials ([ADR 0017](./docs/adr/0017-connection-guard.md)).
 - **What a pass means.** A fixture satisfies its contract, but it is not
   necessarily a state the application itself would produce, and a pass covers
   only what the manifest declares ([DESIGN.md](./DESIGN.md) §3).
+
+## Advanced: sharing a sandbox
+
+`createSeam({ stores })` gives each instance its own sandbox. Instances that
+work against the same stores can share a sandbox to see each other's setup
+and verification history. Pass `createSandbox({ stores })` to each instance
+as `createSeam({ sandbox })`. Runs are serialized within a shared sandbox.
+See [DESIGN.md](./DESIGN.md) §12.
 
 ## Packages
 

@@ -3,37 +3,37 @@
  * Generated fields are assigned as increasing integers per resource type.
  */
 
-import type { Filter, Record_, ResourceSpec, StoreAdapter } from "./store.js"
+import type { Filter, StoreRecord, ResourceSpec, StoreAdapter } from "./store.js"
 import { locate } from "./location.js"
 import { toSeamValue, valueEquals, type SeamValue } from "./values.js"
 
 export interface MemoryStore extends StoreAdapter {
   /** Direct access for tests that play the application. */
-  insert(resource: string, values: Record<string, unknown>): Record_
+  insert(resource: string, values: Record<string, unknown>): StoreRecord
   update(resource: string, where: Filter, changes: Record<string, unknown>): number
   delete(resource: string, where: Filter): number
-  all(resource: string): Record_[]
+  all(resource: string): StoreRecord[]
 }
 
 export function memoryStore(resources: Record<string, ResourceSpec>): MemoryStore {
-  const tables = new Map<string, Record_[]>(Object.keys(resources).map((name) => [name, []]))
+  const tables = new Map<string, StoreRecord[]>(Object.keys(resources).map((name) => [name, []]))
   const counters = new Map<string, number>()
   // Keys present per table, so a duplicate is found without scanning rows.
   const keys = new Map<string, Set<string>>(Object.keys(resources).map((name) => [name, new Set()]))
-  const keyOf = (resource: string, row: Record_) =>
+  const keyOf = (resource: string, row: StoreRecord) =>
     locate("memory", resource, resources[resource]!, row).id
 
-  const table = (resource: string): Record_[] => {
+  const table = (resource: string): StoreRecord[] => {
     const rows = tables.get(resource)
     if (!rows) throw new Error(`[seam] memory store: unknown resource type "${resource}"`)
     return rows
   }
-  const matches = (row: Record_, filter: Filter): boolean =>
+  const matches = (row: StoreRecord, filter: Filter): boolean =>
     Object.entries(filter).every(
       ([field, value]) => field in row && valueEquals(row[field]!, value),
     )
 
-  const insert = (resource: string, values: Record<string, unknown>): Record_ => {
+  const insert = (resource: string, values: Record<string, unknown>): StoreRecord => {
     const rows = table(resource)
     const spec = resources[resource]!
     const row: Record<string, SeamValue> = {}
@@ -44,7 +44,7 @@ export function memoryStore(resources: Record<string, ResourceSpec>): MemoryStor
         row[field] = next
       }
     }
-    const stored = toSeamValue({ ...row, ...values }) as Record_
+    const stored = toSeamValue({ ...row, ...values }) as StoreRecord
     if (spec.key.some((field) => stored[field] === undefined)) {
       throw new Error(`[seam] memory store: ${resource} needs key fields ${spec.key.join(", ")}`)
     }
@@ -71,7 +71,7 @@ export function memoryStore(resources: Record<string, ResourceSpec>): MemoryStor
       const rows = table(resource)
       const spec = resources[resource]!
       const next = rows.map((row) =>
-        matches(row, where) ? (toSeamValue({ ...row, ...changes }) as Record_) : row,
+        matches(row, where) ? (toSeamValue({ ...row, ...changes }) as StoreRecord) : row,
       )
       // Keys stay unique, as insert requires; on a conflict nothing changes.
       const nextKeys = next.map((row) => locate("memory", resource, spec, row).id)

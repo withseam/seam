@@ -36,7 +36,7 @@ import {
 import { storedRange, type RuleContext } from "./rules.js"
 import type { SandboxLedger } from "./sandbox.js"
 import { freezeSnapshot, type EntryObservation, type Snapshot } from "./snapshot.js"
-import type { Filter, Record_, ResourceSpec, StoreAdapter } from "./store.js"
+import type { Filter, StoreRecord, ResourceSpec, StoreAdapter } from "./store.js"
 import { Instant, formatValue, toSeamValue, valueEquals, type SeamValue } from "./values.js"
 
 export interface RunEnvironment {
@@ -89,7 +89,7 @@ const NO_FIELDS: Readonly<Record<string, undefined>> = Object.freeze(Object.crea
 function observe(
   env: RunEnvironment,
   entry: { store: string; resource: string },
-  record: Record_,
+  record: StoreRecord,
   provenance: "observed" | "materialized",
 ) {
   const secrets = new Set(specOf(env, entry).secrets ?? [])
@@ -156,7 +156,7 @@ async function explainEntry(
       )
   const nearby =
     relaxed.length > 0 ? await fetch(env, plan, store, resource, relaxed) : new Map<string, Bound>()
-  const byId = new Map<string, Record_>()
+  const byId = new Map<string, StoreRecord>()
   for (const record of context.records) byId.set(locate(store, resource, spec, record).id, record)
   for (const [id, item] of nearby) if (!byId.has(id)) byId.set(id, item.record)
   const records = [...byId].filter(([id]) => !pin || id === pin.id)
@@ -243,15 +243,19 @@ export async function verify(
     failures: Object.freeze(failures),
     carried: Object.freeze([...plan.carried].sort()),
     coverage: coverageOf(env, plan, decision),
-    snapshot: freezeSnapshot({
-      runId: id,
-      verdict,
-      manifest: manifest.name,
-      manifestId: manifest.id,
-      sandbox: env.sandbox,
-      sandboxId: env.sandboxId,
-      entries: Object.fromEntries(entries),
-    }),
+    snapshot: freezeSnapshot(
+      {
+        runId: id,
+        verdict,
+        manifest: manifest.name,
+        manifestId: manifest.id,
+        sandbox: env.sandbox,
+        sandboxId: env.sandboxId,
+        entries: Object.fromEntries(entries),
+      },
+      manifest,
+      env.stores,
+    ),
   })
 }
 
@@ -285,15 +289,19 @@ export async function setup(env: RunEnvironment, manifest: Manifest): Promise<Sn
   const materialized = new Map<string, EntryObservation>()
   const writtenValues = new Map<string, [string, SeamValue][]>()
   const snapshot = (entries: ReadonlyMap<string, EntryObservation>) =>
-    freezeSnapshot({
-      runId: id,
-      verdict: "satisfied",
-      manifest: manifest.name,
-      manifestId: manifest.id,
-      sandbox: env.sandbox,
-      sandboxId: env.sandboxId,
-      entries: Object.fromEntries(entries),
-    })
+    freezeSnapshot(
+      {
+        runId: id,
+        verdict: "satisfied",
+        manifest: manifest.name,
+        manifestId: manifest.id,
+        sandbox: env.sandbox,
+        sandboxId: env.sandboxId,
+        entries: Object.fromEntries(entries),
+      },
+      manifest,
+      env.stores,
+    )
   const fail = (failures: readonly Failure[]) =>
     new SetupError(
       `[seam] setup of "${manifest.name}" does not satisfy its own contract:\n${failures
@@ -358,16 +366,16 @@ export async function setup(env: RunEnvironment, manifest: Manifest): Promise<Sn
       if (value !== OMIT) written.push([field, value])
     }
     writtenValues.set(entry.key, written)
-    const values = Object.freeze(Object.fromEntries(written)) as Record_
+    const values = Object.freeze(Object.fromEntries(written)) as StoreRecord
 
     // An event write is pending until its location is recorded; any failure
     // in between taints the type in the sandbox (ADR 0010 §4).
     const eventType = spec.kind === "event" ? typeKey(entry) : undefined
-    let stored: Record_
+    let stored: StoreRecord
     let located: Located
     try {
       const raw = await env.stores[entry.store]!.materialize(entry.resource, values)
-      stored = toSeamValue(raw, `${entry.key} (stored)`) as Record_
+      stored = toSeamValue(raw, `${entry.key} (stored)`) as StoreRecord
       located = locate(entry.store, entry.resource, spec, stored)
       if (eventType) env.ledger.createdEvents.add(located.id)
     } catch (error) {

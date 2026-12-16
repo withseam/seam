@@ -25,7 +25,7 @@ import { makePlan, own, specOf, type Plan } from "../../plan.js"
 import { storedRange } from "../../rules.js"
 import { ledgerOf, type Sandbox } from "../../sandbox.js"
 import type { Snapshot } from "../../snapshot.js"
-import type { Record_ } from "../../store.js"
+import type { StoreRecord } from "../../store.js"
 import { Instant, toSeamValue, type SeamValue } from "../../values.js"
 
 export interface OracleResult {
@@ -37,13 +37,13 @@ export interface OracleResult {
   readonly bound: ReadonlyMap<string, string>
   readonly ambiguous: ReadonlySet<string>
   /** Every location id of every resource the oracle read, by entry type, for reporting. */
-  readonly locationOf: (entry: string, id: string) => Record_ | undefined
+  readonly locationOf: (entry: string, id: string) => StoreRecord | undefined
 }
 
 interface Resource {
   readonly id: string
-  readonly location: Record_
-  readonly record: Record_
+  readonly location: StoreRecord
+  readonly record: StoreRecord
 }
 
 export async function oracle(
@@ -73,7 +73,7 @@ export async function oracle(
     const rows = await sandbox.stores[store]!.discover(resource, [{}])
     const byId = new Map<string, Resource>()
     for (const raw of rows) {
-      const record = toSeamValue(raw) as Record_
+      const record = toSeamValue(raw) as StoreRecord
       const { id, location } = locate(store, resource, spec, record)
       byId.set(id, { id, location, record })
     }

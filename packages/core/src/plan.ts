@@ -21,7 +21,7 @@ import { locate, type Located } from "./location.js"
 import type { ConstraintDef, EntryDef, Manifest, RemovalDef } from "./manifest.js"
 import type { SandboxLedger } from "./sandbox.js"
 import { isIssued, type EntryObservation, type Snapshot } from "./snapshot.js"
-import type { Record_, ResourceSpec, StoreAdapter } from "./store.js"
+import type { StoreRecord, ResourceSpec, StoreAdapter } from "./store.js"
 import { valueKind, type Instant, type SeamObject, type SeamValue } from "./values.js"
 
 export interface PlanEnvironment {
@@ -41,7 +41,7 @@ export type Purpose =
   | {
       readonly kind: "fixture"
       /** Where setup wrote each entry. */
-      readonly written: ReadonlyMap<string, Record_>
+      readonly written: ReadonlyMap<string, StoreRecord>
       readonly now: Instant
     }
 

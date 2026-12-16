@@ -19,6 +19,7 @@ export type {
   FieldObservation,
   Provenance,
   Snapshot,
+  SnapshotRead,
   Verdict,
 } from "./snapshot.js"
 export { defineManifest, type Manifest, type ManifestBuilder } from "./manifest.js"
@@ -42,7 +43,7 @@ export type {
   FieldSpec,
   FieldType,
   Filter,
-  Record_,
+  StoreRecord,
   ResourceSpec,
   StoreAdapter,
   StoreTarget,
