@@ -86,7 +86,9 @@ if (!values["schema-only"]) {
         ? `  m.entry("mail${i}", mail.messages, { id: expr.generated(), to: expr.ref(e${i}, "s1"), subject: "hi" })\n`
         : `  m.entry("mail${i}", "mail", "messages", { id: expr.generated(), to: expr.ref("e${i}", "s1"), subject: "hi" })\n`
   }
-  manifest += typed ? `  return { ${Array.from({ length: E }, (_, i) => `e${i}`).join(", ")} }\n})\n` : `})\n`
+  manifest += typed
+    ? `  return { ${Array.from({ length: E }, (_, i) => `e${i}`).join(", ")} }\n})\n`
+    : `})\n`
   // Layers: each updates two inherited entries and adds five that reference them.
   for (let l = 1; l < L; l++) {
     const parent = `m${l - 1}`
@@ -94,7 +96,9 @@ if (!values["schema-only"]) {
     manifest += `export const m${l} = ${parent}.extend("m${l}", (m) => {\n`
     manifest += `  m.update(${h(`e${l % E}`)}, { s1: "u${l}" })\n  m.update(${h(`e${(l * 7) % E}`)}, { n1: ${l} })\n`
     for (let k = 0; k < 5; k++) {
-      const ref = typed ? `expr.ref(m0.handles.e${(l + k) % E}, "id")` : `expr.ref("e${(l + k) % E}", "id")`
+      const ref = typed
+        ? `expr.ref(m0.handles.e${(l + k) % E}, "id")`
+        : `expr.ref("e${(l + k) % E}", "id")`
       manifest += typed
         ? `  m.entry("l${l}_${k}", db.${table(l + k)}, ${fields(k, ref)})\n`
         : `  m.entry("l${l}_${k}", "db", "${table(l + k)}", ${fields(k, ref)})\n`
@@ -123,9 +127,13 @@ writeFileSync(
 const tsc = join(root, "node_modules/typescript/bin/tsc")
 let output
 try {
-  output = execFileSync(process.execPath, [tsc, "-p", join(dir, "tsconfig.json"), "--extendedDiagnostics"], {
-    encoding: "utf8",
-  })
+  output = execFileSync(
+    process.execPath,
+    [tsc, "-p", join(dir, "tsconfig.json"), "--extendedDiagnostics"],
+    {
+      encoding: "utf8",
+    },
+  )
 } catch (error) {
   console.error(error.stdout || error.message)
   process.exit(1)

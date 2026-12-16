@@ -4,7 +4,14 @@
  * adapter only talks HTTP and maps values; the core decides everything else.
  */
 
-import { Instant, type Filter, type Record_, type ResourceSpec, type StoreAdapter } from "seam-core"
+import {
+  Instant,
+  resourceType,
+  type Filter,
+  type Record_,
+  type ResourceSpec,
+  type StoreAdapter,
+} from "seam-core"
 
 export interface MailpitOptions {
   /** e.g. http://127.0.0.1:8025 */
@@ -166,4 +173,22 @@ export function mailpitStore(options: MailpitOptions): MailpitStore {
       await fetch(`${base}/api/v1/messages`, { method: "DELETE" })
     },
   }
+}
+
+/** A MailPit message, as seam-mailpit reads and writes it. */
+export interface MailpitMessage {
+  readonly id: string
+  readonly messageId: string
+  readonly from: string
+  readonly to: readonly string[]
+  readonly cc: readonly string[]
+  readonly subject: string
+  readonly text: string
+  readonly html: string
+  readonly created: Instant
+}
+
+/** Resource types for `defineStore`: `defineStore("mail", mailpitSchema)`. */
+export const mailpitSchema = {
+  messages: resourceType<MailpitMessage, "id" | "messageId" | "created">(),
 }

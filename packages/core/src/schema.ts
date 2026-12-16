@@ -16,7 +16,7 @@ export type FieldTypes = { readonly [field: string]: SeamValue }
 declare const typesBrand: unique symbol
 
 /** A resource type before it belongs to a store: its fields and generated fields. */
-export interface ResourceType<F extends FieldTypes = FieldTypes, G extends keyof F = keyof F> {
+export interface ResourceType<F extends object = FieldTypes, G extends keyof F = keyof F> {
   /** The store's own name for the resource (a table name), when it differs from the key. */
   readonly name?: string
   /** Phantom. */
@@ -27,16 +27,23 @@ export interface ResourceType<F extends FieldTypes = FieldTypes, G extends keyof
  * Declares a resource type by hand, for stores no schema package describes:
  * `resourceType<{ id: number; name: string | null }, "id">()`.
  */
-export function resourceType<F extends FieldTypes, G extends keyof F = never>(
-  name?: string,
-): ResourceType<F, G> {
+// The constraint is per key, so an interface works as well as a type literal.
+export function resourceType<
+  F extends { readonly [K in keyof F]: SeamValue },
+  G extends keyof F = never,
+>(name?: string): ResourceType<F, G> {
   return Object.freeze(name === undefined ? {} : { name })
 }
 
-/** A resource of a store, as a manifest names it. */
+/**
+ * A resource of a store, as a manifest names it. Without type arguments it
+ * stands for any resource (the builder's constraint), typed or not.
+ */
 export interface Resource<
-  F extends FieldTypes = FieldTypes,
-  G extends keyof F = keyof F,
+  // oxlint-disable-next-line no-explicit-any -- "any resource" must accept interfaces too
+  F extends object = any,
+  // oxlint-disable-next-line no-explicit-any
+  G extends keyof F = any,
   S extends string = string,
 > {
   readonly store: S
