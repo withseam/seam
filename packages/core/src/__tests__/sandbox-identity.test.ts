@@ -129,6 +129,24 @@ describe("keys", () => {
     expect((await seam.verify(next, { before, explain: false })).snapshot.verdict).toBe("violated")
   })
 
+  test("an unexpected key outside Date's range is reported without losing its instant", async () => {
+    const schema = defineStore("db", { rows: resourceType<{ at: Instant }>() })
+    const db = memoryStore({ rows: { key: ["at"] } })
+    const at = Instant.fromEpochNanoseconds(10n ** 24n + 1n)
+    db.insert("rows", { at })
+    const seam = createSeam({ stores: { db } })
+    const absent = defineManifest("absent", (m) => m.absent(schema.rows, {}))
+
+    const result = await seam.verify(absent, { explain: false })
+    expect(result.snapshot.verdict).toBe("violated")
+    expect(result.failures).toEqual([
+      expect.objectContaining({
+        kind: "unexpected",
+        message: expect.stringContaining(`${at.epochNanoseconds}ns since Unix epoch`),
+      }),
+    ])
+  })
+
   test("a resource type without key fields is refused before any write", async () => {
     const rows: Record<string, unknown>[] = []
     const store: StoreAdapter = {
