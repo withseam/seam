@@ -19,6 +19,12 @@ Instructions for coding agents (and humans) working in this repository.
   not only databases, and it reuses the application's existing models. Reuse
   structure, never expectations: the implementation and observed data are
   never adopted as expected values unconditionally (DESIGN.md §1). Reuse existing code only when it fits the new design.
+- Seam's product is the state contract for ordinary E2E and API tests:
+  - declare the expected state once, and use it for both setup and verification;
+  - across databases and stores, with generated values and references resolved, and with typed manifests from existing schemas.
+
+  Users choose their own test methods. Properties useful to property-based or model-based testing are kept. There is no API for one test method (no actions, transitions, scenario runners or trace generators), and the ordinary E2E API is never made more complex for another method's sake.
+
 - Record design decisions as ADRs in `docs/adr/`. Do not edit an accepted ADR;
   supersede it.
 
@@ -59,3 +65,10 @@ abstractions and extension points nobody uses yet.
   `pnpm` directly. `vp fmt` needs `-c .oxfmtrc.json`.
 - Code review: CodeRabbit. Address soundness and precision findings. Findings
   that only argue for compatibility with drizzle-seam can be declined.
+- When CodeRabbit is unavailable, an independent review replaces it. All of the following are required:
+  - CI passes.
+  - An agent other than the implementer reviews the actual diff, the related code, DESIGN.md, the ADRs, this file and the tests. It does not assume the implementer's design is correct.
+  - The review looks first for false verification successes, setup/verification mismatches, weakened guarantees, unneeded API or abstraction, simpler designs, and type/runtime disagreement.
+  - Significant findings are fixed, and the changed diff is re-reviewed.
+  - The review, its outcome and the remaining limitations are recorded on the pull request.
+  - Required checks and branch protection are never disabled to merge.
