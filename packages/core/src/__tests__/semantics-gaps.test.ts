@@ -228,7 +228,7 @@ describe("time without implicit zones (ADR 0016)", () => {
       },
     })
 
-  test("a local date-time never equals an instant, in any zone", () => {
+  test("a local date-time never equals an instant, even with the same digits as a UTC instant", () => {
     expect(
       valueEquals(new LocalDateTime("2026-06-01T10:00:00"), Instant.parse("2026-06-01T10:00:00Z")),
     ).toBe(false)
@@ -255,6 +255,9 @@ describe("time without implicit zones (ADR 0016)", () => {
     }
     const result = await createSeam({ stores: { db: store }, clock }).verify(m, { window })
     expect(result.passed).toBe(false)
+    expect(result.failures.map((f) => f.message).join("\n")).toMatch(
+      /instantInWindow expects a instant, got a localDateTime/,
+    )
   })
 
   test("a local date-time is compared as written, without conversion", async () => {
