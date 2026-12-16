@@ -127,7 +127,8 @@ snapshot has no such declaration), and `secret` (the field is private).
 When you describe a resource by hand, its field types must match the values
 the adapter returns, including fields that the manifest leaves unconstrained.
 
-Runnable examples:
+More [runnable examples](./examples/README.md), including independent package
+installs and the services each test needs:
 
 - [examples/signup-flow](./examples/signup-flow): sign-up and upgrade, stitched by one contract, across PostgreSQL and MailPit, without an ORM.
 - [examples/parking-flow](./examples/parking-flow): a longer business flow (propose, re-propose, register) whose steps also run alone from fixtures.
