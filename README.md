@@ -125,7 +125,8 @@ values the application never writes, and setup picks one of them
 ([DESIGN.md](./DESIGN.md) §3).
 
 Seam is not an ORM, a test runner or an environment provisioner. It works next
-to Testcontainers, Playwright, Vitest, ORMs, emulators and mock servers, and its
+to environment provisioners, browser automation, test runners, ORMs, emulators
+and mock servers, and its
 core depends on none of them.
 
 ## License
