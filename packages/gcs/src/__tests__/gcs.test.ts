@@ -43,22 +43,43 @@ describe("GCS reads", () => {
     await expect(seam.verify(manifest)).rejects.toThrow(/incomplete listing/)
   })
 
-  test("content is read at the listed generation; an overwrite in between fails", async () => {
-    const requests: string[] = []
+  test.each([
+    ["deleted", 404],
+    ["overwritten with a retained old revision", 412],
+  ])("refuses evidence when the listed object is %s", async (_change, status) => {
+    const downloads: URLSearchParams[] = []
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string) => {
-        requests.push(url)
-        if (url.includes("alt=media")) return new Response("gone", { status: 404 })
-        return Response.json({ kind: "storage#objects", items: [{ ...object, bucket: "b" }] })
+        const query = new URL(url).searchParams
+        if (query.get("alt") !== "media") {
+          return Response.json({ kind: "storage#objects", items: [object] })
+        }
+        downloads.push(query)
+        if (status === 404) return new Response("gone", { status })
+        // The list observed generation 7. Generation 8 is live by the time
+        // we read the media, but bucket versioning keeps 7 readable by id.
+        const generation = query.get("generation") ?? "8"
+        if (query.get("ifGenerationMatch") !== generation) {
+          return new Response("live generation changed", { status: 412 })
+        }
+        return new Response(Uint8Array.from(generation === "7" ? [1, 2] : [3, 4]))
       }),
     )
-    await expect(
-      gcsStore({ url: "http://gcs.invalid", buckets: ["b"] }).discover("objects", [
-        { bucket: "b" },
-      ]),
-    ).rejects.toThrow(/HTTP 404/)
-    expect(requests.some((u) => u.includes("alt=media") && u.includes("generation=7"))).toBe(true)
+    const gcs = gcsStore({ url: "http://gcs.invalid", buckets: [object.bucket] })
+    const seam = createSeam({ stores: { gcs } })
+    const manifest = defineManifest("current object contents", (m) =>
+      m.entry("object", resource("gcs", "objects"), {
+        bucket: object.bucket,
+        name: object.name,
+        content: new Bytes([1, 2]),
+      }),
+    )
+    await expect(seam.verify(manifest)).rejects.toThrow(`HTTP ${status}`)
+    expect(downloads).toHaveLength(1)
+    expect(downloads[0]!.get("ifGenerationMatch")).toBe("7")
+    expect(downloads[0]!.get("ifMetagenerationMatch")).toBe("1")
+    expect(downloads[0]!.has("generation")).toBe(false)
   })
 
   test("a bucket outside the store's buckets is refused before any request (ADR 0017)", async () => {

@@ -120,11 +120,10 @@ export function gcsStore(options: GcsOptions): StoreAdapter {
         `[@withseam/gcs] ${object.bucket}/${object.name} has Content-Encoding "${object.contentEncoding}", which @withseam/gcs does not support`,
       )
     }
-    // Bind the media to the observed metadata, including when older versions
-    // are retained. A partial response cannot be used as complete evidence.
+    // Check that the live object still matches the observed metadata. Selecting
+    // a generation explicitly could read a retained noncurrent revision.
     const params = new URLSearchParams({
       alt: "media",
-      generation: object.generation,
       ifGenerationMatch: object.generation,
       ifMetagenerationMatch: object.metageneration,
     })
@@ -184,7 +183,8 @@ export function gcsStore(options: GcsOptions): StoreAdapter {
     return all
   }
   const string = (value: SeamValue | undefined, field: string): string => {
-    if (typeof value !== "string") throw new Error(`[@withseam/gcs] objects.${field} must be a string`)
+    if (typeof value !== "string")
+      throw new Error(`[@withseam/gcs] objects.${field} must be a string`)
     return value
   }
 
@@ -206,7 +206,8 @@ export function gcsStore(options: GcsOptions): StoreAdapter {
       names: [...buckets],
     }),
     async materialize(resource, values) {
-      if (resource !== "objects") throw new Error(`[@withseam/gcs] unknown resource type "${resource}"`)
+      if (resource !== "objects")
+        throw new Error(`[@withseam/gcs] unknown resource type "${resource}"`)
       const bucket = allowedBucket(string(values.bucket, "bucket"))
       const name = string(values.name, "name")
       if (!(values.content instanceof Bytes))
@@ -257,7 +258,8 @@ export function gcsStore(options: GcsOptions): StoreAdapter {
       return read(object)
     },
     async discover(resource, filters: readonly Filter[]) {
-      if (resource !== "objects") throw new Error(`[@withseam/gcs] unknown resource type "${resource}"`)
+      if (resource !== "objects")
+        throw new Error(`[@withseam/gcs] unknown resource type "${resource}"`)
       // Objects are listed per bucket; every filter must name its bucket, since
       // a store has no "all buckets" scope. A name narrows to a prefix list.
       const found = new Map<string, GcsObject>()
