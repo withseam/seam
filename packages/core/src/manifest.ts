@@ -61,7 +61,7 @@ export interface ManifestBuilder {
 }
 
 /** The entry handles a manifest's definition returns, for references and child manifests. */
-export type Handles = { readonly [key: string]: EntryHandle<AnyResource> }
+export type Handles = Readonly<Record<PropertyKey, EntryHandle<AnyResource>>>
 
 /** What a definition may return: nothing, one handle, or an object of handles. */
 export type Definition = Handles | EntryHandle<AnyResource> | void | undefined
@@ -101,7 +101,16 @@ export class Manifest<H extends Handles = {}> {
     name: string,
     build: (s: ManifestBuilder) => R,
   ): Manifest<HandlesOf<R>> {
-    return Manifest.compose(name, [], [], new Map(), new Map(), [], {}, build) as never
+    return Manifest.compose(
+      name,
+      [],
+      [],
+      new Map(),
+      new Map(),
+      [],
+      Object.freeze({}),
+      build,
+    ) as never
   }
 
   /** A child manifest: this manifest plus a delta. */
@@ -372,6 +381,8 @@ function publish(
   // instance would publish nothing while entries declared later are lost.
   const prototype =
     typeof returned === "object" && returned !== null ? Object.getPrototypeOf(returned) : undefined
+  // The definition error is synchronous. Its rejected promise must not also escape the caller.
+  if (returned instanceof Promise) void returned.catch(() => {})
   if (prototype !== Object.prototype && prototype !== null)
     throw new Error(
       `[seam] manifest "${name}": a definition must be synchronous and return nothing, an entry handle or a plain object of entry handles` +
@@ -379,14 +390,15 @@ function publish(
           ? " (it returned a promise)"
           : ""),
     )
-  const handles: Record<string, EntryHandle<AnyResource>> = { ...parent }
-  for (const [key, value] of Object.entries(returned as object)) {
+  const handles: Record<PropertyKey, EntryHandle<AnyResource>> = { ...parent }
+  for (const key of Reflect.ownKeys(returned as object)) {
+    const value = (returned as Record<PropertyKey, unknown>)[key]
     if (!live(value))
       throw new Error(
-        `[seam] manifest "${name}": "${key}" is not an entry handle declared by this manifest`,
+        `[seam] manifest "${name}": "${String(key)}" is not an entry handle declared by this manifest`,
       )
     if (Object.hasOwn(parent, key) && parent[key] !== value)
-      throw new Error(`[seam] manifest "${name}": a parent already publishes "${key}"`)
+      throw new Error(`[seam] manifest "${name}": a parent already publishes "${String(key)}"`)
     // defineProperty: a name like __proto__ stays an own property.
     Object.defineProperty(handles, key, { value, enumerable: true })
   }

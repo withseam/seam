@@ -7,7 +7,7 @@
  * the types make is made again when a manifest is bound to a store.
  */
 
-import type { Expr, GeneratedExpr } from "./expr.js"
+import type { GeneratedExpr, ValueExpr } from "./expr.js"
 import type { Bytes, Instant, SeamValue } from "./values.js"
 
 /** Field name to value type; a nullable field includes `null`. */
@@ -58,7 +58,10 @@ export type AnyResource = Resource<any, any>
 
 /** A store's resource handles, keyed as the schema keys them. */
 export type Store<S extends string, T> = {
-  readonly [K in keyof T]: T[K] extends ResourceType<infer F, infer G>
+  readonly [K in keyof T as K extends symbol ? never : K]: T[K] extends ResourceType<
+    infer F,
+    infer G
+  >
     ? Resource<F, G, S>
     : undefined
 }
@@ -87,9 +90,11 @@ export function defineStore<const S extends string, T extends object>(
 /** A resource type is `{}` or `{ name }` (from resourceType or a schema package); anything else is refused. */
 function resourceName(store: string, key: string, type: unknown): string {
   const keys = typeof type === "object" && type !== null ? Object.keys(type) : undefined
-  const name = (type as ResourceType | undefined)?.name
+  const prototype = keys ? Object.getPrototypeOf(type) : undefined
+  const name = keys?.includes("name") ? (type as ResourceType).name : undefined
   if (
     !keys ||
+    (prototype !== Object.prototype && prototype !== null) ||
     keys.some((k) => k !== "name") ||
     (keys.includes("name") && (typeof name !== "string" || name === ""))
   )
@@ -126,7 +131,7 @@ export type GeneratedOf<R> = R extends Resource<infer _F, infer G> ? G : never
  */
 export type Input<T> =
   | T
-  | Expr<T>
+  | ValueExpr<T>
   | (Instant extends T ? Date : never)
   | (Bytes extends T ? Uint8Array : never)
 

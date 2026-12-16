@@ -309,8 +309,8 @@ shape. Seam separates them by type (ADR 0001).
   the same class, made nominal by a private member, so a structurally similar
   object is not assignable to it. Runtime and type-level identity therefore
   agree. A spread copy is a plain object in both worlds, and it is data.
-- Structures that contain expressions are explicit (`seam.object({...})`,
-  `seam.array([...])`). This keeps the field types shallow (`T | Expr<T>`),
+- Structures that contain expressions are explicit (`expr.object({...})`,
+  `expr.array([...])`). This keeps the field types shallow,
   which is what keeps type checking cheap (ADR 0007).
 
 ### Composition
@@ -697,18 +697,18 @@ An instance belongs to a **sandbox**, created with `createSandbox({ name, stores
 
 ## 13. Type safety
 
-- A store adapter carries its resource types: field names, value types, key and
-  generated fields. The manifest builder is generic over the instance's store
-  map, so store names, resource types, fields, rule value types and reference
-  value types are checked.
-- Field inputs are shallow: `T | Expr<T>`. Structures with expressions inside go
-  through explicit `seam.object` / `seam.array`, typed per member, not through
-  deep conditional types.
+- Resource handles carry field types and generated fields independently of a
+  running instance (ADR 0018). Entry handles carry their resource's type, so
+  field names and reference value types can be checked across stores.
+- Field inputs are shallow. Structures with expressions inside go through
+  explicit `expr.object` / `expr.array`, typed per member. Binding also checks
+  nested expressions and refuses `generated()` inside structures or scopes.
 - Stores without static types validate at run time with the same resource
   specs.
 - Type-checking cost is a design constraint (ADR 0007). The legacy builder's
   deep conditional types ran the checker out of memory on small changes. CI
-  measures type-check time.
+  measures type-check time and checks instantiation and memory limits for the
+  core and a synthetic large Drizzle schema.
 
 ## 14. Failures
 

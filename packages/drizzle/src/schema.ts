@@ -140,7 +140,7 @@ type Generated<T extends Table> = {
  * table's types are worked out only when a manifest uses the table.
  */
 export type DrizzleSchema<S> = {
-  readonly [K in keyof S]: S[K] extends Table
+  readonly [K in keyof S as K extends symbol ? never : K]: S[K] extends Table
     ? ResourceType<Fields<S[K]>, Generated<S[K]> & keyof Fields<S[K]>>
     : undefined
 }

@@ -33,6 +33,7 @@ const customers = pg.pgTable("app_customers", {
   id: pg.serial("id").primaryKey(),
   email: pg.text("email").notNull(),
   nickname: pg.text("nickname"),
+  payload: pg.jsonb("payload"),
   plan: pg.text("plan", { enum: ["free", "pro"] }).notNull(),
   balance: pg.numeric("balance").notNull(),
   joined_at: pg.timestamp("joined_at", { withTimezone: true }).notNull().defaultNow(),
@@ -100,6 +101,14 @@ describe("typed manifests from Drizzle", () => {
 
       // Compile-time checks only: never run, since some would also fail at definition time.
       const compileTimeOnly = () => {
+        // @ts-expect-error generated columns still require rules of the right value type
+        m.entry("wrongGeneratedRule", app.customers, { id: rule.token() })
+        // @ts-expect-error generated columns still require references of the right value type
+        m.entry("wrongGeneratedRef", app.customers, { id: expr.ref(customer, "email") })
+        // @ts-expect-error a broad JSON field is not generated
+        m.entry("generatedJson", app.customers, { payload: expr.generated() })
+        // @ts-expect-error a broad JSON condition cannot use generated()
+        m.absent(app.customers, { payload: expr.generated() })
         // @ts-expect-error unknown field
         m.entry("x1", app.customers, { emial: "a" })
         // @ts-expect-error wrong value type
@@ -142,6 +151,11 @@ describe("typed manifests from Drizzle", () => {
       m.update(customer, { plan: "gold" })
       // An update may re-declare a generated value (ADR 0013), only where the database generates.
       m.update(customer, { joined_at: expr.generated() })
+      const invalidUpdate = () => {
+        // @ts-expect-error a generated field does not accept a nullable string reference
+        m.update(customer, { id: expr.ref(customer, "nickname") })
+      }
+      void invalidUpdate
       // @ts-expect-error not a generated field
       m.update(customer, { email: expr.generated() })
       m.remove(order)

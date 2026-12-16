@@ -23,6 +23,7 @@ const { values } = parseArgs({
     dynamic: { type: "string", default: "0" },
     api: { type: "string", default: "typed" },
     "schema-only": { type: "boolean", default: false },
+    check: { type: "boolean", default: false },
   },
 })
 const T = Number(values.tables)
@@ -138,16 +139,22 @@ try {
 }
 const read = (label) => Number(new RegExp(`${label}:\\s+(\\d+)`).exec(output)?.[1])
 const time = (label) => new RegExp(`${label}:\\s+([\\d.]+)s`).exec(output)?.[1]
-console.log(
-  JSON.stringify({
-    api: values.api,
-    tables: T,
-    entries: values["schema-only"] ? 0 : E,
-    layers: L,
-    dynamic: D,
-    instantiations: read("Instantiations"),
-    memoryKB: read("Memory used"),
-    checkSeconds: Number(time("Check time")),
-    totalSeconds: Number(time("Total time")),
-  }),
-)
+const metrics = {
+  api: values.api,
+  tables: T,
+  entries: values["schema-only"] ? 0 : E,
+  layers: L,
+  dynamic: D,
+  instantiations: read("Instantiations"),
+  memoryKB: read("Memory used"),
+  checkSeconds: Number(time("Check time")),
+  totalSeconds: Number(time("Total time")),
+}
+console.log(JSON.stringify(metrics))
+if (values.check) {
+  const limits = { instantiations: 2_400_000, memoryKB: 360_000 }
+  if (!(metrics.instantiations <= limits.instantiations && metrics.memoryKB <= limits.memoryKB)) {
+    console.error(`over the typed-manifest limits ${JSON.stringify(limits)}; see ADR 0018`)
+    process.exitCode = 1
+  }
+}

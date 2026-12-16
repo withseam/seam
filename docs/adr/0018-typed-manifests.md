@@ -1,6 +1,6 @@
 # ADR 0018 — Typed manifests through resource and entry handles
 
-Status: proposed (#42). Builds on ADR 0001 and ADR 0007.
+Status: accepted (#42). Builds on ADR 0001 and ADR 0007.
 
 ## Context
 
@@ -62,7 +62,7 @@ A definition may return an object of its handles. They are published as `manifes
 - A removed entry's handle stays published, and using it is refused. This keeps the type `Manifest<H & HandlesOf<R>>` and the runtime object in agreement.
 - Returning nothing, or a single handle from a concise arrow, publishes nothing.
 - A definition is synchronous. Anything else it returns, such as a promise from an `async` callback, is refused both by the types and at run time, so later entries cannot be lost silently.
-- A name such as `__proto__` stays an own property.
+- Published handles are immutable. All own keys are kept, including symbol keys and `__proto__`.
 - If the definition's return type is an interface or a union, the published type may be `{}` while the runtime publishes the handles. The types then claim less than the runtime, which is safe.
 
 A parent does not have to publish every entry. For one it did not publish, `m.inherited(key, resource)` returns the inherited declaration. The resource is required and checked when the manifest is defined.
@@ -119,7 +119,10 @@ TypeScript cannot know some things, so the types are deliberately loose there an
 
 \* The first run, with a cold cache. The strings column was measured on the previous main with the same generator.
 
-\* The first run, with a cold cache.
+The merge candidate was also measured on Node 22 and 24. The 200-entry case
+on Node 22 used 1,777,307 instantiations and 254,619 KB. The 1,000-entry case
+used 2,101,655 instantiations and approximately 262,000 KB on either Node
+version. Check times on that run were 4.3 s and 6.3–6.9 s respectively.
 
 **Growth:**
 
@@ -134,7 +137,7 @@ Two choices keep unused tables free:
 - `defineStore` and `drizzleSchema` do not constrain their argument to resource types. A constraint made the compiler expand every table up front, which cost 1.1–1.6 M instantiations for a schema-only file.
 - Non-table exports of a schema module map to `undefined`, so a manifest cannot name a relation.
 
-CI will track the bench at 200 tables and 1,000 entries on instantiations and memory, as `typecost` does for the core. The limits are never raised to absorb a regression.
+CI runs the bench at 200 tables and 1,000 entries, with limits of 2.4 million instantiations and 360,000 KB of memory. `typecost` keeps a separate limit for the core. The limits are never raised to absorb a regression.
 
 ### 8. Alternatives considered
 
@@ -156,6 +159,6 @@ Nothing in the core changes per source.
 ## Consequences
 
 - Manifests are written with handles; the string builder is removed.
-- A reference can only name an entry declared earlier in the same definition or inherited, so forward references and self-references cannot be written. A self-reference is the only cycle a single entry could form. Properties such as "declaration order never changes a decided result" are tested over every order that can be written: orders in which each reference follows its target.
+- A new entry can reference only an earlier or inherited declaration. An inherited update can still introduce a cycle, including a self-reference, which planning explicitly refuses. Declaration-order properties are tested over every writable order in which each new entry reference follows its target.
 - Mistakes that earlier runs caught only at binding or verification, such as a misspelled field, a wrong value type or `generated()` on a column the database never fills, are caught at compile time.
 - Type-checking cost grows with the tables a test suite uses. The bench keeps it visible.

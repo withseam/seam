@@ -174,6 +174,26 @@ describe("an entry handle names one declaration", () => {
 })
 
 describe("published handles", () => {
+  test("a definition with no published handles exposes a frozen map", () => {
+    const empty = defineManifest("empty", () => {})
+    expect(Object.isFrozen(empty.handles)).toBe(true)
+    const concise = defineManifest("concise", (m) => m.entry("c", db.customers, { id: 1 }))
+    expect(Object.isFrozen(concise.handles)).toBe(true)
+  })
+
+  test("a symbol-named handle is published and inherited", () => {
+    const published = Symbol("customer")
+    const parent = defineManifest("symbol", (m) => ({
+      [published]: m.entry("c", db.customers, { id: 1 }),
+    }))
+    const child = parent.extend("updated", (m) => m.update(parent.handles[published], { id: 2 }))
+    expect(child.handles[published]).toBe(parent.handles[published])
+    expect(child.handles[published].key).toBe("c")
+    expect(() =>
+      parent.extend("clash", (m) => ({ [published]: m.entry("d", db.customers, { id: 3 }) })),
+    ).toThrow(/already publishes/)
+  })
+
   test("a child may not publish a different handle under a parent's name", () => {
     expect(() =>
       a.extend("clash", (m) => ({
@@ -206,6 +226,7 @@ describe("review of #119", () => {
         }),
       ).toThrow(/synchronous.*promise/)
       await new Promise((resolve) => setTimeout(resolve, 10))
+      expect(unhandled).toEqual([])
     } finally {
       process.off("unhandledRejection", onUnhandled)
     }
@@ -236,6 +257,10 @@ describe("review of #119", () => {
     expect(() => defineStore("x", { a: { qty: 1 } })).toThrow(/not a resource type/)
     expect(() => defineStore("x", { a: "rows" })).toThrow(/not a resource type/)
     expect(() => defineStore("x", { a: { name: 3 } })).toThrow(/not a resource type/)
+    expect(() => defineStore("x", { a: new Date() })).toThrow(/not a resource type/)
+    expect(() => defineStore("x", { a: Object.create({ name: "inherited" }) })).toThrow(
+      /not a resource type/,
+    )
     expect(defineStore("x", { a: resourceType<{ id: number }>("t_a") }).a).toEqual({
       store: "x",
       resource: "t_a",

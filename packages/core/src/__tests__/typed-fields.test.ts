@@ -5,6 +5,7 @@ import {
   defineStore,
   expr,
   memoryStore,
+  resource,
   resourceType,
   rule,
 } from "../index.js"
@@ -29,6 +30,18 @@ const db = () =>
   })
 
 describe("field types are checked when binding (JSON included)", () => {
+  test("an untyped scope cannot use generated values nested in a condition", async () => {
+    const store = db()
+    const seam = createSeam({ stores: { db: store } })
+    const manifest = defineManifest("s", (s) => {
+      s.entry("a", docs, { title: "first" })
+      s.absent(resource("db", "docs"), { payload: expr.object({ value: expr.generated() }) })
+    })
+    await expect(seam.setup(manifest)).rejects.toThrow(/absent\(docs\)\.payload\.value: generated/)
+    expect(store.all("docs")).toEqual([])
+    await expect(seam.verify(manifest)).rejects.toThrow(/absent\(docs\)\.payload\.value: generated/)
+  })
+
   test("a json field accepts JSON-compatible rules, references and structures", async () => {
     const store = db()
     const seam = createSeam({ stores: { db: store } })

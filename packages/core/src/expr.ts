@@ -17,6 +17,11 @@ export abstract class Expr<T = SeamValue> {
   declare private readonly __expr: never
 }
 
+declare const generated: unique symbol
+
+/** An expression that supplies or checks a value itself. */
+export type ValueExpr<T> = Expr<T> & { readonly [generated]?: never }
+
 /** Concrete data. Whatever its shape, it is compared as data. */
 export class Literal<T extends SeamValue = SeamValue> extends Expr<T> {
   readonly value: T
@@ -68,7 +73,9 @@ export class RefExpr<T = SeamValue> extends Expr<T> {
  * A value the store assigns at setup (an auto-increment key, a server
  * timestamp). Verification accepts any value and observes it.
  */
-export class GeneratedExpr<T = SeamValue> extends Expr<T> {
+export class GeneratedExpr extends Expr {
+  declare readonly [generated]: true
+
   constructor() {
     super()
     Object.freeze(this)
