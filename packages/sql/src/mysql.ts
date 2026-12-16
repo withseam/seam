@@ -6,7 +6,7 @@
 
 import mysql from "mysql2/promise"
 import { Instant, type SeamValue } from "@withseam/core"
-import { assertIdentifier, endpointOf, type Dialect, type Row } from "./dialect.js"
+import { assertIdentifier, networkUrl, type Dialect, type Row } from "./dialect.js"
 import { fractionalPrecision, type SqlColumn, type SqlTable } from "./schema.js"
 import { fromDriverValue, toDriverValue } from "./values.js"
 
@@ -65,8 +65,14 @@ function columnType(dataType: string, columnType: string): SqlColumn["type"] {
 }
 
 export function mysqlDialect(options: MysqlOptions): Dialect {
+  const url = networkUrl(options.uri, ["mysql:"])
+  if (["socketPath", "stream"].some((name) => url.searchParams.has(name))) {
+    throw new Error("[@withseam/sql] MySQL: network endpoint overrides are unsupported")
+  }
+  const endpoint = url.host
+  url.port ||= "3306"
   const pool = mysql.createPool({
-    uri: options.uri,
+    uri: url.href,
     connectionLimit: options.connectionLimit ?? 4,
     dateStrings: true,
     supportBigNumbers: true,
@@ -86,13 +92,21 @@ export function mysqlDialect(options: MysqlOptions): Dialect {
 
   return {
     name: "mysql",
-    async target() {
-      const [{ name }] = (await query("SELECT DATABASE() AS name", [])) as [{ name: string | null }]
+    async target(tables = []) {
+      const [{ name, caseMode }] = (await query(
+        "SELECT DATABASE() AS name, @@lower_case_table_names AS caseMode",
+        [],
+      )) as [{ name: string | null; caseMode: number }]
+      const domain = JSON.stringify(["mysql", url.host.toLowerCase(), name])
       return {
         kind: "external",
         system: "mysql",
-        endpoint: endpointOf(options.uri),
+        endpoint,
         names: name === null ? [] : [name],
+        storage: tables.map((table) => ({
+          domain,
+          partition: Number(caseMode) === 0 ? table : table.toLowerCase(),
+        })),
       }
     },
     quote,

@@ -197,6 +197,10 @@ export function s3Store(options: S3Options): S3Store {
       system: "s3",
       endpoint: endpoint.host,
       names: [...buckets],
+      storage: [...buckets].map((partition) => ({
+        domain: JSON.stringify(["s3", endpoint.host, endpoint.pathname]),
+        partition,
+      })),
     }),
     async materialize(resource, values) {
       checkResource(resource)
