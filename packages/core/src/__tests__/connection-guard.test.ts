@@ -116,6 +116,30 @@ describe("the connection guard", () => {
     expect(io).toMatchObject({ reads: 0, writes: 0 })
   })
 
+  test("overlapping storage claims are rejected before fixture writes or evidence reads", async () => {
+    const base = pg(["seam_test"])
+    const parent = { domain: "shared", partition: "rows", prefix: "own-" }
+    const child = { ...parent, prefix: "own-child-" }
+    const distinct = { ...parent, prefix: "other-own-" }
+    for (const [left, right] of [[parent, child], [child, parent]] as const) {
+      const first = external({ ...base, storage: [left] })
+      const second = external({ ...base, storage: [right] })
+      const seam = createSeam({ stores: { db: first.store, mirror: second.store } })
+      await expect(seam.setup(manifest)).rejects.toThrow(/overlap in physical/)
+      await expect(seam.verify(manifest)).rejects.toThrow(/overlap in physical/)
+      for (const { io } of [first, second]) expect(io).toMatchObject({ reads: 0, writes: 0 })
+    }
+    const first = external({ ...base, storage: [parent] })
+    const second = external({ ...base, storage: [distinct] })
+    await expect(
+      createSeam({ stores: { db: first.store, other: second.store } }).setup(manifest),
+    ).resolves.toBeDefined()
+    const self = external({ ...base, storage: [parent, child] })
+    await expect(createSeam({ stores: { db: self.store } }).setup(manifest)).rejects.toThrow(
+      /declares overlapping physical resources/,
+    )
+  })
+
   test("targets replace the default; [{}] allows everything, explicitly", async () => {
     const strict = external(pg(["seam_test"], "db.internal:5432"))
     await expect(
