@@ -245,6 +245,11 @@ absolute expiry. Every completeness or absence scope must name its key.
 See the [Redis adapter guide](../packages/redis/README.md) for its direct-key
 capability, connection guard, and runnable example.
 
+[`seam-s3`](../packages/s3/README.md) uses bucket-scoped discovery and content
+readback. It runs the same resource suite with a pinned RustFS server. It
+checks complete and absent scopes within a configured bucket, reads all list
+pages and refuses encoded content and incomplete reads. Cleanup is unavailable.
+
 Firebase Auth refuses a listing that reaches `listingCap`. Configure an
 integer from 1 to 500 (the default). The service may report only the capped
 count, so that count cannot establish that every user was read.

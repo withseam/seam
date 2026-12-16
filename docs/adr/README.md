@@ -27,3 +27,4 @@ ADRs are not edited after acceptance; a later ADR supersedes an earlier one.
 | [0020](0020-setup-owned-cleanup.md)            | Explicit cleanup with proof of setup ownership                                                 |
 | [0021](0021-sqlite-dialect.md)                 | SQLite through the SQL adapter with lossless storage reads and exact fixture readback           |
 | [0022](0022-prisma-schema-generator.md)        | Prisma ORM 7 generator for typed relational schemas                                             |
+| [0024](0024-s3-object-evidence.md)             | S3 object reads use buckets and conditional requests                                           |

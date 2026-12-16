@@ -169,6 +169,7 @@ See [DESIGN.md](./DESIGN.md) §12.
 | `seam-drizzle`  | Typed resources and the relational schema from Drizzle tables.                                                                                |
 | `seam-mailpit`  | MailPit messages, as event resources.                                                                                                         |
 | `seam-gcs`      | Google Cloud Storage objects.                                                                                                                 |
+| `seam-s3`       | S3-compatible object storage, verified against RustFS.                                                                                         |
 | `seam-firebase` | Firestore documents and Firebase Auth users.                                                                                                  |
 | `seam-redis`    | Namespaced Redis and Valkey string keys with exact expiry. [Example](./examples/redis-cache.mjs).                                             |
 
