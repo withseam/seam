@@ -4,3 +4,4 @@ dist/
 # Mutation testing (scripts/mutation.sh)
 reports/mutation/
 .stryker-tmp*/
+packages/drizzle/.type-bench/

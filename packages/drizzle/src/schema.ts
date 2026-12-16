@@ -17,37 +17,57 @@ import type {
   SeamValue,
 } from "seam-core"
 
-type Number_ =
-  | "MySqlInt"
-  | "MySqlMediumInt"
-  | "MySqlSmallInt"
-  | "MySqlTinyInt"
-  | "MySqlYear"
-  | "MySqlFloat"
-  | "MySqlDouble"
-  | "MySqlReal"
-  | "PgInteger"
-  | "PgSmallInt"
-  | "PgSerial"
-  | "PgSmallSerial"
-  | "PgReal"
-  | "PgDoublePrecision"
-type BigInt_ =
-  | "MySqlSerial"
-  | "MySqlBigInt53"
-  | "MySqlBigInt64"
-  | "PgBigInt53"
-  | "PgBigInt64"
-  | "PgBigSerial53"
-  | "PgBigSerial64"
-type Decimal_ =
-  | "MySqlDecimal"
-  | "MySqlDecimalNumber"
-  | "MySqlDecimalBigInt"
-  | "PgNumeric"
-  | "PgNumericNumber"
-  | "PgNumericBigInt"
-type String_ =
+/**
+ * The Seam value type of each supported Drizzle column type, by SQL type.
+ * Strings and JSON keep Drizzle's own data type (enum literals, `$type<T>()`).
+ */
+interface ValueTypes {
+  MySqlInt: number
+  MySqlMediumInt: number
+  MySqlSmallInt: number
+  MySqlTinyInt: number
+  MySqlYear: number
+  MySqlFloat: number
+  MySqlDouble: number
+  MySqlReal: number
+  PgInteger: number
+  PgSmallInt: number
+  PgSerial: number
+  PgSmallSerial: number
+  PgReal: number
+  PgDoublePrecision: number
+  MySqlSerial: bigint
+  MySqlBigInt53: bigint
+  MySqlBigInt64: bigint
+  PgBigInt53: bigint
+  PgBigInt64: bigint
+  PgBigSerial53: bigint
+  PgBigSerial64: bigint
+  MySqlDecimal: Decimal
+  MySqlDecimalNumber: Decimal
+  MySqlDecimalBigInt: Decimal
+  PgNumeric: Decimal
+  PgNumericNumber: Decimal
+  PgNumericBigInt: Decimal
+  MySqlBoolean: boolean
+  PgBoolean: boolean
+  MySqlBinary: Bytes
+  MySqlVarBinary: Bytes
+  MySqlTimestamp: Instant
+  MySqlTimestampString: Instant
+  MySqlDateTime: LocalDateTime
+  MySqlDateTimeString: LocalDateTime
+  // Drizzle's types do not record withTimezone: the store decides at bind time.
+  PgTimestamp: Instant | LocalDateTime
+  PgTimestampString: Instant | LocalDateTime
+  MySqlDate: LocalDate
+  MySqlDateString: LocalDate
+  PgDate: LocalDate
+  PgDateString: LocalDate
+  MySqlCustomColumn: SeamValue
+  PgCustomColumn: SeamValue
+}
+type Strings =
   | "MySqlChar"
   | "MySqlVarChar"
   | "MySqlText"
@@ -59,43 +79,20 @@ type String_ =
   | "PgUUID"
   | "PgEnumColumn"
   | "PgEnumObjectColumn"
-type Json_ = "MySqlJson" | "PgJson" | "PgJsonb"
+type Jsons = "MySqlJson" | "PgJson" | "PgJsonb"
 
-/** The Seam value type of a column, by its Drizzle column type. */
-type ValueOf<C extends ColumnConfig> = C["columnType"] extends Number_
-  ? number
-  : C["columnType"] extends BigInt_
-    ? bigint
-    : C["columnType"] extends Decimal_
-      ? Decimal
-      : C["columnType"] extends "MySqlBoolean" | "PgBoolean"
-        ? boolean
-        : C["columnType"] extends String_
-          ? C["data"] extends string
-            ? C["data"]
-            : string
-          : C["columnType"] extends "MySqlBinary" | "MySqlVarBinary"
-            ? Bytes
-            : C["columnType"] extends Json_
-              ? C["data"] extends SeamValue
-                ? C["data"]
-                : SeamValue
-              : C["columnType"] extends "MySqlTimestamp" | "MySqlTimestampString"
-                ? Instant
-                : C["columnType"] extends "MySqlDateTime" | "MySqlDateTimeString"
-                  ? LocalDateTime
-                  : // Drizzle's types do not record withTimezone: the store decides at bind time.
-                    C["columnType"] extends "PgTimestamp" | "PgTimestampString"
-                    ? Instant | LocalDateTime
-                    : C["columnType"] extends
-                          | "MySqlDate"
-                          | "MySqlDateString"
-                          | "PgDate"
-                          | "PgDateString"
-                      ? LocalDate
-                      : C["columnType"] extends "MySqlCustomColumn" | "PgCustomColumn"
-                        ? SeamValue
-                        : never // unsupported: drizzleTables refuses the table
+/** A column's Seam value type; `never` for types drizzleTables refuses. */
+type ValueOf<C extends ColumnConfig> = C["columnType"] extends keyof ValueTypes
+  ? ValueTypes[C["columnType"]]
+  : C["columnType"] extends Strings
+    ? Extract<C["data"], string> extends never
+      ? string
+      : Extract<C["data"], string>
+    : C["columnType"] extends Jsons
+      ? C["data"] extends SeamValue
+        ? C["data"]
+        : SeamValue
+      : never
 
 interface ColumnConfig {
   readonly columnType: string
@@ -137,11 +134,15 @@ type Generated<T extends Table> = {
     : never
 }[keyof Columns<T>]
 
-/** The resource types of a schema's tables; anything else in it (relations) is left out. */
+/**
+ * The resource types of a schema's tables. Anything else in it (relations)
+ * is `undefined`, so a manifest cannot name it. Mapped key by key, so a
+ * table's types are worked out only when a manifest uses the table.
+ */
 export type DrizzleSchema<S> = {
-  readonly [K in keyof S as S[K] extends Table ? K : never]: S[K] extends Table
+  readonly [K in keyof S]: S[K] extends Table
     ? ResourceType<Fields<S[K]>, Generated<S[K]> & keyof Fields<S[K]>>
-    : never
+    : undefined
 }
 
 /**

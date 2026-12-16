@@ -18,6 +18,11 @@ export interface EntryDef {
   readonly store: string
   readonly resource: string
   readonly fields: ReadonlyMap<string, FieldDef>
+  /**
+   * The handle issued when the entry was declared. It identifies the
+   * declaration: inherited entries keep it, and only it names the entry.
+   */
+  readonly declaration: EntryHandle
   /** Layers that added or changed the entry. */
   readonly touched: readonly number[]
 }
@@ -48,10 +53,9 @@ export interface ManifestBuilder {
   absent<R extends Resource>(resource: R, where: FieldConditions<R>): void
   /**
    * The handle of an entry a parent manifest declared, for a parent that did
-   * not return it. Given a resource, the entry must be of that resource; the
-   * check is made here, when the manifest is defined.
+   * not publish it. The entry must be of `resource`; checked here, when the
+   * manifest is defined.
    */
-  inherited(key: string): EntryHandle<Resource<Untyped, string>>
   inherited<R extends Resource>(key: string, resource: R): EntryHandle<R>
 }
 
@@ -94,10 +98,7 @@ export class Manifest<H extends Handles = Handles> {
   }
 
   /** A child manifest: this manifest plus a delta. */
-  extend<R>(
-    name: string,
-    build: (s: ManifestBuilder, inherited: H) => R,
-  ): Manifest<H & HandlesOf<R>> {
+  extend<R>(name: string, build: (s: ManifestBuilder) => R): Manifest<H & HandlesOf<R>> {
     if (this.layers.includes(name))
       throw new Error(`[seam] manifest "${name}" is already one of its ancestors`)
     return Manifest.compose(
@@ -120,7 +121,7 @@ export class Manifest<H extends Handles = Handles> {
     parentRemovals: ReadonlyMap<string, RemovalDef>,
     parentConstraints: readonly ConstraintDef[],
     parentHandles: Handles,
-    build: (s: ManifestBuilder, inherited: never) => unknown,
+    build: (s: ManifestBuilder) => unknown,
   ): Manifest {
     const layer = parentLayers.length
     const entries = new Map(parentEntries)
@@ -151,20 +152,21 @@ export class Manifest<H extends Handles = Handles> {
     const freezeEntry = (entry: EntryDef): EntryDef =>
       Object.freeze({ ...entry, touched: Object.freeze([...entry.touched]) })
 
-    const handleOf = (key: string, store: string, resource: string): EntryHandle => {
-      const handle = Object.freeze({ key, store, resource })
-      issued.add(handle)
-      return handle
-    }
-    const keyOf = (entry: EntryHandle, method: string): string => {
-      if (typeof entry?.key !== "string")
-        throw new Error(`[seam] manifest "${name}": ${method}() needs an entry handle`)
-      return entry.key
+    /** The live entry `handle` declared, if this manifest holds that declaration. */
+    const declared = (handle: EntryHandle, method: string, from = entries): EntryDef => {
+      const entry = typeof handle?.key === "string" ? from.get(handle.key) : undefined
+      if (!entry || entry.declaration !== handle)
+        throw new Error(
+          `[seam] manifest "${name}": ${method}() got a handle not declared by this manifest ` +
+            "(another manifest's entry, a removed entry, or a copy)",
+        )
+      return entry
     }
     const builder: ManifestBuilder = {
       entry(key, { store, resource }, fields) {
         guard()
         if (entries.has(key) || removals.has(key)) throw new Error(`${at(key)}: already declared`)
+        const declaration: EntryHandle = Object.freeze({ key, store, resource })
         entries.set(
           key,
           freezeEntry({
@@ -172,17 +174,17 @@ export class Manifest<H extends Handles = Handles> {
             store,
             resource,
             fields: toFields(key, fields as Record<string, unknown>),
+            declaration,
             touched: [layer],
           }),
         )
-        return handleOf(key, store, resource)
+        return declaration
       },
       update(handle, fields) {
         guard()
-        const key = keyOf(handle, "update")
+        const entry = declared(handle, "update")
+        const key = entry.key
         inherited(key, "update")
-        const entry = entries.get(key)
-        if (!entry) throw new Error(`${at(key)}: update() needs an inherited entry`)
         entries.set(
           key,
           freezeEntry({
@@ -194,10 +196,9 @@ export class Manifest<H extends Handles = Handles> {
       },
       remove(handle) {
         guard()
-        const key = keyOf(handle, "remove")
+        const entry = declared(handle, "remove")
+        const key = entry.key
         inherited(key, "remove")
-        const entry = entries.get(key)
-        if (!entry) throw new Error(`${at(key)}: remove() needs an inherited entry`)
         entries.delete(key)
         removals.set(key, Object.freeze({ entry, layer }))
       },
@@ -225,22 +226,22 @@ export class Manifest<H extends Handles = Handles> {
           }),
         )
       },
-      inherited(key: string, resource?: Resource): EntryHandle {
+      inherited(key: string, resource: Resource): EntryHandle {
         guard()
         const entry = parentEntries.get(key)
-        if (!entry)
-          throw new Error(`${at(key)}: inherited() needs an entry a parent manifest declared`)
-        if (resource && (resource.store !== entry.store || resource.resource !== entry.resource)) {
+        if (!entry || !entries.has(key))
+          throw new Error(`${at(key)}: inherited() needs a live entry a parent manifest declared`)
+        if (resource?.store !== entry.store || resource.resource !== entry.resource) {
           throw new Error(
-            `${at(key)}: declared as ${entry.store}.${entry.resource}, not ${resource.store}.${resource.resource}`,
+            `${at(key)}: declared as ${entry.store}.${entry.resource}, not ${resource?.store}.${resource?.resource}`,
           )
         }
-        return handleOf(key, entry.store, entry.resource)
+        return entry.declaration
       },
     } as ManifestBuilder
-    const returned = build(builder, parentHandles as never)
+    const returned = build(builder)
     open = false
-    const handles: Handles = Object.freeze({ ...parentHandles, ...handlesIn(name, returned) })
+    const handles = publish(name, returned, parentHandles, entries)
 
     for (const entry of entries.values()) {
       if ([...entry.fields.values()].every((field) => field.expr instanceof GeneratedExpr)) {
@@ -319,9 +320,16 @@ const sealEntry = (entry: EntryDef): EntryDef =>
 
 function checkRefs(expr: Expr, entries: ReadonlyMap<string, EntryDef>, where: string): void {
   for (const ref of refsOf(expr)) {
-    if (!entries.has(ref.entry)) {
+    const entry = entries.get(ref.entry)
+    if (!entry) {
       throw new Error(
-        `${where}: ref("${ref.entry}", "${ref.field}") targets no entry of this manifest`,
+        `${where}: a reference to "${ref.entry}" names no live entry of this manifest (removed, or never declared)`,
+      )
+    }
+    if (entry.declaration !== ref.declaration) {
+      throw new Error(
+        `${where}: a reference to "${ref.entry}.${ref.field}" uses a handle not declared by this manifest ` +
+          "(another manifest's entry of that key, or a copy)",
       )
     }
   }
@@ -333,21 +341,38 @@ function checkRefs(expr: Expr, entries: ReadonlyMap<string, EntryDef>, where: st
  */
 export type HandlesOf<R> = R extends Handles ? R : {}
 
-const issued = new WeakSet<object>()
-const isHandle = (value: unknown): value is EntryHandle =>
-  typeof value === "object" && value !== null && issued.has(value)
-
-function handlesIn(name: string, returned: unknown): Handles {
-  if (returned === undefined || isHandle(returned)) return {}
+/**
+ * The handles a manifest publishes: its parent's, plus those its definition
+ * returned. A returned handle must name a live entry of this manifest, and a
+ * name the parent publishes keeps its handle.
+ */
+function publish(
+  name: string,
+  returned: unknown,
+  parent: Handles,
+  entries: ReadonlyMap<string, EntryDef>,
+): Handles {
+  const live = (value: unknown): value is EntryHandle =>
+    typeof value === "object" &&
+    value !== null &&
+    entries.get((value as EntryHandle).key)?.declaration === value
+  // A concise arrow may return nothing or the one handle it declared.
+  if (returned === undefined || live(returned)) return parent
   if (typeof returned !== "object" || returned === null || Array.isArray(returned))
     throw new Error(
       `[seam] manifest "${name}": a definition returns nothing or an object of entry handles`,
     )
+  const handles: Record<string, EntryHandle> = { ...parent }
   for (const [key, value] of Object.entries(returned)) {
-    if (!isHandle(value))
-      throw new Error(`[seam] manifest "${name}": returned "${key}" is not an entry handle`)
+    if (!live(value))
+      throw new Error(
+        `[seam] manifest "${name}": "${key}" is not an entry handle declared by this manifest`,
+      )
+    if (Object.hasOwn(parent, key) && parent[key] !== value)
+      throw new Error(`[seam] manifest "${name}": a parent already publishes "${key}"`)
+    handles[key] = value
   }
-  return returned as Handles
+  return Object.freeze(handles)
 }
 
 export function defineManifest<R>(

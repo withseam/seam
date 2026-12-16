@@ -45,21 +45,26 @@ export interface Resource<
 }
 
 /** A store's resource handles, keyed as the schema keys them. */
-export type Store<S extends string, T extends Record<string, ResourceType>> = {
-  readonly [K in keyof T]: T[K] extends ResourceType<infer F, infer G> ? Resource<F, G, S> : never
+export type Store<S extends string, T> = {
+  readonly [K in keyof T]: T[K] extends ResourceType<infer F, infer G>
+    ? Resource<F, G, S>
+    : undefined
 }
 
 /**
  * The handles of a store named `name` in the sandbox. A manifest that uses
  * them works with any sandbox that registers a matching adapter under `name`.
  */
-export function defineStore<const S extends string, T extends Record<string, ResourceType>>(
+// T is not constrained to resource types: a constraint would make the
+// compiler expand every resource type of a large schema up front, and each
+// is needed only when a manifest names it (ADR 0018, type-checking cost).
+export function defineStore<const S extends string, T extends object>(
   name: S,
   types: T,
 ): Store<S, T> {
   return Object.freeze(
     Object.fromEntries(
-      Object.entries(types).map(([key, type]) => [
+      Object.entries(types as Record<string, ResourceType>).map(([key, type]) => [
         key,
         Object.freeze({ store: name, resource: type.name ?? key }),
       ]),

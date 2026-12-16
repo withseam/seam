@@ -56,6 +56,8 @@ export class RefExpr<T = SeamValue> extends Expr<T> {
   constructor(
     readonly entry: string,
     readonly field: string,
+    /** The handle of the declaration it names; a manifest accepts only its own (ADR 0018). */
+    readonly declaration: object,
   ) {
     super()
     Object.freeze(this)
@@ -141,7 +143,7 @@ export const expr = {
   ref: <R extends Resource, K extends keyof FieldsOf<R> & string>(
     entry: EntryHandle<R>,
     field: K,
-  ): RefExpr<FieldsOf<R>[K]> => new RefExpr(entry.key, field),
+  ): RefExpr<FieldsOf<R>[K]> => new RefExpr(entry.key, field, entry),
   rule: <T extends SeamValue>(rule: Rule<T>): RuleExpr<T> => new RuleExpr(rule),
   /** Accepted only on fields the store generates. */
   generated: (): GeneratedExpr => new GeneratedExpr(),
