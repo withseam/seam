@@ -2,15 +2,21 @@
 
 import { describe, expect, test } from "vitest"
 import {
+  Bytes,
+  Decimal,
   Instant,
+  LocalDate,
+  LocalDateTime,
   createSandbox,
   createSeam,
   defineManifest,
+  defineStore,
   expr,
   fixedClock,
   memoryStore,
   seededRandom,
   resource,
+  resourceType,
   type Sandbox,
   type StoreAdapter,
 } from "../index.js"
@@ -79,6 +85,50 @@ describe("a sandbox owns its stores; sandboxes are identified by object", () => 
 })
 
 describe("keys", () => {
+  test("scalar values keep their exact identity in a composite key", async () => {
+    const location = {
+      ordinal: 1n,
+      active: true,
+      token: new Bytes([0, 255]),
+      amount: new Decimal("1.50"),
+      // Outside Date's range, but valid as an exact epoch-nanosecond value.
+      at: Instant.fromEpochNanoseconds(10n ** 24n),
+      date: new LocalDate("2026-06-01"),
+      time: new LocalDateTime("2026-06-01T10:00:00.50"),
+    }
+    const schema = defineStore("db", { rows: resourceType<typeof location & { status: string }>() })
+    const db = memoryStore({ rows: { key: Object.keys(location) } })
+    const seam = createSeam({ stores: { db } })
+    const root = defineManifest("root", (m) => ({
+      row: m.entry("row", schema.rows, { ...location, status: "new" }),
+    }))
+    const before = await seam.setup(root)
+    expect(before.entries.row?.location).toEqual(location)
+
+    const equivalent = {
+      ...location,
+      token: new Bytes([0, 255]),
+      amount: new Decimal("01.5"),
+      at: Instant.fromEpochNanoseconds(location.at.epochNanoseconds),
+      date: new LocalDate("2026-06-01"),
+      time: new LocalDateTime("2026-06-01 10:00:00.5"),
+    }
+    expect(() => db.insert("rows", { ...equivalent, status: "other" })).toThrow(/duplicate key/)
+    db.insert("rows", {
+      ...equivalent,
+      at: Instant.fromEpochNanoseconds(location.at.epochNanoseconds + 1n),
+      status: "updated",
+    })
+    expect(db.update("rows", equivalent, { status: "updated" })).toBe(1)
+
+    const next = root.extend("next", (m) => m.update(root.handles.row, { status: "updated" }))
+    const result = await seam.verify(next, { before })
+    expect(result.snapshot.verdict).toBe("satisfied")
+    expect(result.snapshot.entries.row?.location).toEqual(location)
+    expect(db.delete("rows", equivalent)).toBe(1)
+    expect((await seam.verify(next, { before, explain: false })).snapshot.verdict).toBe("violated")
+  })
+
   test("a resource type without key fields is refused before any write", async () => {
     const rows: Record<string, unknown>[] = []
     const store: StoreAdapter = {
