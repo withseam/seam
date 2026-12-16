@@ -2,6 +2,11 @@ packages:
   - "packages/*"
   - "examples/*"
 
+# Nuxt's file tracer pulls in node-pre-gyp. Use the patched tar release
+# until node-pre-gyp updates its dependency.
+overrides:
+  "@mapbox/node-pre-gyp>tar": 8.0.2
+
 # Nuxt uses esbuild's platform package. Its install script is unnecessary.
 allowBuilds:
   esbuild@0.28.2: false
