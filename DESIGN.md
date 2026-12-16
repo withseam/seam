@@ -20,8 +20,9 @@ the fixtures they start from drift away from what the application really
 writes.
 
 Seam is **not** an ORM, a test runner, an environment provisioner, a data
-generator or a mock server. It complements environment provisioners,
-browser automation, test runners, ORMs, emulators and mock servers. The core depends on none of them.
+generator or a mock server. It complements environment provisioners, browser
+automation, test runners, ORMs, emulators and mock servers. The core depends
+on none of them.
 
 ### Design principles
 
