@@ -81,6 +81,38 @@ describe.skipIf(!run)("Chromium browser state", () => {
     ).toThrow(/exposeWebStorageValues must be a boolean/)
   })
 
+  test("one sandbox refuses overlapping storage prefixes but allows disjoint namespaces", async () => {
+    const manifest = defineManifest("empty", (m) => m.absent(state.localStorage, {}))
+    const sameContext = await context.newPage()
+    await sameContext.goto(origin)
+    const nested = createSeam({
+      stores: {
+        browser: browserStore(),
+        alias: playwrightStore({ page: sameContext, origin, prefix: "seam-nested-" }),
+      },
+    })
+    await expect(nested.verify(manifest)).rejects.toThrow(/stores "browser" and "alias" overlap/)
+
+    const separateContext = await browser.newContext()
+    try {
+      await separateContext.route("**/*", (route) =>
+        route.fulfill({ body: "<title>Another context</title>" }),
+      )
+      const separate = await separateContext.newPage()
+      await separate.goto(origin)
+      const disjoint = createSeam({
+        stores: {
+          browser: browserStore(),
+          otherPrefix: playwrightStore({ page, origin, prefix: "unrelated-" }),
+          otherContext: playwrightStore({ page: separate, origin, prefix }),
+        },
+      })
+      expect((await disjoint.verify(manifest)).passed).toBe(true)
+    } finally {
+      await separateContext.close()
+    }
+  })
+
   test("sets up and verifies all three resources without publishing their values", async () => {
     const seam = createSeam({ stores: { browser: browserStore() } })
     const fixture = defineManifest("browser fixture", (m) => {

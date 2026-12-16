@@ -6,7 +6,7 @@
 
 import pg from "pg"
 import { Instant, type SeamValue } from "@withseam/core"
-import { assertIdentifier, endpointOf, type Dialect, type Row } from "./dialect.js"
+import { assertIdentifier, networkUrl, type Dialect, type Row } from "./dialect.js"
 import { fractionalPrecision, type SqlColumn, type SqlTable } from "./schema.js"
 import { fromDriverValue, toDriverValue } from "./values.js"
 
@@ -62,8 +62,19 @@ function columnType(udt: string): SqlColumn["type"] {
 }
 
 export function postgresDialect(options: PostgresOptions): Dialect {
+  const url = networkUrl(options.connectionString, ["postgres:", "postgresql:"])
+  // pg gives URL query options priority over the authority; the connection
+  // guard and the physical storage claim must describe the actual endpoint.
+  if (["host", "hostaddr", "port"].some((name) => url.searchParams.has(name))) {
+    throw new Error(
+      "[@withseam/sql] PostgreSQL: put the host and port in the URL authority and remove endpoint overrides",
+    )
+  }
+  const endpoint = url.host
+  // Make the default part of the driver URL so PGPORT cannot change it later.
+  url.port ||= "5432"
   const pool = new pg.Pool({
-    connectionString: options.connectionString,
+    connectionString: url.href,
     max: options.max ?? 4,
     // extra_float_digits=3: a double's text always reads back as the same double.
     options: "-c TimeZone=UTC -c extra_float_digits=3",
@@ -80,15 +91,26 @@ export function postgresDialect(options: PostgresOptions): Dialect {
 
   return {
     name: "postgres",
-    async target() {
+    async target(tables = []) {
       const [{ name }] = (await query("SELECT current_database() AS name", [])) as [
         { name: string },
       ]
+      const domain = JSON.stringify(["postgresql", url.host.toLowerCase(), name])
+      const resolved = tables.length
+        ? ((await query(
+            "SELECT name, to_regclass(format('%I', name))::oid AS oid, current_schema() AS schema FROM unnest($1::text[]) AS names(name)",
+            [tables],
+          )) as { name: string; oid: number | null; schema: string | null }[])
+        : []
       return {
         kind: "external",
         system: "postgresql",
-        endpoint: endpointOf(options.connectionString),
+        endpoint,
         names: [name],
+        storage: resolved.map(({ name, oid, schema }) => ({
+          domain,
+          partition: oid === null ? JSON.stringify([schema, name]) : String(oid),
+        })),
       }
     },
     quote,

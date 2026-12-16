@@ -100,6 +100,7 @@ describe("GCS reads", () => {
       system: "gcs",
       endpoint: "gcs.invalid",
       names: ["seam-test"],
+      storage: [{ domain: '["gcs","gcs.invalid","/"]', partition: "seam-test" }],
     })
     expect(() => gcsStore({ url: "http://gcs.invalid", buckets: [] })).toThrow(/at least one/)
   })

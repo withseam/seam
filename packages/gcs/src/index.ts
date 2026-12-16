@@ -204,6 +204,10 @@ export function gcsStore(options: GcsOptions): StoreAdapter {
       system: "gcs",
       endpoint: endpointOf(base),
       names: [...buckets],
+      storage: [...buckets].map((partition) => ({
+        domain: JSON.stringify(["gcs", endpointOf(base), new URL(base).pathname]),
+        partition,
+      })),
     }),
     async materialize(resource, values) {
       if (resource !== "objects")

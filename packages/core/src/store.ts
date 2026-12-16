@@ -60,19 +60,31 @@ export interface FieldSpec {
 /** A conjunction of equalities. An empty filter matches every resource. */
 export type Filter = Readonly<Record<string, SeamValue>>
 
+/** Part of a physical store that a registration can read or write. */
+export interface StorageClaim {
+  /** Compare objects by identity and strings by value. Never include credentials. */
+  readonly domain: string | object
+  /** A table, bucket, or other partition in the domain; equal names can overlap. */
+  readonly partition: string
+  /** Omit for the whole partition. Nested prefixes overlap. */
+  readonly prefix?: string
+}
+
 /**
  * What an adapter is connected to (ADR 0017). `names` lists every namespace
  * the adapter can read or write (a database, a project, buckets), asked from
  * the server where it can tell; empty when the adapter cannot identify them.
  */
 export type StoreTarget =
-  | { readonly kind: "memory" }
+  | { readonly kind: "memory"; readonly storage?: readonly StorageClaim[] }
   | {
       readonly kind: "external"
       readonly system: string
       /** Where the client is configured to connect; never resolved. */
       readonly endpoint: string
       readonly names: readonly string[]
+      /** Known physical resources, independently of logical store names. */
+      readonly storage: readonly StorageClaim[]
     }
 
 export type OwnedCleanupOutcome = "deleted" | "gone" | "not-owned"

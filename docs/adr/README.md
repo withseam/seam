@@ -30,3 +30,4 @@ ADRs are not edited after acceptance; a later ADR supersedes an earlier one.
 | [0024](0024-s3-object-evidence.md)             | S3 object reads use buckets and conditional requests                                           |
 | [0025](0025-playwright-browser-state.md)      | Scope browser state by Chromium context, page, origin and key prefix                           |
 | [0026](0026-app-runtime-bridge.md)            | App-owned runtime state through a browser test entry point                                     |
+| [0027](0027-reject-overlapping-store-registrations.md) | Reject overlapping physical resource registrations before fixture writes and discovery |

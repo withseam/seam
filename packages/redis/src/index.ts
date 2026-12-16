@@ -146,6 +146,17 @@ export function redisStore({ url, namespace }: RedisOptions): RedisStore {
       system: "redis",
       endpoint: `${parsed.hostname}:${parsed.port || "6379"}`,
       names: [namespace],
+      storage: [
+        {
+          domain: JSON.stringify([
+            "redis",
+            parsed.hostname.toLowerCase(),
+            parsed.port || "6379",
+            parsed.pathname.slice(1) || "0",
+          ]),
+          partition: namespace,
+        },
+      ],
     }),
     async materialize(resource, values) {
       checkResource(resource)

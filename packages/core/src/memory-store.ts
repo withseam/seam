@@ -89,7 +89,10 @@ export function memoryStore(
 
   return {
     resources,
-    target: async () => ({ kind: "memory" }),
+    target: async () => ({
+      kind: "memory",
+      storage: Object.keys(resources).map((partition) => ({ domain: tables, partition })),
+    }),
     insert,
     async materialize(resource, values, recordOwnership) {
       const row = insert(resource, values)
