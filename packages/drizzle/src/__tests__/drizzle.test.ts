@@ -67,4 +67,17 @@ describe("PostgreSQL enums", () => {
       nullable: false,
     })
   })
+
+  test("an enum built from a TypeScript enum object is a string column too", () => {
+    enum Mood {
+      Happy = "happy",
+      Sad = "sad",
+    }
+    const mood = pg.pgEnum("mood", Mood)
+    const people = pg.pgTable("people", { id: pg.serial("id").primaryKey(), mood: mood("mood") })
+    expect(drizzleTables([people])[0]!.columns.find((c) => c.name === "mood")).toMatchObject({
+      type: "string",
+      nullable: true,
+    })
+  })
 })

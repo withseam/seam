@@ -111,17 +111,14 @@ export function postgresDialect(options: PostgresOptions): Dialect {
       if (tables.length === 0) return []
       const columns = await query(
         `SELECT table_name AS t, column_name AS c, udt_name AS udt, is_nullable AS n, column_default AS d,
-                is_identity AS ident, is_generated AS gen, datetime_precision AS p
+                is_identity AS ident, is_generated AS gen, datetime_precision AS p,
+                -- The type's kind, found by schema and name: 'e' for an enum.
+                (SELECT ty.typtype FROM pg_type ty JOIN pg_namespace ns ON ns.oid = ty.typnamespace
+                  WHERE ns.nspname = udt_schema AND ty.typname = udt_name) AS kind
            FROM information_schema.columns
           WHERE table_schema = current_schema() AND table_name = ANY($1)
           ORDER BY table_name, ordinal_position`,
         [tables],
-      )
-      // Enum types are named by the schema; their values are strings.
-      const enums = new Set(
-        (await query(`SELECT typname AS name FROM pg_type WHERE typtype = 'e'`, [])).map((r) =>
-          String(r.name),
-        ),
       )
       const keys = await query(
         `SELECT tc.table_name AS t, kcu.column_name AS c
@@ -142,7 +139,8 @@ export function postgresDialect(options: PostgresOptions): Dialect {
           name,
           primaryKey: keys.filter((k) => k.t === name).map((k) => String(k.c)),
           columns: own.map((c): SqlColumn => {
-            const type = enums.has(String(c.udt)) ? "string" : columnType(String(c.udt))
+            // An enum's values are strings.
+            const type = c.kind === "e" ? "string" : columnType(String(c.udt))
             return {
               name: String(c.c),
               type,

@@ -125,9 +125,17 @@ for (const database of databases) {
           "CREATE TABLE blog_labels (id SERIAL PRIMARY KEY, status blog_label_status NOT NULL)",
           [],
         )
-        expect(comparable(drizzleTables([labels]))).toEqual(
-          comparable(await dialect.introspect(["blog_labels"])),
-        )
+        // A same-named type in another schema must not change what a column is.
+        await dialect.query("DROP SCHEMA IF EXISTS seam_shadow_test CASCADE", [])
+        await dialect.query("CREATE SCHEMA seam_shadow_test", [])
+        await dialect.query("CREATE TYPE seam_shadow_test.int4 AS ENUM ('x')", [])
+        try {
+          expect(comparable(drizzleTables([labels]))).toEqual(
+            comparable(await dialect.introspect(["blog_labels"])),
+          )
+        } finally {
+          await dialect.query("DROP SCHEMA seam_shadow_test CASCADE", [])
+        }
         const seam = createSeam({
           stores: { db: sqlStore({ dialect, tables: drizzleTables([labels]) }) },
         })
@@ -140,6 +148,8 @@ for (const database of databases) {
           s.entry("label", "db", "blog_labels", { id: expr.generated(), status: "closed" }),
         )
         expect((await seam.verify(closed)).passed).toBe(false)
+        await dialect.query("DROP TABLE blog_labels", [])
+        await dialect.query("DROP TYPE blog_label_status", [])
       })
 
     test("a store built from Drizzle tables sets up and verifies", async () => {
