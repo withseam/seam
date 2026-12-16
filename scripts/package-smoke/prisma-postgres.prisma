@@ -1,0 +1,39 @@
+generator seam {
+  provider = "seam-prisma"
+  output   = "./postgres"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Status {
+  DRAFT @map("draft")
+  OPEN  @map("open")
+  @@map("PREFIX_status")
+}
+
+model Account {
+  id          BigInt    @id @default(autoincrement()) @map("account_id")
+  appId       String    @default(uuid()) @db.Uuid @map("app_uuid")
+  databaseId  String    @default(dbgenerated("gen_random_uuid()")) @db.Uuid @map("db_uuid")
+  displayName String?   @map("display_name")
+  balance     Decimal   @db.Decimal(14, 2)
+  state       Status    @default(DRAFT)
+  local       DateTime  @default(now()) @map("local_at")
+  absolute    DateTime  @default(now()) @db.Timestamptz(4) @map("absolute_at")
+  updated     DateTime  @updatedAt @map("updated_at")
+  avatar      Bytes?
+  confidence  Float?    @db.Real
+  notes       Note[]
+  @@map("PREFIX_accounts")
+}
+
+model Note {
+  accountId BigInt  @map("account_id")
+  number    Int     @map("note_number")
+  text      String
+  account   Account @relation(fields: [accountId], references: [id])
+  @@id([number, accountId])
+  @@map("PREFIX_notes")
+}
