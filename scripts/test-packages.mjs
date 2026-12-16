@@ -24,7 +24,8 @@ function archive(name) {
 }
 
 function installedVersion(name) {
-  return readJson(join(root, "node_modules", name, "package.json")).version
+  const workspace = name === "@redis/client" ? join(root, "packages", "redis") : root
+  return readJson(join(workspace, "node_modules", name, "package.json")).version
 }
 
 function checkConsumer(name, packages, peers = [], database = undefined) {
@@ -67,6 +68,14 @@ function checkConsumer(name, packages, peers = [], database = undefined) {
     copyFileSync(join(root, "examples/getting-started.mjs"), join(cwd, "getting-started.mjs"))
     execFileSync(process.execPath, ["getting-started.mjs"], { cwd, stdio: "inherit" })
   }
+  if (name === "redis" && database) {
+    copyFileSync(join(root, "examples/redis-cache.mjs"), join(cwd, "redis-cache.mjs"))
+    execFileSync(process.execPath, ["redis-cache.mjs"], {
+      cwd,
+      stdio: "inherit",
+      env: { ...process.env, SEAM_TEST_REDIS_URL: database },
+    })
+  }
   for (const driver of ["mysql2", "pg"]) {
     if (!peers.includes(driver)) {
       assert.ok(
@@ -107,17 +116,21 @@ function checkConsumer(name, packages, peers = [], database = undefined) {
     },
   )
   const databaseResult = database ? " with a database" : " (imports and types only)"
-  const sql = name === "mysql" || name === "postgres"
-  console.log(`Packed ${name} consumer passed${sql ? databaseResult : ""}`)
+  const needsService = name === "mysql" || name === "postgres" || name === "redis"
+  console.log(`Packed ${name} consumer passed${needsService ? databaseResult : ""}`)
 }
 
 try {
   const mysqlUrl = process.env.SEAM_TEST_MYSQL_URL
   const postgresUrl = process.env.SEAM_TEST_POSTGRES_URL
+  const redisUrl = process.env.SEAM_TEST_REDIS_URL
   if (process.env.SEAM_REQUIRE_INTEGRATION === "1" && (!mysqlUrl || !postgresUrl)) {
     throw new Error(
       "Packaged SQL integration requires SEAM_TEST_MYSQL_URL and SEAM_TEST_POSTGRES_URL",
     )
+  }
+  if (process.env.SEAM_REQUIRE_INTEGRATION === "1" && !redisUrl) {
+    throw new Error("Packaged Redis integration requires SEAM_TEST_REDIS_URL")
   }
   execFileSync(process.execPath, [join(root, "scripts/pack-packages.mjs"), archives], {
     stdio: "inherit",
@@ -131,6 +144,7 @@ try {
     mysqlUrl,
   )
   checkConsumer("postgres", ["seam-core", "seam-sql"], ["pg"], postgresUrl)
+  checkConsumer("redis", ["seam-core", "seam-redis"], ["@redis/client"], redisUrl)
 } finally {
   rmSync(work, { recursive: true, force: true })
 }
