@@ -39,11 +39,14 @@ export const reproposed = proposed.extend("reproposed", (m) => {
 
 - **The whole flow:** set up `start`, then for each step send the request and verify the next contract.
 - **One step alone:** set up `reproposed` as a fixture and run only the registration. The proposals are not replayed.
-- **Rejected requests:** a registration without a proposal, or a proposal whose mail fails, answers 400 and leaves exactly `start`.
-- **What the contracts catch:** the app can start with a deliberate bug.
-  - `other-customer` supersedes Bob's proposal.
-  - `first-space` registers the wrong space.
-  - `stale-cache` registers from an outdated in-memory cache.
+- **Registering twice** creates no second prospect.
+- **Rejected requests:** a registration without a proposal, a refused mail and a stalled mail service each answer 400 and leave exactly `start`.
+- **The window:** a proposal made before the window is not evidence.
+- **What the contracts catch:** the app can start with a deliberate bug, and each test checks the exact path that fails.
+  - `other-customer` supersedes Bob's proposal (`bobProposal.status`).
+  - `skip-mail` sends no mail (`aliceN1Mail`).
+  - `first-space` registers the lot's first space (`aliceProspect.space_id`).
+  - `stale-cache` registers from an outdated in-memory cache (`aliceProspect.space_id`, only in the chained run).
 
 ```sh
 SEAM_TEST_POSTGRES_URL=postgres://… SEAM_TEST_MAILPIT_URL=http://127.0.0.1:8025 \
@@ -52,8 +55,6 @@ SEAM_TEST_POSTGRES_URL=postgres://… SEAM_TEST_MAILPIT_URL=http://127.0.0.1:802
 
 ## Lessons
 
-- **Write expected values; do not compute them from the application.**
-  - With `first-space`, the app writes the same wrong space into the proposal and the prospect, so the rows agree with each other. The contract still fails, because it names N2 itself.
-  - Expectations computed by code that mirrors the application can share its mistakes and pass with them. An earlier version of this example built its contracts with such a model. That is why the contracts here are written out.
+- **Write expected values; do not compute them from the application.** With `first-space`, the prospect points at the lot's first space. The contract names N2 itself, so it fails without reading what the app wrote. Expectations computed by code that works the way the app does (for example, "the space of the customer's proposal row") would share any mistake in that logic and pass with it. That is why the contracts here are written out.
 - **Run long flows both chained and from fixtures.** The `stale-cache` bug lives in the app's memory. A run from a fixture starts with an empty cache and passes; only the chained run, which went through the proposals, fails. Fixtures make single steps fast and independent, but they do not reproduce state outside the stores (#93).
-- **Seam checks what the contracts declare.** Undeclared fields, rows and messages are not checked unless a complete scope covers them. Each verification reports its coverage: what was in scope, and how each field was checked.
+- **Seam checks what the contracts declare.** Undeclared fields are never checked. Undeclared rows and messages are checked only inside a complete scope; for example, spaces outside lot `north` are not in `start`'s scope, so a change to them goes unnoticed. Each verification reports its coverage: what was in scope, and how each field was checked.

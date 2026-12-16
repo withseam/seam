@@ -98,47 +98,61 @@ describe.skipIf(!available)("parking flow", () => {
   }, 30_000)
 
   describe("what the contracts catch", () => {
+    /** The paths that failed, for a request that the app accepted. */
+    async function failedPaths(
+      request: ReturnType<typeof propose>,
+      before: Snapshot,
+      next: Manifest,
+    ) {
+      const { response, window } = await request
+      expect(response.status).toBe(200)
+      const result = await h.seam.verify(next, { before, window })
+      return result.failures.map((f) => f.path)
+    }
+
     test("a change to another customer's proposal", async () => {
       await h.useApp({ mutant: "other-customer" })
       const fixture = await h.seam.setup(start)
-      const { window } = await propose(fixture, "alice", "N1")
-      const result = await h.seam.verify(proposed, { before: fixture, window })
-      expect(result.passed).toBe(false)
-      expect(result.failures.map((f) => f.message).join("\n")).toMatch(/bobProposal/)
+      const paths = await failedPaths(propose(fixture, "alice", "N1"), fixture, proposed)
+      expect(paths).toContain("bobProposal.status")
     })
 
-    test("a prospect for the wrong space, even when the app is self-consistent", async () => {
-      // The app writes the lot's first space; the contract names N2 itself.
+    test("a missing mail", async () => {
+      await h.useApp({ mutant: "skip-mail" })
+      const fixture = await h.seam.setup(start)
+      const paths = await failedPaths(propose(fixture, "alice", "N1"), fixture, proposed)
+      expect(paths).toContain("aliceN1Mail")
+    })
+
+    test("a prospect for the wrong space", async () => {
+      // The contract names N2 itself, so it fails without reading what the app wrote.
       await h.useApp({ mutant: "first-space" })
       const fixture = await h.seam.setup(reproposed)
-      const { window } = await register(fixture, "alice")
-      expect((await h.seam.verify(registered, { before: fixture, window })).passed).toBe(false)
+      const paths = await failedPaths(register(fixture, "alice"), fixture, registered)
+      expect(paths).toContain("aliceProspect.space_id")
     })
 
     test("a stale in-memory cache shows only in the chained run", async () => {
       await h.useApp({ mutant: "stale-cache" })
-      // From a fixture, the app's cache is empty, so registration looks right.
+      // From a fixture, the app's cache is empty, so registration is right.
       const fixture = await h.seam.setup(reproposed)
-      const independent = await register(fixture, "alice")
-      expect(
-        (await h.seam.verify(registered, { before: fixture, window: independent.window })).passed,
-      ).toBe(true)
+      expect(await failedPaths(register(fixture, "alice"), fixture, registered)).toEqual([])
       // Driving the proposals through the app fills the cache with N1 first.
       await h.reset()
       const s0 = await h.seam.setup(start)
       const s1 = await step(s0, propose(s0, "alice", "N1"), proposed)
       const s2 = await step(s1, propose(s1, "alice", "N2"), reproposed)
-      const chained = await register(s2, "alice")
-      expect((await h.seam.verify(registered, { before: s2, window: chained.window })).passed).toBe(
-        false,
+      expect(await failedPaths(register(s2, "alice"), s2, registered)).toContain(
+        "aliceProspect.space_id",
       )
     })
   })
 
   test("the window: a proposal made before it is not evidence", async () => {
     const fixture = await h.seam.setup(start)
-    await propose(fixture, "alice", "N1")
+    expect((await propose(fixture, "alice", "N1")).response.status).toBe(200)
     const later = { start: now(), end: now() }
-    expect((await h.seam.verify(proposed, { before: fixture, window: later })).passed).toBe(false)
+    const result = await h.seam.verify(proposed, { before: fixture, window: later })
+    expect(result.failures.map((f) => f.path)).toContain("aliceN1.created_at")
   })
 })

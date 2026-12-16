@@ -21,6 +21,7 @@ export type Mutant =
   | "first-space" // registers the lot's first space, not the proposed one
   | "other-customer" // supersedes another customer's proposals
   | "stale-cache" // registers from a per-customer cache that re-proposals never update
+  | "skip-mail" // sends no proposal mail
 
 export interface App {
   readonly url: string
@@ -108,18 +109,21 @@ export async function startApp(options: {
         )
         const customer = await q("SELECT email FROM parking_customers WHERE id = $1", [customerId])
         const space = await q("SELECT code FROM parking_spaces WHERE id = $1", [spaceId])
-        const sent = await fetch(`${options.mailpitUrl}/api/v1/send`, {
-          method: "POST",
-          // A stalled mail service must not hold the database client.
-          signal: AbortSignal.timeout(options.mailTimeoutMs ?? 5000),
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            From: { Email: "parking@lots.example" },
-            To: [{ Email: customer.email }],
-            Subject: "Parking proposal",
-            Text: `Proposed space: ${space.code}`,
-          }),
-        })
+        const sent =
+          mutant === "skip-mail"
+            ? { ok: true, status: 200 }
+            : await fetch(`${options.mailpitUrl}/api/v1/send`, {
+                method: "POST",
+                // A stalled mail service must not hold the database client.
+                signal: AbortSignal.timeout(options.mailTimeoutMs ?? 5000),
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({
+                  From: { Email: "parking@lots.example" },
+                  To: [{ Email: customer.email }],
+                  Subject: "Parking proposal",
+                  Text: `Proposed space: ${space.code}`,
+                }),
+              })
         if (!sent.ok) throw new Error(`the mail was not accepted: ${sent.status}`)
         await client.query("COMMIT")
         if (mutant !== "stale-cache" || !cache.has(customerId)) cache.set(customerId, spaceId)
