@@ -118,9 +118,9 @@ Score is `(killed + timeout) / (killed + timeout + survived + no coverage)`.
 **Cost:**
 
 - **Locally:** 97 minutes of wall time and 546 CPU-minutes for the run.
-  - The nine files of the first run took 86 minutes. That is more than before (`decide.ts` 24 → 32 min, `values.ts` 13 → 22 min); the cause, machine load or the tests added since, was not isolated.
+  - The nine files of the first run took 86 minutes. That is more than before (`decide.ts` 24 → 31.5 min, `values.ts` 13 → 22 min); the cause, machine load or the tests added since, was not isolated.
   - The eight other files measured added 11 minutes.
-- **On a GitHub-hosted runner:** run 49531474359 (workflow_dispatch at 96c92d8, 19 files, `related` on) took 1 h 37 min and **failed**. Its logs could not be downloaded; `store.ts` is unchanged at that commit and, with `related` on, stops Stryker as it did locally, which is the likely cause.
+- **On a GitHub-hosted runner:** run 49531474359 (workflow_dispatch at 96c92d8, 19 files, `related` on) took 1 h 37 min and **failed**. Its logs were not inspected; `store.ts` is unchanged at that commit and, with `related` on, stops Stryker as it did locally, which is the likely cause.
 - **There is no CI baseline yet.** The comparison uses only successful runs, so the first successful weekly run becomes the baseline.
 
 **Type-only files.** `store.ts` holds only types, so Vitest found no test related to it and Stryker stopped ("No tests were executed"). With `vitest.related` off, Stryker runs every test in the dry run; per-test coverage still chooses the tests for each mutant. A file without mutants then reports n/a with an empty `files` object, and the comparison prints no row for it. A source file that does have mutants but no tests is not hidden: its mutants count as no coverage and lower its score.
