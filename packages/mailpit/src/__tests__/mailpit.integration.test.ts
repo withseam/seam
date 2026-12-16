@@ -12,7 +12,9 @@ import {
   type Seam,
 } from "@withseam/core"
 import { resourceConformanceSuite } from "@withseam/core/testkit"
-import { mailpitSchema, mailpitStore, type MailpitStore } from "../index.js"
+import { mailpitSchema, mailpitStore } from "../index.js"
+
+import { resetInbox } from "./reset-inbox.js"
 
 const url = process.env.SEAM_TEST_MAILPIT_URL
 if (!url && process.env.SEAM_REQUIRE_INTEGRATION === "1") {
@@ -27,7 +29,7 @@ const pause = () => new Promise((resolve) => setTimeout(resolve, 5))
 
 describe.skipIf(!url)("MailPit adapter", () => {
   // Built in a hook: a skipped suite's body still runs, and has no URL.
-  let mail: MailpitStore
+  let mail: ReturnType<typeof mailpitStore>
   let db: ReturnType<typeof memoryStore>
   let seam: Seam
   /** The application under test sends a mail. */
@@ -48,7 +50,7 @@ describe.skipIf(!url)("MailPit adapter", () => {
 
   beforeEach(async () => {
     mail = mailpitStore({ url: url! })
-    await mail.clear()
+    await resetInbox(url!)
     db = memoryStore({ users: { key: ["id"], generated: ["id"] } })
     seam = createSeam({ stores: { db, mail }, targets })
   })

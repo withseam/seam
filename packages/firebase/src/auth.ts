@@ -33,11 +33,6 @@ export interface FirebaseAuthOptions {
   readonly listingCap?: number
 }
 
-export interface FirebaseAuthStore extends StoreAdapter {
-  /** Deletes every user (emulator only). */
-  clear(): Promise<void>
-}
-
 const MAX_QUERY_USERS = 500
 
 const USERS: ResourceSpec = {
@@ -82,7 +77,7 @@ function checkId(value: string, what: string): string {
   return value
 }
 
-export function firebaseAuthStore(options: FirebaseAuthOptions): FirebaseAuthStore {
+export function firebaseAuthStore(options: FirebaseAuthOptions): StoreAdapter {
   checkId(options.projectId, "projectId")
   const cap = options.listingCap ?? MAX_QUERY_USERS
   if (!Number.isSafeInteger(cap) || cap < 1 || cap > MAX_QUERY_USERS) {
@@ -202,14 +197,6 @@ export function firebaseAuthStore(options: FirebaseAuthOptions): FirebaseAuthSto
         )
       }
       return ((await response.json()) as { localId?: string }).localId === location.uid
-    },
-    async clear() {
-      await fetch(
-        `${options.url.replace(/\/$/, "")}/emulator/v1/projects/${options.projectId}/accounts`,
-        {
-          method: "DELETE",
-        },
-      )
     },
   }
 }

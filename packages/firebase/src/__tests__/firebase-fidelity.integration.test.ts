@@ -8,12 +8,8 @@ import { SetupError, createSeam, defineManifest, expr, resource } from "@withsea
 
 // Firebase "demo-" projects exist only in the emulator; allowed explicitly (ADR 0017).
 const emulatorProjects = [{ names: /^projects\/demo-[a-z0-9-]+(\/databases\/\(default\))?$/ }]
-import {
-  firebaseAuthStore,
-  firestoreStore,
-  type FirebaseAuthStore,
-  type FirestoreStore,
-} from "../index.js"
+import { firebaseAuthStore, firestoreStore } from "../index.js"
+import { resetEmulators } from "./reset-emulators.js"
 
 const firestoreUrl = process.env.SEAM_TEST_FIRESTORE_URL
 const authUrl = process.env.SEAM_TEST_FIREBASE_AUTH_URL
@@ -23,13 +19,12 @@ if ((!firestoreUrl || !authUrl) && process.env.SEAM_REQUIRE_INTEGRATION === "1")
 
 describe.skipIf(!firestoreUrl || !authUrl)("Firebase adapters audit", () => {
   const projectId = "demo-seam-audit"
-  let docs: FirestoreStore
-  let auth: FirebaseAuthStore
+  let docs: ReturnType<typeof firestoreStore>
+  let auth: ReturnType<typeof firebaseAuthStore>
   beforeEach(async () => {
     docs = firestoreStore({ url: firestoreUrl!, projectId, collections: ["many"] })
     auth = firebaseAuthStore({ url: authUrl!, projectId })
-    await docs.clear()
-    await auth.clear()
+    await resetEmulators(firestoreUrl!, authUrl!, projectId)
   })
 
   test("guard: a collection listing reads every page (more than one 300-document page)", async () => {

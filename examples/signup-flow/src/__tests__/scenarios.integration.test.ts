@@ -17,11 +17,13 @@ import {
   type Seam,
   type Snapshot,
 } from "@withseam/core"
-import { mailpitStore, type MailpitStore } from "@withseam/mailpit"
+import { mailpitStore } from "@withseam/mailpit"
 import { sqlStore, type Dialect } from "@withseam/sql"
 import { postgresDialect } from "@withseam/sql/postgres"
 import { SCHEMA, startApp, type App } from "../app.js"
 import { signedUp, upgraded } from "../manifests.js"
+
+import { resetInbox } from "../../../../packages/mailpit/src/__tests__/reset-inbox.js"
 
 const databaseUrl = process.env.SEAM_TEST_POSTGRES_URL
 const mailpitUrl = process.env.SEAM_TEST_MAILPIT_URL
@@ -35,7 +37,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
 describe.skipIf(!databaseUrl || !mailpitUrl)("sign-up flow, stitched by state contracts", () => {
   // Built in a hook: a skipped suite's body still runs, and has no URLs.
   let dialect: Dialect
-  let mail: MailpitStore
+  let mail: ReturnType<typeof mailpitStore>
   let app: App
   let seam: Seam
   const call = async (path: string, body: unknown) =>
@@ -53,7 +55,7 @@ describe.skipIf(!databaseUrl || !mailpitUrl)("sign-up flow, stitched by state co
   })
   beforeEach(async () => {
     await dialect.query("DELETE FROM signup_users", [])
-    await mail.clear()
+    await resetInbox(mailpitUrl!)
     const db = sqlStore({ dialect, tables: await dialect.introspect(["signup_users"]) })
     seam = createSeam({
       sandbox: createSandbox({

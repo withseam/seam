@@ -28,11 +28,6 @@ export interface FirestoreOptions {
   readonly token?: string
 }
 
-export interface FirestoreStore extends StoreAdapter {
-  /** Deletes every document (emulator only). */
-  clear(): Promise<void>
-}
-
 type Value =
   | { nullValue: null }
   | { booleanValue: boolean }
@@ -169,7 +164,7 @@ function documentId(id: string, allowImportedId = false): string {
   return encodeURIComponent(id)
 }
 
-export function firestoreStore(options: FirestoreOptions): FirestoreStore {
+export function firestoreStore(options: FirestoreOptions): StoreAdapter {
   const base = options.url.replace(/\/$/, "")
   const root = `projects/${checkId(options.projectId, "projectId")}/databases/${checkId(options.database ?? "(default)", "database")}`
   const collections = new Map(
@@ -268,9 +263,6 @@ export function firestoreStore(options: FirestoreOptions): FirestoreStore {
         pageToken = page.nextPageToken
       } while (pageToken)
       return documents.map((d) => read(resource, d))
-    },
-    async clear() {
-      await fetch(`${base}/emulator/v1/${root}/documents`, { method: "DELETE" })
     },
   }
 }

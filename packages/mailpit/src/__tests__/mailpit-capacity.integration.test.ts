@@ -6,6 +6,8 @@
 import { beforeEach, describe, expect, test } from "vitest"
 import { mailpitStore } from "../index.js"
 
+import { resetInbox } from "./reset-inbox.js"
+
 const url = process.env.SEAM_TEST_MAILPIT_URL
 if (!url && process.env.SEAM_REQUIRE_INTEGRATION === "1") {
   throw new Error("[@withseam/mailpit] SEAM_TEST_MAILPIT_URL is required")
@@ -24,7 +26,7 @@ describe.skipIf(!url)("MailPit capacity", () => {
       }),
     })
   beforeEach(async () => {
-    await mailpitStore({ url: url! }).clear()
+    await resetInbox(url!)
   })
 
   test("a mailbox at its capacity is refused; below it, it is read", async () => {

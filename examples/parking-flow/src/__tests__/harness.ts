@@ -9,6 +9,8 @@ import { sqlStore } from "@withseam/sql"
 import { postgresDialect } from "@withseam/sql/postgres"
 import { SCHEMA, TABLES, startApp, type App, type Mutant } from "../app.js"
 
+import { resetInbox } from "../../../../packages/mailpit/src/__tests__/reset-inbox.js"
+
 const databaseUrl = process.env.SEAM_TEST_POSTGRES_URL
 const mailpitUrl = process.env.SEAM_TEST_MAILPIT_URL
 export const available = Boolean(databaseUrl && mailpitUrl)
@@ -54,7 +56,7 @@ export async function openHarness(): Promise<Harness> {
     seam,
     async reset() {
       for (const table of [...TABLES].reverse()) await dialect.query(`DELETE FROM ${table}`, [])
-      await mail.clear()
+      await resetInbox(mailpitUrl!)
     },
     async useApp(options = {}) {
       await app.close()
