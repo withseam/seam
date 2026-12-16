@@ -7,7 +7,6 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  readdirSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -17,15 +16,28 @@ import { basename, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 const root = fileURLToPath(new URL("../", import.meta.url))
-const output = resolve(process.argv[2] ?? join(root, "dist/packages"))
+const args = process.argv.slice(2)
+const release = args.includes("--release")
+const directories = args.filter((argument) => argument !== "--release")
+if (directories.length > 1 || directories[0]?.startsWith("-")) {
+  throw new Error("Usage: pack-packages.mjs [output directory] [--release]")
+}
+const output = resolve(directories[0] ?? join(root, "dist/packages"))
 const readJson = (file) => JSON.parse(readFileSync(file, "utf8"))
 const { engines, homepage, repository, bugs } = readJson(join(root, "package.json"))
-const packages = readdirSync(join(root, "packages"), { withFileTypes: true })
-  .filter((entry) => entry.isDirectory())
-  .map(({ name }) => ({
-    directory: name,
-    manifest: readJson(join(root, "packages", name, "package.json")),
-  }))
+// The list is also in dependency order for an eventual release.
+const allowlist = ["core", "sql", "drizzle", "prisma", "redis", "s3", "gcs", "firebase", "mailpit", "playwright"]
+const packages = allowlist.map((directory) => ({
+  directory,
+  manifest: readJson(join(root, "packages", directory, "package.json")),
+}))
+for (const { directory, manifest } of packages) {
+  assert.equal(manifest.name, `@withseam/${directory}`)
+  assert.equal(manifest.private, true)
+  assert.equal(manifest.license, "MIT")
+  assert.equal(manifest.version, packages[0].manifest.version, "Seam versions must match")
+}
+if (release) assert.match(packages[0].manifest.version, /^\d+\.\d+\.\d+-beta\.\d+$/)
 const versions = new Map(packages.map(({ manifest }) => [manifest.name, manifest.version]))
 const staging = mkdtempSync(join(tmpdir(), "seam-package-build-"))
 const archives = []
@@ -67,8 +79,8 @@ try {
       chmodSync(join(dest, entry), 0o755)
     }
 
-    const dependencies = Object.fromEntries(
-      Object.entries(manifest.dependencies ?? {}).map(([name, range]) => {
+    const resolveWorkspace = (ranges) => ranges && Object.fromEntries(
+      Object.entries(ranges).map(([name, range]) => {
         if (!range.startsWith("workspace:")) return [name, range]
         const version = versions.get(name)
         if (range !== "workspace:*" || !version) {
@@ -83,7 +95,7 @@ try {
     const packaged = {
       name: manifest.name,
       version: manifest.version,
-      private: true,
+      ...(release ? { publishConfig: { access: "public", tag: "beta" } } : { private: true }),
       description: manifest.description,
       license: manifest.license,
       type: "module",
@@ -95,8 +107,8 @@ try {
       files: ["dist"],
       exports,
       bin: manifest.bin,
-      ...(Object.keys(dependencies).length > 0 && { dependencies }),
-      peerDependencies: manifest.peerDependencies,
+      dependencies: resolveWorkspace(manifest.dependencies),
+      peerDependencies: resolveWorkspace(manifest.peerDependencies),
       peerDependenciesMeta: manifest.peerDependenciesMeta,
     }
     writeFileSync(join(dest, "package.json"), `${JSON.stringify(packaged, null, 2)}\n`)
@@ -124,6 +136,7 @@ try {
       filename: archive.filename,
       integrity: archive.integrity,
       size: archive.size,
+      files: archive.files.map(({ path }) => path),
     })
     console.log(archive.filename)
   }
