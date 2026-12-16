@@ -15,6 +15,8 @@ export interface Dialect {
   /** The placeholder for the 1-based parameter `index`. */
   placeholder(index: number): string
   query(sql: string, params: readonly unknown[]): Promise<Row[]>
+  /** SELECT without a WHERE clause, when the driver needs a lossless projection. */
+  select?(table: SqlTable): string
   /** Inserts a row (driver values) and returns the stored row (driver values). */
   insert(table: SqlTable, row: Row): Promise<Row>
   toDriver(value: SeamValue, column: SqlColumn): unknown

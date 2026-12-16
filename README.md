@@ -23,6 +23,9 @@ Build and install [a local tarball](./docs/packages.md), then run the
 [one-file example](./examples/getting-started.mjs) with Node 22 or 24. It
 uses memory, so you can try setup and verification without a database.
 
+The [in-memory SQLite example](examples/sqlite/README.md) uses a real SQL
+database without a driver dependency or Docker.
+
 ## Example: PostgreSQL, Drizzle and Mailpit
 
 ```ts
@@ -162,7 +165,7 @@ See [DESIGN.md](./DESIGN.md) §12.
 | Package         | What it is                                                                                                                                    |
 | --------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | `seam-core`     | Manifests, values, rules, setup and verification; a memory store; the adapter conformance kit (`seam-core/testkit`). No runtime dependencies. |
-| `seam-sql`      | Relational stores: MySQL (`seam-sql/mysql`) and PostgreSQL (`seam-sql/postgres`), with schema introspection.                                  |
+| `seam-sql`      | Relational stores and schema introspection (`seam-sql/mysql`, `seam-sql/postgres`, `seam-sql/sqlite`).                                        |
 | `seam-drizzle`  | Typed resources and the relational schema from Drizzle tables.                                                                                |
 | `seam-mailpit`  | MailPit messages, as event resources.                                                                                                         |
 | `seam-gcs`      | Google Cloud Storage objects.                                                                                                                 |
