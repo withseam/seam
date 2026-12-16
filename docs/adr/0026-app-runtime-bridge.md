@@ -41,10 +41,12 @@ state.
 
 - The same proposal manifest is exercised against Vue with Pinia and React
   with Zustand in Chromium, with database state represented by a separate
-  store. Neither framework becomes a Core dependency.
-- The bridge applies after client-side initialization. The example keeps
-  one app instance per document. SSR, Nuxt hydration, server sessions and
-  in-document replacement of an exposed store are outside the tested range.
+  store. The Nuxt example uses `useState` after hydration and a client
+  plugin registered only in its test build. Frameworks stay in the examples.
+- The bridge applies after client-side initialization. The examples keep
+  one app instance per document. Restoring state during SSR, server sessions
+  and in-document replacement of an exposed store are outside the tested
+  range.
 - Test and production build inputs remain separate. The hook's name is an
   implementation detail and does not provide access control for a deployed
   test build.
