@@ -287,6 +287,14 @@ answers 404 both for a missing document and for a missing database;
 @withseam/firebase lists the collection once before trusting a 404, so a misnamed
 `database` fails instead of reading as absent.
 
+### SQL connection addresses
+
+MySQL and PostgreSQL dialects take TCP URLs with a network host. The optional
+port defaults to 3306 or 5432 respectively. Specify the host and any custom
+port in the URL authority. PostgreSQL query parameters that override the
+endpoint and MySQL socket or stream overrides are rejected so the driver and
+sandbox guard agree about which target the connection uses.
+
 ### SQLite
 
 Import `sqliteDialect` from `@withseam/sql/sqlite`. Its default is an in-memory
