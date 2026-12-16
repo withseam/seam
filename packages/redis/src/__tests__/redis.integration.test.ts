@@ -1,5 +1,5 @@
 import { createClient, RESP_TYPES } from "@redis/client"
-import { afterAll, beforeAll, describe, expect, test } from "vitest"
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest"
 import {
   Bytes,
   Instant,
@@ -10,6 +10,7 @@ import {
   resourceType,
   valueEquals,
 } from "seam-core"
+import { resourceConformanceSuite } from "seam-core/testkit"
 import { sqlStore } from "seam-sql"
 import { postgresDialect } from "seam-sql/postgres"
 import { redisSchema, redisStore } from "../index.js"
@@ -58,6 +59,30 @@ describe.skipIf(!url)("Redis/Valkey string keys", () => {
         app.destroy()
       }
     }
+  })
+
+  describe("resource contract", () => {
+    const key = "conformance"
+    beforeEach(async () => {
+      await app.del(physical(key))
+    })
+    resourceConformanceSuite(
+      "Redis/Valkey",
+      {
+        store: () => adapter,
+        resource: "strings",
+        where: { key },
+        fixture: { key, value: bytes, expiresAt: null },
+        changed: { value: new Bytes([1]) },
+        async insert(values) {
+          if (typeof values.key !== "string" || !(values.value instanceof Bytes)) {
+            throw new Error("Invalid Redis conformance row")
+          }
+          await app.set(physical(values.key), Buffer.from(values.value.toUint8Array()))
+        },
+      },
+      { describe, test },
+    )
   })
 
   test("keeps binary data and a millisecond TTL beyond JavaScript's safe integers", async () => {
