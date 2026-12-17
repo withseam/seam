@@ -1,0 +1,18 @@
+{
+  "source": "a760cadd31f1a9bb1cf6a2a286959996cc5bf016",
+  "version": "0.2.0-beta.0",
+  "artifact": "16991304096",
+  "digest": "d8d3aca22b4f8afb06868d0639bd31377dc5ff85697456bbc2b6bded2e2cddc0",
+  "hashes": {
+    "withseam-core-0.2.0-beta.0.tgz": "13f0f4abc90279f262a57052f404fb24e0c83cfa577756bf2c3c5984a09bea75",
+    "withseam-sql-0.2.0-beta.0.tgz": "0c9aefd86234d7da1dc3fb9c7be0174ad1fc38da0c15991daa342b540af0b260",
+    "withseam-drizzle-0.2.0-beta.0.tgz": "2542b32646d9b0e1bd47179bd5cecab950998e23511047c54ffa61c633950ffc",
+    "withseam-prisma-0.2.0-beta.0.tgz": "d82a41351bd43e3a87b80f212793e40c55af780ca0280c415347aabd6fb05464",
+    "withseam-redis-0.2.0-beta.0.tgz": "fca39d84112a94f112ac87633146bc6d98babd0a16629e854ba6be8b04b73408",
+    "withseam-s3-0.2.0-beta.0.tgz": "2432a48985a6c1bcf9b6cb8c9cff2c1ce6876d372de3a24d8f91e0d099465e2b",
+    "withseam-gcs-0.2.0-beta.0.tgz": "3e4dae3d9af1428556d74ea3123d6f122043fd6eed2dedffa7fdee90d3fc6f64",
+    "withseam-firebase-0.2.0-beta.0.tgz": "cb2a9540b92c9fe90df135463cdc29edd27df2e02a512ffa06786748798c94b3",
+    "withseam-mailpit-0.2.0-beta.0.tgz": "3553e80d4012c0f4208ee288d0e7c6df8f64c8e11f7367bb139109df5ddbfc95",
+    "withseam-playwright-0.2.0-beta.0.tgz": "a533d7fefd2be4b33ec3f551cf4f313982b88a545d49ab12a17fdc80a298c20b"
+  }
+}

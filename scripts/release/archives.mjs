@@ -1,0 +1,203 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+export const repo = "withseam/seam";
+export const registry = "https://registry.npmjs.org/";
+export const packages = [
+  "core",
+  "sql",
+  "drizzle",
+  "prisma",
+  "redis",
+  "s3",
+  "gcs",
+  "firebase",
+  "mailpit",
+  "playwright",
+];
+
+export function command(binary, args, cwd) {
+  try {
+    return execFileSync(binary, args, {
+      cwd,
+      maxBuffer: 32 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch (error) {
+    const detail = error.stderr
+      ?.toString()
+      .match(/\b(?:HTTP \d{3}|npm error code [A-Z0-9_]+)\b/)?.[0];
+    throw new Error(`${binary} ${args[0]} ${args[1] ?? ""} failed${detail ? ` (${detail})` : ""}`);
+  }
+}
+
+export function sha256(bytes) {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+const gh = (path) => JSON.parse(command("gh", ["api", path]));
+const api = `repos/${repo}`;
+
+export function verifyGitHub(receipt) {
+  const { source, version, artifact, digest } = receipt;
+  assert.match(source, /^[0-9a-f]{40}$/);
+  assert.match(version, /^\d+\.\d+\.\d+-beta\.\d+$/);
+  assert.match(artifact, /^[1-9]\d*$/);
+  assert.match(digest, /^[0-9a-f]{64}$/);
+  const metadata = gh(`${api}/actions/artifacts/${artifact}`);
+  assert.equal(metadata.expired, false, "The approved artifact expired");
+  assert.equal(metadata.name, `seam-beta-${source}`);
+  assert.equal(metadata.digest, `sha256:${digest}`, "GitHub artifact digest differs from approval");
+  const run = gh(`${api}/actions/runs/${metadata.workflow_run.id}`);
+  assert.equal(run.path, ".github/workflows/beta-dry-run.yml");
+  assert.equal(run.event, "workflow_dispatch");
+  assert.equal(run.head_branch, "main");
+  assert.equal(run.head_sha, source);
+  assert.equal(run.conclusion, "success");
+  assert.ok(
+    ["ahead", "identical"].includes(gh(`${api}/compare/${source}...main`).status),
+    "The approved commit is not on main",
+  );
+  const runs = gh(
+    `${api}/actions/workflows/ci.yml/runs?head_sha=${source}&branch=main&event=push&status=success`,
+  );
+  const required = ["test (node 22)", "test (node 24)"];
+  assert.ok(
+    runs.workflow_runs.some((ci) => {
+      const { jobs } = gh(`${api}/actions/runs/${ci.id}/attempts/${ci.run_attempt}/jobs`);
+      return required.every((name) =>
+        jobs.some((job) => job.name === name && job.conclusion === "success"),
+      );
+    }),
+    "The approved source lacks successful Node 22 and 24 main CI",
+  );
+  console.log(`Verified GitHub source ${source}, artifact ${artifact}, and both required CI jobs`);
+}
+
+function artifactFiles(version) {
+  return packages
+    .map((name) => `withseam-${name}-${version}.tgz`)
+    .concat("source-commit.txt", "SHA256SUMS", "pack-index.json");
+}
+
+function exactFiles(actual, expected) {
+  assert.deepEqual([...actual].sort(), [...expected].sort(), "Unexpected or missing archive files");
+}
+
+export function unpack(receipt, dir, input) {
+  const files = artifactFiles(receipt.version);
+  let zip;
+  try {
+    zip = input
+      ? readFileSync(input)
+      : command("gh", ["api", `${api}/actions/artifacts/${receipt.artifact}/zip`]);
+  } catch (error) {
+    throw new Error(
+      `${error.message}. Download the ZIP from the approved Actions run and supply --zip PATH.`,
+    );
+  }
+  assert.equal(sha256(zip), receipt.digest, "Approved ZIP SHA-256 mismatch");
+  const path = join(dir, "artifact.zip");
+  writeFileSync(path, zip);
+  exactFiles(command("unzip", ["-Z1", path]).toString().trim().split("\n"), files);
+  for (const name of files) writeFileSync(join(dir, name), command("unzip", ["-p", path, name]));
+}
+
+export function verifyArchives(receipt, dir, local = false) {
+  const { source, version, hashes } = receipt;
+  const files = artifactFiles(version);
+  exactFiles(readdirSync(dir), local ? files : [...files, "artifact.zip"]);
+  assert.equal(readFileSync(join(dir, "source-commit.txt"), "utf8").trim(), source);
+  const ledger = readFileSync(join(dir, "SHA256SUMS"), "utf8").trim().split("\n");
+  const index = JSON.parse(readFileSync(join(dir, "pack-index.json"), "utf8"));
+  assert.equal(index.length, packages.length);
+  assert.equal(ledger.length, packages.length);
+
+  return packages.map((name, position) => {
+    const filename = files[position];
+    const scoped = `@withseam/${name}`;
+    const path = join(dir, filename);
+    const bytes = readFileSync(path);
+    const hash = sha256(bytes);
+    assert.ok(ledger.includes(`${hash}  ${filename}`), `SHA256SUMS does not match ${filename}`);
+    if (hashes) assert.equal(hash, hashes[filename], `Reviewed SHA-256 mismatch for ${filename}`);
+    const integrity = `sha512-${createHash("sha512").update(bytes).digest("base64")}`;
+    const record = index[position];
+    assert.equal(record.name, scoped);
+    assert.equal(record.version, version);
+    assert.equal(record.filename, filename);
+    assert.equal(record.size, bytes.length);
+    assert.equal(record.integrity, integrity);
+
+    const tar = (...args) => command("tar", args);
+    const entries = tar("-tzf", path).toString().trim().split("\n");
+    assert.ok(
+      entries.every(
+        (entry) =>
+          /^package\/(?:LICENSE|README\.md|package\.json|dist\/(?:[\w-]+\/)*[\w.-]+\.(?:js|ts))$/.test(
+            entry,
+          ) && !entry.includes(".."),
+      ),
+      `Unexpected payload in ${filename}`,
+    );
+    const inventory = entries.map((entry) => entry.slice("package/".length));
+    exactFiles(inventory, record.files);
+    assert.ok(tar("-xOzf", path, "package/README.md").length > 0);
+    assert.ok(tar("-xOzf", path, "package/LICENSE").toString().includes("MIT License"));
+    const manifest = JSON.parse(tar("-xOzf", path, "package/package.json"));
+    assert.equal(manifest.name, scoped);
+    assert.equal(manifest.version, version);
+    assert.equal(manifest.license, "MIT");
+    assert.equal(manifest.type, "module");
+    assert.ok(!manifest.private);
+    assert.deepEqual(manifest.publishConfig, { access: "public", tag: "beta" });
+    assert.deepEqual(manifest.files, ["dist"]);
+    assert.deepEqual(manifest.repository, {
+      type: "git",
+      url: `git+https://github.com/${repo}.git`,
+      directory: `packages/${name}`,
+    });
+    assert.equal(manifest.homepage, `https://github.com/${repo}#readme`);
+    assert.equal(manifest.bugs.url, `https://github.com/${repo}/issues`);
+    assert.ok(manifest.engines.node?.includes("22"));
+    if (name !== "prisma") assert.ok(manifest.exports["."]);
+    for (const entry of Object.values(manifest.exports)) {
+      for (const target of [entry.types, entry.import]) {
+        assert.ok(
+          target?.startsWith("./dist/") && inventory.includes(target.slice(2)),
+          `Missing export for ${scoped}`,
+        );
+      }
+    }
+    if (name === "prisma") {
+      assert.deepEqual(manifest.bin, { "seam-prisma": "./dist/cli.js" });
+      assert.ok(inventory.includes(manifest.bin["seam-prisma"].slice(2)));
+    } else {
+      assert.equal(manifest.bin, undefined);
+    }
+    const dependencies = {
+      ...manifest.dependencies,
+      ...manifest.peerDependencies,
+      ...manifest.optionalDependencies,
+    };
+    if (name === "core") assert.deepEqual(dependencies, {});
+    for (const [dependency, range] of Object.entries(dependencies)) {
+      assert.ok(
+        !/^(?:workspace:|file:|link:|portal:|\/|\.)/.test(range) && !/^seam-/.test(dependency),
+        `Unresolved dependency ${dependency} in ${scoped}`,
+      );
+      if (dependency.startsWith("@withseam/")) {
+        assert.equal(range, version);
+        assert.ok(
+          packages.slice(0, position).includes(dependency.slice("@withseam/".length)),
+          `Dependency order for ${scoped} is invalid`,
+        );
+      }
+    }
+    console.log(`${scoped}@${version} ${bytes.length} bytes SHA-256 ${hash}`);
+    return { name: scoped, version, path, hash, integrity };
+  });
+}

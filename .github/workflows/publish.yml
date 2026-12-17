@@ -1,0 +1,89 @@
+name: Stage an npm beta
+
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: Approved main commit SHA
+        required: true
+        type: string
+      artifact:
+        description: Approved Beta package dry run artifact ID
+        required: true
+        type: string
+      digest:
+        description: Approved artifact ZIP SHA-256 (64 hex characters)
+        required: true
+        type: string
+      version:
+        description: Approved beta version
+        required: true
+        type: string
+      package:
+        description: Package short name (process the packages in release order)
+        required: true
+        type: choice
+        options: [core, sql, drizzle, prisma, redis, s3, gcs, firebase, mailpit, playwright]
+      submit:
+        description: Submit to npm staging after environment approval
+        default: false
+        type: boolean
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: npm-release
+  cancel-in-progress: false
+
+env:
+  RELEASE_SOURCE: ${{ inputs.source }}
+  RELEASE_ARTIFACT: ${{ inputs.artifact }}
+  RELEASE_DIGEST: ${{ inputs.digest }}
+  RELEASE_VERSION: ${{ inputs.version }}
+  RELEASE_PACKAGE: ${{ inputs.package }}
+
+jobs:
+  verify:
+    if: github.repository == 'withseam/seam' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm install --global npm@11.21.3 --ignore-scripts --registry=https://registry.npmjs.org/
+      - run: node scripts/release/beta.mjs ci-check
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  stage:
+    needs: verify
+    if: inputs.submit
+    runs-on: ubuntu-latest
+    environment: npm-release
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    steps:
+      - name: Require environment staging enablement
+        env:
+          SEAM_NPM_STAGE_ENABLED: ${{ vars.SEAM_NPM_STAGE_ENABLED }}
+        run: test "$SEAM_NPM_STAGE_ENABLED" = true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm install --global npm@11.21.3 --ignore-scripts --registry=https://registry.npmjs.org/
+      - run: node scripts/release/beta.mjs ci-stage
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SEAM_NPM_STAGE_ENABLED: ${{ vars.SEAM_NPM_STAGE_ENABLED }}
