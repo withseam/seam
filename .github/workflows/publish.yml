@@ -63,7 +63,7 @@ jobs:
 
   stage:
     needs: verify
-    if: inputs.submit
+    if: inputs.submit && inputs.version != '0.2.0-beta.0'
     runs-on: ubuntu-latest
     environment: npm-release
     permissions:

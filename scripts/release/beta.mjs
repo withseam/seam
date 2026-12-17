@@ -192,7 +192,7 @@ async function run() {
     !flags.local || (mode === "audit" && !flags.zip),
     "--local is available for artifact-only audit",
   )
-  const receipt = automated
+  let receipt = automated
     ? {
         source: process.env.RELEASE_SOURCE,
         version: process.env.RELEASE_VERSION,
@@ -203,15 +203,22 @@ async function run() {
 
   if (automated) {
     assert.ok(packages.includes(process.env.RELEASE_PACKAGE), "Choose an allowlisted package")
-    assert.notEqual(receipt.version, first.version, "The first beta uses the owner session")
     assert.equal(process.env.GITHUB_REPOSITORY, "withseam/seam")
     assert.equal(process.env.GITHUB_REF, "refs/heads/main")
     assert.equal(process.env.GITHUB_EVENT_NAME, "workflow_dispatch")
-    assert.equal(
-      process.env.GITHUB_SHA,
-      receipt.source,
-      "Dispatch the workflow on the approved source commit for provenance",
-    )
+    if (receipt.version === first.version) {
+      assert.equal(mode, "ci-check", "The first beta uses the owner session for staging")
+      for (const field of ["source", "artifact", "digest"]) {
+        assert.equal(receipt[field], first[field], `First beta approval differs for ${field}`)
+      }
+      receipt = first
+    } else {
+      assert.equal(
+        process.env.GITHUB_SHA,
+        receipt.source,
+        "Dispatch the workflow on the approved source commit for provenance",
+      )
+    }
     assert.ok(!flags.zip, "CI must download the approved artifact directly from GitHub")
     if (mode === "ci-stage")
       assert.equal(process.env.SEAM_NPM_STAGE_ENABLED, "true", "Staging is disabled")
@@ -229,6 +236,15 @@ async function run() {
     verifyNpm(work, !automated && mode !== "public")
     if (!automated) {
       await ownerBatch(work, candidates, mode)
+      return
+    }
+
+    if (receipt === first) {
+      for (const pkg of candidates) {
+        console.log(`${pkg.name} registry state: ${await publicState(pkg, true)}`)
+        submit(work, pkg, true, false)
+      }
+      console.log("First beta archive comparison and offline staging rehearsal passed")
       return
     }
 

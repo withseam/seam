@@ -11,6 +11,10 @@ local build. The release tooling can run from a newer main checkout.
 [Required CI](https://github.com/withseam/seam/actions/runs/49784671169) ·
 [Approved dry run](https://github.com/withseam/seam/actions/runs/49784678136)
 
+The **Stage an npm beta** workflow can verify the first beta receipt and
+rehearse staging without npm credentials. Enter the receipt values, select
+`core`, and leave **Submit** unchecked. This mode checks all ten packages.
+
 ### Verify on a Mac
 
 Use Node 24 and npm 11.21.3. GitHub CLI needs read access to the repository.
