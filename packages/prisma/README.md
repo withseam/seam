@@ -5,8 +5,9 @@ Prisma's schema metadata at generation time and writes a TypeScript module
 for `@withseam/core` and `@withseam/sql`. Seam uses the existing SQL dialect and
 requires no Prisma Client in the tests.
 
-Install the Seam generator and its SQL and core dependencies
-with Prisma CLI 7.10.1 and your SQL driver. For example, on PostgreSQL:
+Use Node 22.12 or newer on the 22.x line, or Node 24 or newer. Install
+the Seam generator and its SQL and core dependencies with Prisma CLI
+7.10.1 and your SQL driver. For example, on PostgreSQL:
 
 ```sh
 npm install -D @withseam/prisma@0.2.0-beta.0 @withseam/core@0.2.0-beta.0 \
