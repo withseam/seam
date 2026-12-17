@@ -6,11 +6,11 @@ Check what your application did, then use the same manifest to set up
 the next test. A single manifest can cover state across multiple stores.
 
 ```ts
-await signUpThroughTheApi();
-const before = await seam.assert(signedUp);
+await signUpThroughTheApi()
+const before = await seam.assert(signedUp)
 
-await upgradeThroughTheApi();
-await seam.assert(upgraded, { before });
+await upgradeThroughTheApi()
+await seam.assert(upgraded, { before })
 ```
 
 To run the upgrade on its own, start with `seam.setup(signedUp)` in fresh

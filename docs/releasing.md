@@ -107,13 +107,25 @@ gh release create seam-v0.2.0-beta.0 --repo withseam/seam --verify-tag \
   --prerelease --latest=false --title 'Seam 0.2.0-beta.0' --notes-file docs/first-beta-notes.md
 ```
 
-Open a documentation PR to remove the beta-pending and unpublished notices
-in the root README, [package guide](packages.md) and package READMEs. Keep
-the install examples on `@beta` and keep contributor instructions separate.
+The post-publication documentation patch updates the root README, package
+guide, and the Prisma and Redis installation instructions. The remaining
+package READMEs already link to the shared guide. Once the public smoke test
+passes, apply the draft and open a documentation PR:
+
+```sh
+git apply --unidiff-zero --check docs/first-beta-published.patch
+git apply --unidiff-zero docs/first-beta-published.patch
+```
+
 Update [release issue #70](https://github.com/withseam/seam/issues/70) with
-the pre-release link, public integrity and smoke results, and any follow-up
-for the next Trusted Publishing release. Mark the first npm beta complete
-in [roadmap #19](https://github.com/withseam/seam/issues/19).
+the pre-release link and verified smoke results. Suggested update for #70
+and the [roadmap #19](https://github.com/withseam/seam/issues/19) release section:
+
+> Seam 0.2.0-beta.0 is available for all ten @withseam packages under the
+> beta dist-tag. The public npm archives match the approved GitHub Actions
+> artifact. Clean installs passed for Memory, SQLite, PostgreSQL with
+> Drizzle, and PostgreSQL with Prisma. The GitHub pre-release is
+> seam-v0.2.0-beta.0. Trusted Publisher registration is tracked in #70.
 
 ## Subsequent betas with GitHub Actions
 
