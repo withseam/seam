@@ -1,0 +1,67 @@
+diff --git a/README.md b/README.md
+index 890cb48..bdc70fc 100644
+--- a/README.md
++++ b/README.md
+@@ -26,2 +26 @@ To test the upgrade on its own, start with
+-Use Node 22 or newer. **The npm beta is pending.** Once
+-`0.2.0-beta.0` is published, install the core in your test project with:
++Use Node 22 or newer. Install the Seam beta in your test project:
+@@ -33,2 +32,2 @@ npm install -D @withseam/core@0.2.0-beta.0
+-Today, [install candidate archives](docs/packages.md#use-candidate-tarballs-you-already-have)
+-if you have them, or [build and run the quickstarts from a checkout](docs/packages.md#run-the-quickstarts).
++See the [package guide](docs/packages.md) for adapters, local tarballs,
++and contributor quickstarts.
+diff --git a/docs/packages.md b/docs/packages.md
+index 5ce84bb..9dbd303 100644
+--- a/docs/packages.md
++++ b/docs/packages.md
+@@ -3,2 +3,17 @@
+-The npm beta is pending. If you have a set of candidate archives, install
+-them as shown below. Building them yourself requires a source checkout.
++Install the published beta in a Node 22+ test project. Use the same version
++of every Seam package in your project.
++
++```sh
++npm install -D @withseam/core@0.2.0-beta.0
++```
++
++For SQLite on Node 22.13 or newer, also install `@withseam/sql@0.2.0-beta.0`.
++For a PostgreSQL project using Drizzle, install:
++
++```sh
++npm install -D @withseam/core@0.2.0-beta.0 @withseam/sql@0.2.0-beta.0 \
++  @withseam/drizzle@0.2.0-beta.0 'pg@^8.23.1' drizzle-orm
++```
++
++For Prisma, see the [generator guide](../packages/prisma/README.md). The
++remaining build and tarball instructions are for checkout and local testing.
+diff --git a/packages/prisma/README.md b/packages/prisma/README.md
+index 44ac301..e6c0260 100644
+--- a/packages/prisma/README.md
++++ b/packages/prisma/README.md
+@@ -8 +8,9 @@ requires no Prisma Client in the tests.
+-Use Prisma CLI 7.10.1 with the current generator. Add it next to your
++Install the Seam generator and its SQL and core dependencies
++with Prisma CLI 7.10.1 and your SQL driver. For example, on PostgreSQL:
++
++```sh
++npm install -D @withseam/prisma@0.2.0-beta.0 @withseam/core@0.2.0-beta.0 \
++  @withseam/sql@0.2.0-beta.0 prisma@7.10.1 'pg@^8.23.1'
++```
++
++Add the generator next to your
+@@ -61 +69 @@ uses a different generator interface.
+-For a local tarball of this unpublished generator, follow the
++For a local build of the generator, follow the
+diff --git a/packages/redis/README.md b/packages/redis/README.md
+index cfc41c2..997efce 100644
+--- a/packages/redis/README.md
++++ b/packages/redis/README.md
+@@ -9,2 +9,2 @@ Valkey). CI runs against Valkey 8.1.6.
+-In a clean project, install the local `@withseam/core` and `@withseam/redis` tarballs
+-together using the [local build guide](https://github.com/withseam/seam/blob/main/docs/packages.md). The example also uses `@redis/client` to play the application.
++In a clean project, install the Seam beta and `@redis/client`. The example
++uses the Redis client to simulate the application.
+@@ -13 +13 @@ together using the [local build guide](https://github.com/withseam/seam/blob/mai
+-npm install ./packages/withseam-core-*.tgz ./packages/withseam-redis-*.tgz @redis/client@^5.12.5
++npm install -D @withseam/core@0.2.0-beta.0 @withseam/redis@0.2.0-beta.0 @redis/client@^5.12.5
