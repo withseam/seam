@@ -23,15 +23,14 @@ To test the upgrade on its own, start with
 
 ## Try it
 
-Use Node 22 or newer. **The npm beta is pending.** Once
-`0.2.0-beta.0` is published, install the core in your test project with:
+Use Node 22 or newer. Install the Seam beta in your test project:
 
 ```sh
 npm install -D @withseam/core@0.2.0-beta.0
 ```
 
-Today, [install candidate archives](docs/packages.md#use-candidate-tarballs-you-already-have)
-if you have them, or [build and run the quickstarts from a checkout](docs/packages.md#run-the-quickstarts).
+See the [package guide](docs/packages.md) for adapters, local tarballs,
+and contributor quickstarts.
 
 Run the [standalone memory example](examples/getting-started.mjs) with
 `node getting-started.mjs`. It creates an open shipment, simulates the
@@ -55,18 +54,18 @@ read a generated primary key from a fixture snapshot.
 
 ## Packages
 
-| Package | Use it for |
-| --- | --- |
-| [`@withseam/core`](packages/core/README.md) | Manifests, snapshots, the memory store, and the adapter testkit |
-| [`@withseam/sql`](packages/sql/README.md) | PostgreSQL, MySQL and SQLite |
-| [`@withseam/drizzle`](packages/drizzle/README.md) | Typed PostgreSQL and MySQL resources from Drizzle tables |
-| [`@withseam/prisma`](packages/prisma/README.md) | Generate typed PostgreSQL and MySQL resources from Prisma ORM 7 |
-| [`@withseam/mailpit`](packages/mailpit/README.md) | Mailpit messages |
-| [`@withseam/playwright`](packages/playwright/README.md) | Chromium cookies, Web Storage and test-only application state |
-| [`@withseam/gcs`](packages/gcs/README.md) | Google Cloud Storage objects |
-| [`@withseam/s3`](packages/s3/README.md) | S3-compatible object storage, tested with RustFS |
-| [`@withseam/firebase`](packages/firebase/README.md) | Firestore documents and Firebase Auth users |
-| [`@withseam/redis`](packages/redis/README.md) | Redis and Valkey string keys and their expiration |
+| Package                                                 | Use it for                                                      |
+| ------------------------------------------------------- | --------------------------------------------------------------- |
+| [`@withseam/core`](packages/core/README.md)             | Manifests, snapshots, the memory store, and the adapter testkit |
+| [`@withseam/sql`](packages/sql/README.md)               | PostgreSQL, MySQL and SQLite                                    |
+| [`@withseam/drizzle`](packages/drizzle/README.md)       | Typed PostgreSQL and MySQL resources from Drizzle tables        |
+| [`@withseam/prisma`](packages/prisma/README.md)         | Generate typed PostgreSQL and MySQL resources from Prisma ORM 7 |
+| [`@withseam/mailpit`](packages/mailpit/README.md)       | Mailpit messages                                                |
+| [`@withseam/playwright`](packages/playwright/README.md) | Chromium cookies, Web Storage and test-only application state   |
+| [`@withseam/gcs`](packages/gcs/README.md)               | Google Cloud Storage objects                                    |
+| [`@withseam/s3`](packages/s3/README.md)                 | S3-compatible object storage, tested with RustFS                |
+| [`@withseam/firebase`](packages/firebase/README.md)     | Firestore documents and Firebase Auth users                     |
+| [`@withseam/redis`](packages/redis/README.md)           | Redis and Valkey string keys and their expiration               |
 
 See [adapter guarantees and authoring](docs/adapters.md) and the
 [engine design](DESIGN.md).
