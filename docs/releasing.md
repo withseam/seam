@@ -134,14 +134,16 @@ The workflow run and artifact source must share the approved commit so
 npm provenance identifies the released source. Complete the dispatches
 before advancing main. Leave **Submit** unchecked for preflight. Check it
 for submission, then have a required environment reviewer review and
-approve the job. The staging job uses GitHub OIDC from a hosted runner.
+approve the job. The staging job checks the run's approval record and uses
+GitHub OIDC from a hosted runner.
 
 Dispatch and approve one package at a time in receipt order. Use the
 maintainer session to run `npm stage list`, `npm stage view`, and
 `npm stage download`. Compare the downloaded tarball's SHA-256 against the
 approved bundle before 2FA approval. Stage-only OIDC cannot perform those
 readbacks. Before retrying an interrupted job, reconcile the stage ID and
-published version with that same bundle. The workflow verifies published
+published version with that same bundle, then dispatch a fresh run for
+approval. The workflow verifies published
 predecessors, verifies and skips an already-published exact candidate, and
 relies on npm's single version reservation to prevent duplicate staging.
 Check the package's provenance after approval. Preserve the original bytes

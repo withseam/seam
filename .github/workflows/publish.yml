@@ -71,10 +71,17 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - name: Require environment staging enablement
+      - name: Require a fresh npm-release approval
         env:
+          GH_TOKEN: ${{ github.token }}
           SEAM_NPM_STAGE_ENABLED: ${{ vars.SEAM_NPM_STAGE_ENABLED }}
-        run: test "$SEAM_NPM_STAGE_ENABLED" = true
+        run: |
+          test "$SEAM_NPM_STAGE_ENABLED" = true || { echo "Staging is disabled"; exit 1; }
+          test "$GITHUB_RUN_ATTEMPT" = 1 || { echo "Reconcile on npm and dispatch a fresh run"; exit 1; }
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" \
+            | jq -e --arg actor "$GITHUB_ACTOR" 'any(.[];
+                .state == "approved" and .user.type == "User" and .user.login != $actor and
+                any(.environments[]; .name == "npm-release"))' >/dev/null
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
