@@ -5,8 +5,16 @@ Prisma's schema metadata at generation time and writes a TypeScript module
 for `@withseam/core` and `@withseam/sql`. Seam uses the existing SQL dialect and
 requires no Prisma Client in the tests.
 
-Use Prisma CLI 7.10.1 with the current generator. Add it next to your
-existing generators in `schema.prisma`:
+Use Node 22.12 or newer on the 22.x line, or Node 24 or newer. Install
+the Seam generator and its SQL and core dependencies with Prisma CLI
+7.10.1 and your SQL driver. For example, on PostgreSQL:
+
+```sh
+npm install -D @withseam/prisma@0.2.0-beta.0 @withseam/core@0.2.0-beta.0 \
+  @withseam/sql@0.2.0-beta.0 prisma@7.10.1 'pg@^8.23.1'
+```
+
+Add the generator next to your existing generators in `schema.prisma`:
 
 ```prisma
 generator seam {
@@ -58,7 +66,7 @@ columns. Scalar lists, explicit database namespaces, models without a
 primary key, and types unsupported by `@withseam/sql` are refused. Prisma ORM 8
 uses a different generator interface.
 
-For a local tarball of this unpublished generator, follow the
+For a local build of the generator, follow the
 [package build guide](https://github.com/withseam/seam/blob/main/docs/packages.md).
 Install the core, SQL and Prisma tarballs together with the driver for
 your database.

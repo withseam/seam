@@ -1,7 +1,22 @@
 # Install Seam packages
 
-The npm beta is pending. If you have a set of candidate archives, install
-them as shown below. Building them yourself requires a source checkout.
+Install the published beta in a Node 22+ test project. Use the same version
+of every Seam package in your project.
+
+```sh
+npm install -D @withseam/core@0.2.0-beta.0
+```
+
+For SQLite on Node 22.13 or newer, also install `@withseam/sql@0.2.0-beta.0`.
+For a PostgreSQL project using Drizzle, install:
+
+```sh
+npm install -D @withseam/core@0.2.0-beta.0 @withseam/sql@0.2.0-beta.0 \
+  @withseam/drizzle@0.2.0-beta.0 'pg@^8.23.1' drizzle-orm
+```
+
+For Prisma, see the [generator guide](../packages/prisma/README.md). The
+remaining build and tarball instructions are for checkout and local testing.
 
 ## Use candidate tarballs you already have
 
