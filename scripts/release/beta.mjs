@@ -6,7 +6,6 @@ import { parseArgs } from "node:util"
 import {
   command,
   distTag,
-  packages,
   registry,
   sha256,
   unpack,
@@ -144,6 +143,7 @@ function submit(cwd, pkg, dryRun, provenance) {
 
 async function ownerBatch(cwd, candidates, mode, bootstrap) {
   const pending = []
+  const approvals = []
   for (const pkg of candidates) {
     const state = await publicState(pkg, bootstrap)
     if (state === "published") {
@@ -155,6 +155,7 @@ async function ownerBatch(cwd, candidates, mode, bootstrap) {
     assert.ok(staged.length <= 1, `Multiple staging records for ${pkg.name}`)
     if (staged.length === 1) {
       verifyStaged(cwd, pkg, staged[0].id)
+      approvals.push(staged[0].id)
       continue
     }
     assert.equal(
@@ -166,8 +167,13 @@ async function ownerBatch(cwd, candidates, mode, bootstrap) {
     pending.push(pkg)
   }
 
-  if (mode === "staged")
+  if (mode === "staged") {
+    if (approvals.length) {
+      console.log("Approve in this order:")
+      for (const id of approvals) console.log(`npm stage approve ${id} --registry=${registry}`)
+    }
     assert.equal(pending.length, 0, "Some candidates are still awaiting submission")
+  }
   for (const pkg of pending) {
     if (mode === "verify") {
       submit(cwd, pkg, true, false)
@@ -198,7 +204,6 @@ async function run() {
   const receipt = selectReceipt(mode, process.env, first, { local: Boolean(flags.local) })
 
   if (automated) {
-    assert.ok(packages.includes(process.env.RELEASE_PACKAGE), "Choose an allowlisted package")
     assert.equal(process.env.GITHUB_REPOSITORY, "withseam/seam")
     assert.equal(process.env.GITHUB_REF, "refs/heads/main")
     assert.equal(process.env.GITHUB_EVENT_NAME, "workflow_dispatch")
@@ -225,11 +230,7 @@ async function run() {
     if (mode === "audit") return
     verifyNpm(work, !automated && mode !== "public")
     if (!automated) {
-      const scope =
-        receipt === first || mode === "public"
-          ? candidates
-          : candidates.filter((pkg) => pkg.name === `@withseam/${process.env.RELEASE_PACKAGE}`)
-      await ownerBatch(work, scope, mode, receipt === first)
+      await ownerBatch(work, candidates, mode, receipt === first)
       return
     }
 
@@ -242,33 +243,34 @@ async function run() {
       return
     }
 
-    // The OIDC identity can stage. The maintainer reconciles staged records separately.
-    const target = candidates.findIndex(
-      (pkg) => pkg.name === `@withseam/${process.env.RELEASE_PACKAGE}`,
-    )
-    for (const prerequisite of candidates.slice(0, target)) {
+    // The OIDC identity can stage but cannot read staged records back. Published
+    // packages are skipped, so a fresh run resumes after the maintainer approves.
+    for (const pkg of candidates) {
+      const state = await publicState(pkg, false)
+      if (state === "published") {
+        console.log(`${pkg.name} published bytes and dist-tag verified`)
+        continue
+      }
       assert.equal(
-        await publicState(prerequisite, false),
-        "published",
-        `Approve ${prerequisite.name} first`,
+        state,
+        "existing",
+        "Register Trusted Publishing on an existing public package first",
       )
-    }
-    const pkg = candidates[target]
-    const state = await publicState(pkg, false)
-    if (state === "published") {
-      console.log(`${pkg.name} published bytes and dist-tag verified`)
-      return
-    }
-    assert.equal(
-      state,
-      "existing",
-      "Register Trusted Publishing on an existing public package first",
-    )
-    const id = submit(work, pkg, mode === "ci-check", mode === "ci-stage")
-    if (id)
-      console.log(
-        `${pkg.name} submitted. Verify the staged tarball with the maintainer account. Stage ID: ${id}`,
+      if (mode === "ci-check") {
+        submit(work, pkg, true, false)
+        console.log(`${pkg.name} staging dry run passed`)
+        continue
+      }
+      const id = submit(work, pkg, false, true)
+      assert.match(
+        String(id),
+        /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i,
+        `${pkg.name}: unexpected npm stage ID. Reconcile with npm stage list before submitting again.`,
       )
+      console.log(`${pkg.name} submitted. Stage ID: ${id}`)
+    }
+    if (mode === "ci-stage")
+      console.log("Verify the staged tarballs with the maintainer account before approving them")
   } finally {
     rmSync(work, { recursive: true, force: true })
   }

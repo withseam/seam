@@ -17,8 +17,8 @@ local build. The release tooling can run from a newer main checkout.
 
 The **Stage an npm release** workflow (formerly Stage an npm beta) can
 verify the first beta receipt and rehearse staging without npm
-credentials. Enter the receipt values, select `core`, and leave **Submit**
-unchecked. This mode checks all ten packages.
+credentials. Enter the receipt values and leave **Submit** unchecked. This
+mode checks all ten packages.
 
 ### Verify on a Mac
 
@@ -175,8 +175,8 @@ gh api repos/withseam/seam/actions/artifacts/ARTIFACT_ID --jq '.digest | ltrimst
 
 The workflow run and artifact source must share the approved commit so
 npm provenance identifies the released source. Keep main frozen from the
-dry run until the last package is staged: pause merges, auto-merge and
-Dependabot. If main moves earlier, the remaining packages cannot be staged
+dry run until all ten packages are staged: pause merges, auto-merge and
+Dependabot. If main moves earlier, packages not yet staged cannot be staged
 from the approved source, and versions already public cannot be replaced,
 so the release continues as the next patch version.
 
@@ -191,39 +191,43 @@ node scripts/release/beta.mjs audit
 `audit` downloads the artifact, checks its digest, provenance run and main
 CI, and prints each archive's SHA-256.
 
-### Stage each package
+### Stage all packages
 
-[Stage an npm release](https://github.com/withseam/seam/actions/workflows/publish.yml)
-accepts the source SHA, artifact ID, ZIP SHA-256, version, and one package.
-Dispatch it on main in this order: `core`, `sql`, `drizzle`, `prisma`,
-`redis`, `s3`, `gcs`, `firebase`, `mailpit`, `playwright`. A package can be
-staged only after the packages before it are public.
+Dispatch [Stage an npm release](https://github.com/withseam/seam/actions/workflows/publish.yml)
+on main with the source SHA, artifact ID, ZIP SHA-256 and version, and
+check **Submit**. Review the run and approve the `npm-release` deployment.
+The staging job checks the run's approval record and stages all ten
+packages in dependency order with GitHub OIDC from a hosted runner. Leave
+**Submit** unchecked to run only the checks.
 
-For each package, check **Submit** and dispatch. Review the run and approve
-the `npm-release` deployment. The staging job checks the run's approval
-record and stages with GitHub OIDC from a hosted runner. Leave **Submit**
-unchecked to run only the checks.
-
-Stage-only OIDC cannot read the staged copy back, so check it from the
+Stage-only OIDC cannot read the staged copies back, so check them from the
 maintainer session before approving on npm:
 
 ```sh
-RELEASE_PACKAGE=PACKAGE node scripts/release/beta.mjs staged
-npm stage approve STAGE_ID --registry=https://registry.npmjs.org/
+node scripts/release/beta.mjs staged
 ```
 
-`staged` finds the package's staging record and requires its version, its
+`staged` finds each package's staging record and requires its version, its
 dist-tag (`latest` for `X.Y.Z`, `beta` for a beta) and the SHA-256 of the
 downloaded tarball to match the approved artifact. It prints the approval
-ID. Approve with 2FA, then dispatch the next package. Before retrying an
-interrupted job, reconcile the stage ID and published version with the
-same artifact, then dispatch a fresh run for approval. The workflow
-verifies published predecessors, verifies and skips an already-published
-exact candidate, and relies on npm's single version reservation to prevent
-duplicate staging. After approval, confirm that npm recorded provenance:
+commands in dependency order. In your npm account's **Staged Packages**,
+select the versions whose stage IDs `staged` printed, confirm the version
+and dist-tag, and wait for validation. Use **Add to batch** and approve
+with 2FA if batch actions are available. Otherwise run the printed
+commands in order.
+A package approved before its dependencies cannot be installed until they
+are approved too.
+
+If a run stops partway, run `staged`, approve the packages it verified,
+and dispatch a fresh run with the same inputs. The workflow verifies and
+skips already-published packages and relies on npm's single version
+reservation to prevent duplicate staging. After approval, confirm that npm
+recorded provenance:
 
 ```sh
-npm view @withseam/PACKAGE@VERSION dist.attestations.provenance --json
+for p in core sql drizzle prisma redis s3 gcs firebase mailpit playwright; do
+  npm view "@withseam/$p@VERSION" dist.attestations.provenance --json
+done
 ```
 
 ### Check and announce

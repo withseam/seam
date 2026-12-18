@@ -1,5 +1,4 @@
 import assert from "node:assert/strict"
-import { packages } from "./archives.mjs"
 
 // The first beta is pinned to its reviewed receipt. Later releases are
 // approved by the Actions artifact named in the RELEASE_* variables.
@@ -27,9 +26,6 @@ export function selectReceipt(mode, env, first, { local = false } = {}) {
       ["staged", "public", "audit"].includes(mode),
       "Stage later releases with the Stage an npm release workflow",
     )
-  }
-  if (mode === "staged") {
-    assert.ok(packages.includes(env.RELEASE_PACKAGE), "Choose an allowlisted package")
   }
   return receipt
 }
