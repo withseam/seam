@@ -12,13 +12,7 @@ const root = fileURLToPath(new URL("../../", import.meta.url))
 const readJson = (path) => JSON.parse(readFileSync(path, "utf8"))
 
 // A later release is checked against its approved Actions artifact.
-function approvedHashes() {
-  const receipt = {
-    source: process.env.RELEASE_SOURCE,
-    version: process.env.RELEASE_VERSION,
-    artifact: process.env.RELEASE_ARTIFACT,
-    digest: process.env.RELEASE_DIGEST,
-  }
+function approvedHashes(receipt) {
   verifyGitHub(receipt)
   const dir = mkdtempSync(join(tmpdir(), "seam-approved-"))
   try {
@@ -34,8 +28,8 @@ function approvedHashes() {
 }
 
 const first = readJson(join(root, "scripts/release/first-beta.json"))
-const { version, hashes } =
-  selectReceipt("public", process.env, first) === first ? first : approvedHashes()
+const receipt = selectReceipt("public", process.env, first)
+const { version, hashes } = receipt === first ? first : approvedHashes(receipt)
 const packages = Object.keys(hashes).map((file) => {
   assert.ok(file.startsWith("withseam-") && file.endsWith(`-${version}.tgz`))
   return `@withseam/${file.slice("withseam-".length, -`-${version}.tgz`.length)}`
