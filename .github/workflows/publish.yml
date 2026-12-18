@@ -19,11 +19,6 @@ on:
         description: Approved version (0.2.0 goes to latest, 0.2.0-beta.N to beta)
         required: true
         type: string
-      package:
-        description: Package short name (process the packages in release order)
-        required: true
-        type: choice
-        options: [core, sql, drizzle, prisma, redis, s3, gcs, firebase, mailpit, playwright]
       submit:
         description: Submit to npm staging after environment approval
         default: false
@@ -42,7 +37,6 @@ env:
   RELEASE_ARTIFACT: ${{ inputs.artifact }}
   RELEASE_DIGEST: ${{ inputs.digest }}
   RELEASE_VERSION: ${{ inputs.version }}
-  RELEASE_PACKAGE: ${{ inputs.package }}
 
 jobs:
   verify:
