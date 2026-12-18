@@ -265,7 +265,7 @@ async function run() {
       assert.match(
         String(id),
         /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i,
-        "Unexpected npm stage ID",
+        `${pkg.name}: unexpected npm stage ID. Reconcile with npm stage list before submitting again.`,
       )
       console.log(`${pkg.name} submitted. Stage ID: ${id}`)
     }
