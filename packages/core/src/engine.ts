@@ -292,6 +292,12 @@ export async function setup(env: RunEnvironment, manifest: Manifest): Promise<Sn
     const spec = specOf(env, entry)
     if (!spec.capabilities.setup || typeof env.stores[entry.store]!.materialize !== "function")
       throw new Error(`[seam] ${entry.store}.${entry.resource} does not support setup`)
+    for (const field of spec.requiredOnSetup ?? []) {
+      if (!entry.fields.has(field))
+        throw new Error(
+          `[seam] setup entry "${entry.key}" requires ${entry.store}.${entry.resource}.${field}. Supply a value, reference or rule with a sample.`,
+        )
+    }
     // Setup's readback knows the complete location of everything it writes.
     requireDiscovery(env, entry, [])
   }
