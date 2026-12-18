@@ -50,8 +50,7 @@ consumer. Repeat in a new sandbox with shifted IDs. See the
 ## Reuse a Drizzle schema
 
 For PostgreSQL, install the core, SQL and Drizzle packages with
-`drizzle-orm` and `pg`. Until the beta is published, use the
-[local tarballs](packages.md#install-in-an-existing-test-project). Migrate
+`drizzle-orm` and `pg` as in the [package guide](packages.md). Migrate
 a disposable test database and set `DATABASE_URL` to its connection string.
 This example assumes schema exports named `orders` and `lines` with
 generated primary keys. A Drizzle property such as `buyerEmail` maps to

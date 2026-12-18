@@ -6,11 +6,11 @@ Valkey). CI runs against Valkey 8.1.6.
 
 ## Run the example
 
-In a clean project, install the Seam beta and `@redis/client`. The example
+In a clean project, install Seam and `@redis/client`. The example
 uses the Redis client to simulate the application.
 
 ```sh
-npm install -D @withseam/core@0.2.0-beta.0 @withseam/redis@0.2.0-beta.0 @redis/client@^5.12.5
+npm install -D @withseam/core@0.2.0 @withseam/redis@0.2.0 @redis/client@^5.12.5
 SEAM_TEST_REDIS_URL=redis://127.0.0.1:6379 node redis-cache.mjs
 ```
 
