@@ -15,7 +15,7 @@ local build. The release tooling can run from a newer main checkout.
 [Required CI](https://github.com/withseam/seam/actions/runs/49784671169) ·
 [Approved dry run](https://github.com/withseam/seam/actions/runs/49784678136)
 
-The **Stage an npm beta** workflow can verify the first beta receipt and
+The **Stage an npm release** workflow (formerly Stage an npm beta) can verify the first beta receipt and
 rehearse staging without npm credentials. Enter the receipt values, select
 `core`, and leave **Submit** unchecked. This mode checks all ten packages.
 
@@ -144,6 +144,10 @@ first beta are staged by GitHub Actions with npm provenance.
 
 ### One-time setup
 
+Use Node 24 and npm 11.21.3 on the maintainer machine, with GitHub CLI
+signed in to an account that can read the repository, and `npm login`
+as an administrator of the `withseam` organization.
+
 Create [the `npm-release` environment](https://github.com/withseam/seam/settings/environments).
 Restrict its deployment branches to `main` and add yourself as a required
 reviewer. Self-review may stay allowed while the project has one
@@ -162,15 +166,29 @@ Merge the version bump and confirm that main CI passed both Node 22 and
 Node 24 jobs on the merge commit. Dispatch
 [Package dry run](https://github.com/withseam/seam/actions/workflows/beta-dry-run.yml)
 on main. Record the source commit, the artifact ID, and the artifact's
-ZIP SHA-256:
+ZIP SHA-256 as 64 hex characters:
 
 ```sh
-gh api repos/withseam/seam/actions/artifacts/ARTIFACT_ID --jq .digest
+gh api repos/withseam/seam/actions/artifacts/ARTIFACT_ID --jq '.digest | ltrimstr("sha256:")'
 ```
 
 The workflow run and artifact source must share the approved commit so
-npm provenance identifies the released source. Do not merge to main until
-every package is staged.
+npm provenance identifies the released source. Keep main frozen from the
+dry run until the last package is staged: pause merges, auto-merge and
+Dependabot. If main moves earlier, the remaining packages cannot be staged
+from the approved source, and versions already public cannot be replaced,
+so the release continues as the next patch version.
+
+Export the receipt for the maintainer commands below:
+
+```sh
+export RELEASE_SOURCE=SOURCE_SHA RELEASE_VERSION=VERSION \
+  RELEASE_ARTIFACT=ARTIFACT_ID RELEASE_DIGEST=ZIP_SHA256
+node scripts/release/beta.mjs audit
+```
+
+`audit` downloads the artifact, checks its digest, provenance run and main
+CI, and prints each archive's SHA-256.
 
 ### Stage each package
 
@@ -185,18 +203,18 @@ the `npm-release` deployment. The staging job checks the run's approval
 record and stages with GitHub OIDC from a hosted runner. Leave **Submit**
 unchecked to run only the checks.
 
-Stage-only OIDC cannot read the staged copy back, so use the maintainer
-session before approving on npm:
+Stage-only OIDC cannot read the staged copy back, so check it from the
+maintainer session before approving on npm:
 
 ```sh
-npm stage list @withseam/PACKAGE --json --registry=https://registry.npmjs.org/
-npm stage download STAGE_ID --registry=https://registry.npmjs.org/
-shasum -a 256 withseam-PACKAGE-VERSION-STAGE_ID.tgz
+RELEASE_PACKAGE=PACKAGE node scripts/release/beta.mjs staged
 npm stage approve STAGE_ID --registry=https://registry.npmjs.org/
 ```
 
-The SHA-256 must equal the package's line in the artifact's `SHA256SUMS`.
-Approve with 2FA, then dispatch the next package. Before retrying an
+`staged` finds the package's staging record and requires its version, its
+dist-tag (`latest` for `X.Y.Z`, `beta` for a beta) and the SHA-256 of the
+downloaded tarball to match the approved artifact. It prints the approval
+ID. Approve with 2FA, then dispatch the next package. Before retrying an
 interrupted job, reconcile the stage ID and published version with the
 same artifact, then dispatch a fresh run for approval. The workflow
 verifies published predecessors, verifies and skips an already-published
@@ -210,8 +228,6 @@ run the clean consumer smoke test against an empty local PostgreSQL
 database:
 
 ```sh
-export RELEASE_SOURCE=SOURCE_SHA RELEASE_VERSION=VERSION \
-  RELEASE_ARTIFACT=ARTIFACT_ID RELEASE_DIGEST=ZIP_SHA256
 node scripts/release/beta.mjs public
 SEAM_RELEASE_TEST_POSTGRES_URL=postgresql://postgres@127.0.0.1:5432/seam_release_test \
   node scripts/release/smoke-public.mjs

@@ -14,6 +14,7 @@ import {
   verifyGitHub,
 } from "./archives.mjs"
 
+import { selectReceipt } from "./receipt.mjs"
 import { verifyBootstrap } from "./registry-state.mjs"
 
 const first = JSON.parse(readFileSync(new URL("./first-beta.json", import.meta.url)))
@@ -158,7 +159,7 @@ async function ownerBatch(cwd, candidates, mode, bootstrap) {
     }
     assert.equal(
       state,
-      "unused",
+      bootstrap ? "unused" : "existing",
       `Investigate the npm reservation for ${pkg.name} before proceeding`,
     )
     console.log(`${pkg.name} is available`)
@@ -194,23 +195,8 @@ async function run() {
     !flags.local || (mode === "audit" && !flags.zip),
     "--local is available for artifact-only audit",
   )
-  let receipt =
-    automated || process.env.RELEASE_VERSION
-      ? {
-          source: process.env.RELEASE_SOURCE,
-          version: process.env.RELEASE_VERSION,
-          artifact: process.env.RELEASE_ARTIFACT,
-          digest: process.env.RELEASE_DIGEST,
-        }
-      : first
-  if (receipt !== first && receipt.version === first.version) {
-    if (automated)
-      assert.equal(mode, "ci-check", "The first beta uses the owner session for staging")
-    for (const field of ["source", "artifact", "digest"]) {
-      assert.equal(receipt[field], first[field], `First beta approval differs for ${field}`)
-    }
-    receipt = first
-  }
+  const receipt = selectReceipt(mode, process.env, first)
+  assert.ok(!flags.local || receipt === first, "--local audits only the first beta receipt")
 
   if (automated) {
     assert.ok(packages.includes(process.env.RELEASE_PACKAGE), "Choose an allowlisted package")
@@ -227,11 +213,8 @@ async function run() {
     assert.ok(!flags.zip, "CI must download the approved artifact directly from GitHub")
     if (mode === "ci-stage")
       assert.equal(process.env.SEAM_NPM_STAGE_ENABLED, "true", "Staging is disabled")
-  } else if (receipt !== first) {
-    assert.ok(
-      ["public", "audit"].includes(mode),
-      "Stage later releases with the Stage an npm release workflow",
-    )
+  } else if (receipt !== first && mode === "staged") {
+    assert.ok(packages.includes(process.env.RELEASE_PACKAGE), "Choose an allowlisted package")
   }
   if (!flags.local) verifyGitHub(receipt)
   const work = mkdtempSync(join(tmpdir(), "seam-beta-"))
@@ -245,7 +228,11 @@ async function run() {
     if (mode === "audit") return
     verifyNpm(work, !automated && mode !== "public")
     if (!automated) {
-      await ownerBatch(work, candidates, mode, receipt === first)
+      const scope =
+        receipt === first || mode === "public"
+          ? candidates
+          : candidates.filter((pkg) => pkg.name === `@withseam/${process.env.RELEASE_PACKAGE}`)
+      await ownerBatch(work, scope, mode, receipt === first)
       return
     }
 
