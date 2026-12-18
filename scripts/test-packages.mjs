@@ -80,6 +80,9 @@ function checkConsumer(name, packages, peers = [], database = undefined, { tools
     assert.match(wrong.stderr, /VerificationError:/)
     assert.match(wrong.stderr, field)
   }
+  if (name === "sqlite") {
+    copyFileSync(join(root, "examples/sqlite/reuse.ts"), join(cwd, "reuse.ts"))
+  }
   if (name === "redis" && database) {
     copyFileSync(join(root, "examples/redis-cache.mjs"), join(cwd, "redis-cache.mjs"))
     execFileSync(process.execPath, ["redis-cache.mjs"], {
@@ -112,9 +115,11 @@ function checkConsumer(name, packages, peers = [], database = undefined, { tools
       "--module",
       "NodeNext",
       "consumer.ts",
+      ...(name === "sqlite" ? ["reuse.ts"] : []),
     ],
     { cwd, stdio: "inherit" },
   )
+  if (name === "sqlite") execFileSync(process.execPath, ["reuse.js"], { cwd, stdio: "inherit" })
   // Run emitted JavaScript with ordinary Node, without a workspace loader or TS path mappings.
   execFileSync(
     process.execPath,
