@@ -1,4 +1,4 @@
-name: Beta package dry run
+name: Package dry run
 
 on:
   pull_request:
@@ -6,6 +6,7 @@ on:
       - ".github/workflows/beta-dry-run.yml"
       - "packages/**"
       - "scripts/*packages.mjs"
+      - "scripts/release/archives.mjs"
       - "pnpm-lock.yaml"
       - "pnpm-workspace.yaml"
       - "tsconfig*.json"
@@ -32,7 +33,7 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Pack the ten beta candidates
+      - name: Pack the ten release candidates
         run: node scripts/pack-packages.mjs dist/beta --release
       - name: Audit and install from a read-only local registry
         run: node scripts/audit-beta-packages.mjs dist/beta

@@ -10,8 +10,6 @@ import { promisify } from "node:util"
 
 const execFileAsync = promisify(execFile)
 const packageName = "@seam-release-fixture/stage-proof"
-const version = "0.2.0-beta.0"
-const tag = "beta"
 const stageId = "7c60519a-5c96-4264-8548-267e31f15dd9"
 const fixtureToken = "loopback-stage-fixture"
 
@@ -24,7 +22,11 @@ function sendJson(response, status, body) {
   response.end(JSON.stringify(body))
 }
 
-test("npm stages and downloads the exact candidate tarball", { timeout: 60_000 }, async (t) => {
+for (const [version, tag] of [
+  ["0.2.0-beta.0", "beta"],
+  ["0.2.0", "latest"],
+]) {
+test(`npm stages and downloads the exact ${tag} candidate tarball`, { timeout: 60_000 }, async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "seam-npm-stage-"))
   t.after(() => rm(directory, { recursive: true, force: true }))
   const packageDirectory = join(directory, "fixture")
@@ -167,3 +169,4 @@ test("npm stages and downloads the exact candidate tarball", { timeout: 60_000 }
   assert.deepEqual(await readdir(downloadDirectory), [downloadFilename])
   assert.deepEqual(await readFile(join(downloadDirectory, downloadFilename)), candidate)
 })
+}

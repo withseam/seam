@@ -3,12 +3,38 @@ import { execFileSync, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { unpack, verifyArchives, verifyGitHub } from "./archives.mjs"
 
 const root = fileURLToPath(new URL("../../", import.meta.url))
 const readJson = (path) => JSON.parse(readFileSync(path, "utf8"))
-const { version, hashes } = readJson(join(root, "scripts/release/first-beta.json"))
+
+// A later release is checked against its approved Actions artifact.
+function approvedHashes() {
+  const receipt = {
+    source: process.env.RELEASE_SOURCE,
+    version: process.env.RELEASE_VERSION,
+    artifact: process.env.RELEASE_ARTIFACT,
+    digest: process.env.RELEASE_DIGEST,
+  }
+  verifyGitHub(receipt)
+  const dir = mkdtempSync(join(tmpdir(), "seam-approved-"))
+  try {
+    unpack(receipt, dir)
+    const candidates = verifyArchives(receipt, dir)
+    return {
+      version: receipt.version,
+      hashes: Object.fromEntries(candidates.map(({ path, hash }) => [basename(path), hash])),
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+const { version, hashes } = process.env.RELEASE_VERSION
+  ? approvedHashes()
+  : readJson(join(root, "scripts/release/first-beta.json"))
 const packages = Object.keys(hashes).map((file) => {
   assert.ok(file.startsWith("withseam-") && file.endsWith(`-${version}.tgz`))
   return `@withseam/${file.slice("withseam-".length, -`-${version}.tgz`.length)}`

@@ -1,6 +1,6 @@
 {
   "name": "@withseam/sql",
-  "version": "0.2.0-beta.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Seam store adapter for relational databases, with MySQL, PostgreSQL and SQLite dialects.",
   "license": "MIT",

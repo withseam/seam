@@ -19,6 +19,13 @@ export const packages = [
   "playwright",
 ]
 
+// A stable version goes to `latest`. A beta goes to `beta` and never moves `latest`.
+export function distTag(version) {
+  const match = /^\d+\.\d+\.\d+(-beta\.\d+)?$/.exec(version)
+  assert.ok(match, `Unsupported release version ${version}`)
+  return match[1] ? "beta" : "latest"
+}
+
 export function command(binary, args, cwd) {
   try {
     return execFileSync(binary, args, {
@@ -44,7 +51,7 @@ const api = `repos/${repo}`
 export function verifyGitHub(receipt) {
   const { source, version, artifact, digest } = receipt
   assert.match(source, /^[0-9a-f]{40}$/)
-  assert.match(version, /^\d+\.\d+\.\d+-beta\.\d+$/)
+  distTag(version)
   assert.match(artifact, /^[1-9]\d*$/)
   assert.match(digest, /^[0-9a-f]{64}$/)
   const metadata = gh(`${api}/actions/artifacts/${artifact}`)
@@ -153,7 +160,7 @@ export function verifyArchives(receipt, dir, local = false) {
     assert.equal(manifest.license, "MIT")
     assert.equal(manifest.type, "module")
     assert.ok(!manifest.private)
-    assert.deepEqual(manifest.publishConfig, { access: "public", tag: "beta" })
+    assert.deepEqual(manifest.publishConfig, { access: "public", tag: distTag(version) })
     assert.deepEqual(manifest.files, ["dist"])
     assert.deepEqual(manifest.repository, {
       type: "git",

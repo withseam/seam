@@ -1,4 +1,4 @@
-name: Stage an npm beta
+name: Stage an npm release
 
 on:
   workflow_dispatch:
@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       artifact:
-        description: Approved Beta package dry run artifact ID
+        description: Approved Package dry run artifact ID
         required: true
         type: string
       digest:
@@ -16,7 +16,7 @@ on:
         required: true
         type: string
       version:
-        description: Approved beta version
+        description: Approved version (0.2.0 goes to latest, 0.2.0-beta.N to beta)
         required: true
         type: string
       package:
