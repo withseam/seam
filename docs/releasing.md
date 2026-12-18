@@ -2,6 +2,10 @@
 
 ## First beta
 
+This section records how `0.2.0-beta.0` was published. Its owner-session
+checks expect `latest` to be npm's staging placeholder, so they no longer
+pass once a stable version is public.
+
 The approved source is `a760cadd31f1a9bb1cf6a2a286959996cc5bf016`.
 The ten packages in the [first beta receipt](../scripts/release/first-beta.json)
 are version `0.2.0-beta.0`. Use public access and the `beta` tag. Reserve
@@ -131,37 +135,104 @@ and the [roadmap #19](https://github.com/withseam/seam/issues/19) release sectio
 > Drizzle, and PostgreSQL with Prisma. The GitHub pre-release is
 > seam-v0.2.0-beta.0. Trusted Publisher registration is tracked in #70.
 
-## Subsequent betas with GitHub Actions
+## Releases after the first beta
 
-Set up [the `npm-release` environment](https://github.com/withseam/seam/settings/environments)
-with required reviewers, restricted to main and with self-review disabled.
-Set its `SEAM_NPM_STAGE_ENABLED` variable to `true` when ready. In each
-existing npm package's **Settings → Trusted publishing**, choose GitHub
+The version decides the npm dist-tag ([ADR 0030](adr/0030-stable-releases-on-latest.md)).
+`X.Y.Z` goes to `latest` and `X.Y.Z-beta.N` goes to `beta`. Bump all ten
+packages to the same version in a reviewed pull request. Releases after the
+first beta are staged by GitHub Actions with npm provenance.
+
+### One-time setup
+
+Create [the `npm-release` environment](https://github.com/withseam/seam/settings/environments).
+Restrict its deployment branches to `main` and add yourself as a required
+reviewer. Self-review may stay allowed while the project has one
+maintainer: the staging job accepts any human approval of its own run.
+Set the environment variable `SEAM_NPM_STAGE_ENABLED` to `true` when ready.
+
+In each package's npm **Settings → Trusted publishing**, choose GitHub
 Actions and enter `withseam`, `seam`, `publish.yml`, and `npm-release`.
 Enable **Allow npm stage publish** only. Leave direct publish and dist-tag
 permissions off. Configure trust just before use and confirm its first
 successful publication within npm's verification window.
 
-On the approved main commit with both CI jobs successful, dispatch
-**Beta package dry run** and record the artifact ID and ZIP SHA-256.
-[Stage an npm beta](https://github.com/withseam/seam/actions/workflows/publish.yml)
-accepts the source SHA, artifact ID, ZIP SHA-256, version, and one package.
-The workflow run and artifact source must share the approved commit so
-npm provenance identifies the released source. Complete the dispatches
-before advancing main. Leave **Submit** unchecked for preflight. Check it
-for submission, then have a required environment reviewer review and
-approve the job. The staging job checks the run's approval record and uses
-GitHub OIDC from a hosted runner.
+### Build and approve the archives
 
-Dispatch and approve one package at a time in receipt order. Use the
-maintainer session to run `npm stage list`, `npm stage view`, and
-`npm stage download`. Compare the downloaded tarball's SHA-256 against the
-approved bundle before 2FA approval. Stage-only OIDC cannot perform those
-readbacks. Before retrying an interrupted job, reconcile the stage ID and
-published version with that same bundle, then dispatch a fresh run for
-approval. The workflow verifies published
-predecessors, verifies and skips an already-published exact candidate, and
-relies on npm's single version reservation to prevent duplicate staging.
-Check the package's provenance after approval. Preserve the original bytes
-when resuming. The subsequent release requires the same public digest and
-consumer checks against that release's receipt.
+Merge the version bump and confirm that main CI passed both Node 22 and
+Node 24 jobs on the merge commit. Dispatch
+[Package dry run](https://github.com/withseam/seam/actions/workflows/beta-dry-run.yml)
+on main. Record the source commit, the artifact ID, and the artifact's
+ZIP SHA-256:
+
+```sh
+gh api repos/withseam/seam/actions/artifacts/ARTIFACT_ID --jq .digest
+```
+
+The workflow run and artifact source must share the approved commit so
+npm provenance identifies the released source. Do not merge to main until
+every package is staged.
+
+### Stage each package
+
+[Stage an npm release](https://github.com/withseam/seam/actions/workflows/publish.yml)
+accepts the source SHA, artifact ID, ZIP SHA-256, version, and one package.
+Dispatch it on main in this order: `core`, `sql`, `drizzle`, `prisma`,
+`redis`, `s3`, `gcs`, `firebase`, `mailpit`, `playwright`. A package can be
+staged only after the packages before it are public.
+
+For each package, check **Submit** and dispatch. Review the run and approve
+the `npm-release` deployment. The staging job checks the run's approval
+record and stages with GitHub OIDC from a hosted runner. Leave **Submit**
+unchecked to run only the checks.
+
+Stage-only OIDC cannot read the staged copy back, so use the maintainer
+session before approving on npm:
+
+```sh
+npm stage list @withseam/PACKAGE --json --registry=https://registry.npmjs.org/
+npm stage download STAGE_ID --registry=https://registry.npmjs.org/
+shasum -a 256 withseam-PACKAGE-VERSION-STAGE_ID.tgz
+npm stage approve STAGE_ID --registry=https://registry.npmjs.org/
+```
+
+The SHA-256 must equal the package's line in the artifact's `SHA256SUMS`.
+Approve with 2FA, then dispatch the next package. Before retrying an
+interrupted job, reconcile the stage ID and published version with the
+same artifact, then dispatch a fresh run for approval. The workflow
+verifies published predecessors, verifies and skips an already-published
+exact candidate, and relies on npm's single version reservation to prevent
+duplicate staging. Check each package's provenance after approval.
+
+### Check and announce
+
+With the same receipt in the environment, check the public registry and
+run the clean consumer smoke test against an empty local PostgreSQL
+database:
+
+```sh
+export RELEASE_SOURCE=SOURCE_SHA RELEASE_VERSION=VERSION \
+  RELEASE_ARTIFACT=ARTIFACT_ID RELEASE_DIGEST=ZIP_SHA256
+node scripts/release/beta.mjs public
+SEAM_RELEASE_TEST_POSTGRES_URL=postgresql://postgres@127.0.0.1:5432/seam_release_test \
+  node scripts/release/smoke-public.mjs
+```
+
+`public` checks every version's dist-tag, integrity metadata, and the
+SHA-256 of the public download against the approved artifact. The smoke
+test installs all ten packages from npm and runs Memory, SQLite, Drizzle
+and Prisma consumers.
+
+Once both pass, tag the source and create the GitHub release. For a stable
+version, mark it latest so the repository no longer shows drizzle-seam
+`v0.1.3` as the latest release:
+
+```sh
+git tag -a seam-v0.2.0 SOURCE_SHA -m 'Seam 0.2.0'
+git push origin refs/tags/seam-v0.2.0
+gh release create seam-v0.2.0 --repo withseam/seam --verify-tag \
+  --latest --title 'Seam 0.2.0' --notes-file docs/0.2.0-notes.md
+```
+
+For a beta, use `--prerelease --latest=false` instead. Update
+[release issue #70](https://github.com/withseam/seam/issues/70) with the
+release link and the verified smoke results.

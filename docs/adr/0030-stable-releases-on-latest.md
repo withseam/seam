@@ -28,6 +28,11 @@ artifact, the protected Stage an npm release workflow with stage-only
 Trusted Publishing, maintainer readback and npm 2FA approval. A breaking
 change after `0.2.0` takes a new minor version.
 
+The project has one maintainer, so the staging job accepts a human
+approval of the `npm-release` deployment from the person who dispatched
+it. The approval, the approved artifact digest and npm's 2FA approval
+still gate every package.
+
 ## Consequences
 
 - A plain `npm install @withseam/<package>` installs a real release once
