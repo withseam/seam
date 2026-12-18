@@ -1,5 +1,48 @@
 # Recipes
 
+## Decide what setup owns
+
+Start with one disposable database per worker. Run migrations and application
+seeding before Seam. SQL setup inserts each entry, including inherited ones.
+`m.update` edits the expected state. It does not update a database row.
+
+| Population | Who provisions and checks it? | Who changes and removes it? |
+| --- | --- | --- |
+| Application seed | Bootstrap script, then a readiness check | Application bootstrap or sandbox owner |
+| Shared catalog | Environment owner, then a lookup by stable business key | Catalog owner only |
+| Login and session | Authentication API, then a current-user check | Auth API logs out or expires the session |
+| External parent | Its owner, then a scoped lookup or separate verification | Its owner only |
+| Scenario PC and loans | Fixture or application API, then a state assertion | Application during the test, then the disposable sandbox owner |
+
+If the PC already exists, check its tag and eligibility and use its current
+ID as an input to the loan contract. Leave the PC out of setup. If the
+test needs the application to issue a loan or run hooks, use the API and
+verify the result. For a disposable graph, start without that PC and
+declare both records, linking the loan with `expr.ref`. A literal ID is
+valid only for the resolved target. On a fresh target, look it up again.
+Stop on missing or ambiguous matches. Recheck external assumptions after
+the action when they can change.
+
+Two controls help choose the scope.
+
+| Initial state and action | What can pass | What catches the problem |
+| --- | --- | --- |
+| Matching flag already exists, no action | A generated ID and `complete` on its tag | A separate initial `absent` check fails. If rows are allowed, compare isolated key sets. |
+| Add an unlinked mark in the same zone | `complete` on edges alone | Also close the owned marks in that zone to reject the extra row. |
+
+Even a new key cannot identify the writer under concurrency. Isolate workers
+and keep independent response checks. Missing required inputs can be known
+from schema metadata. Duplicate keys and races can still surface on insert.
+Never remove shared seed to resolve a conflict. Choose a fresh namespace or
+switch to verification. After [partial setup](api.md#recovering-after-a-failed-setup),
+close and replace the worker's disposable database and rerun migrations and
+seed if ownership or write outcomes are uncertain.
+
+Before running, check the target, owners, login, external IDs and initial
+absence. After running, check the response, scoped rows and independent
+consumer. Repeat in a new sandbox with shifted IDs. See the
+[executable loan example](../examples/sqlite/README.md#resume-a-loan).
+
 ## Reuse a Drizzle schema
 
 For PostgreSQL, install the core, SQL and Drizzle packages with
