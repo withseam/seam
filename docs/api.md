@@ -23,6 +23,12 @@ For example, a failing assertion might report:
   line.sku: the observed field does not satisfy the manifest
 ```
 
+For more than ten findings the message counts each kind, shows an example
+of every kind and gives distinct unexpected paths priority in the remaining
+space. Inspect `error.failures` for all paths in their original order without
+running the test again. A field mismatch and a scope violation can have
+different causes, even if they refer to the same resource.
+
 The path points to the manifest field. Inspect the expectation and the app
 or test store to determine which value needs correction. Where diagnostic
 output may safely include values from non-secret fields, inspect
