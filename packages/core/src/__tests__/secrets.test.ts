@@ -91,9 +91,10 @@ describe("secret fields are written by setup, checked by the store, never observ
         return row
       },
     }
-    await expect(createSeam({ stores: { db: lossy } }).setup(manifest("x"))).rejects.toThrow(
-      /secret field does not match/,
-    )
+    await expect(createSeam({ stores: { db: lossy } }).setup(manifest("x"))).rejects.toMatchObject({
+      name: "SetupError",
+      failures: [{ message: expect.stringMatching(/secret field does not match/) }],
+    })
   })
 
   test("a secret the store cannot check is refused before any I/O", async () => {

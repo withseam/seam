@@ -549,7 +549,10 @@ describe("review of #100", () => {
           m.entry("mail", rows("mails"), { id: expr.generated(), to: "a" }),
         ),
       ),
-    ).rejects.toThrow(/returned an event without an instant in "at"/)
+    ).rejects.toMatchObject({
+      name: "SetupError",
+      cause: { message: expect.stringMatching(/returned an event without an instant in "at"/) },
+    })
     const local = memoryStore({
       mails: { key: ["id"], generated: ["id"], kind: "event", occurredAt: "at" },
     })
@@ -563,7 +566,10 @@ describe("review of #100", () => {
           }),
         ),
       ),
-    ).rejects.toThrow(/returned an event without an instant in "at"/)
+    ).rejects.toMatchObject({
+      name: "SetupError",
+      cause: { message: expect.stringMatching(/returned an event without an instant in "at"/) },
+    })
   })
 
   test("an occurredAt the declared fields do not include is refused, even with no rows", async () => {

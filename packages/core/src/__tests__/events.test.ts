@@ -274,7 +274,10 @@ describe("events are evidence only when the application produced them during the
       },
     }
     const seam = createSeam({ stores: { db: flaky }, random: seededRandom(3) })
-    await expect(seam.setup(welcomed)).rejects.toThrow(/listing failed/)
+    await expect(seam.setup(welcomed)).rejects.toMatchObject({
+      name: "SetupError",
+      cause: { message: expect.stringMatching(/listing failed/) },
+    })
     const window = { start: t("09:00:00"), end: t("11:00:00") }
     await expect(seam.verify(welcomed, { window })).rejects.toThrow(
       /could not record; their verification is refused/,

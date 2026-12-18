@@ -139,6 +139,7 @@ test("retains ownership even when a write throws after creation and before obser
     }),
   )
   expect(Object.keys(error.materialized)).toEqual(["a", "b"])
+  expect(error.message).toMatch(/c.*creation confirmed.*conditional cleanup/)
   expect(error.cause).toEqual(new Error("read after creation failed"))
   expect(db.all("rows")).toHaveLength(3)
   expect((await seam.cleanup(error)).items.map((item) => [item.entry, item.status])).toEqual([
@@ -218,7 +219,11 @@ test("keeps a write receipt when a later expression or the final fixture read fa
     m.entry("child", rows, { id: 2, title: expr.ref(parent, "title") })
   })
   const expressionError = await failedSetup(seam, invalidReference)
-  expect(expressionError.message).toMatch(/not available after/)
+  expect(expressionError.message).toContain('evaluating "child"')
+  expect(expressionError.message).toMatch(/child.*not attempted/)
+  expect(expressionError.cause).toMatchObject({
+    message: expect.stringMatching(/not available after/),
+  })
   expect(Object.keys(expressionError.materialized)).toEqual(["parent"])
   expect((await seam.cleanup(expressionError)).complete).toBe(true)
 
@@ -236,6 +241,7 @@ test("keeps a write receipt when a later expression or the final fixture read fa
     failing,
     defineManifest("readback", (m) => m.entry("row", rows, { id: 3 })),
   )
+  expect(checkError.message).toContain("final readback")
   expect(checkError.cause).toEqual(new Error("cannot read fixture"))
   expect(Object.keys(checkError.materialized)).toEqual(["row"])
   expect((await failing.cleanup(checkError)).complete).toBe(true)
@@ -288,7 +294,8 @@ test.each(["evaluation", "write", "readback"] as const)(
 
     const error = await failedSetup(seam, manifest)
     expect(error.cause === cause).toBe(true)
-    expect(error.message).toMatch(/cause could not be displayed/)
+    expect(error.message).toContain("seam.cleanup(error)")
+    expect(error.message).not.toContain("cannot get message")
     expect(db.all("rows")).toHaveLength(stage === "evaluation" ? 1 : 2)
     expect((await seam.cleanup(error)).complete).toBe(true)
     expect(db.all("rows")).toEqual([])
@@ -364,4 +371,54 @@ test("event fixtures retain their history and are reported as unsupported", asyn
     expect.objectContaining({ entry: "message", status: "unsupported" }),
   ])
   expect(db.all("events")).toEqual([{ id: 1, sentAt }])
+})
+
+test("reports uncertain writes, unattempted entries and independent cleanup without leaking values", async () => {
+  const db = memoryStore({ rows: { key: ["id"] } })
+  const storage = memoryStore({ objects: { key: ["id"] } })
+  const cause = new Error("sensitive driver text")
+  const seam = createSeam({
+    stores: {
+      db,
+      storage: {
+        ...storage,
+        async materialize(resource, values) {
+          storage.insert(resource, values)
+          throw cause
+        },
+      },
+    },
+  })
+  const manifest = defineManifest("partial", (m) => {
+    const parent = m.entry("parent", rows, { id: 1, title: "private title" })
+    m.entry("independent", rows, { id: 2 })
+    m.entry("file", files, { id: 1, rowId: expr.ref(parent, "id") })
+    m.entry("later", files, { id: 2, rowId: expr.ref(parent, "id") })
+  })
+  const error = await failedSetup(seam, manifest)
+  expect(error.cause).toBe(cause)
+  expect(error.message).not.toMatch(/sensitive driver text|private title/)
+  expect(error.message).toContain('writing "file"')
+  expect(error.message).toMatch(/parent.*materialized.*conditional cleanup/)
+  expect(error.message).toMatch(/file.*outcome unknown/)
+  expect(error.message).toMatch(/later.*not attempted/)
+  expect(error.message).toContain("cleanup")
+  for (const status of ["deleted", "gone"]) {
+    const result = await seam.cleanup(error)
+    expect(result.complete).toBe(false)
+    expect(result.items.map((i) => [i.entry, i.status])).toEqual([
+      ["file", "unconfirmed"],
+      ["parent", "blocked"],
+      ["independent", status],
+    ])
+  }
+  expect(db.all("rows")).toEqual([{ id: 1, title: "private title" }])
+  expect(storage.all("objects")).toEqual([{ id: 1, rowId: 1 }])
+  const replacement = createSeam({
+    stores: {
+      db: memoryStore({ rows: { key: ["id"] } }),
+      storage: memoryStore({ objects: { key: ["id"] } }),
+    },
+  })
+  expect((await replacement.setup(manifest)).verdict).toBe("satisfied")
 })

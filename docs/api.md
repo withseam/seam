@@ -63,3 +63,37 @@ namespace. Use isolated test services and credentials.
 
 See [adapter capabilities](adapters.md#bundled-adapters) for discovery,
 scope and cleanup support.
+
+## Recovering after a failed setup
+
+Binding or sampling can fail before the first write. After a write attempt,
+keep the original `SetupError` and the same sandbox. Read `error.message`
+for the stage and the evidence available for each entry. Keep secrets out
+of declaration names and paths. The full error, including `cause`,
+`materialized` and detailed `failures`, may contain values. Avoid logging
+the whole exception or its cause chain.
+
+A materialized entry returned a row or resource. An adapter may also
+confirm creation before readback fails. An unknown outcome can mean the
+write succeeded and its response was lost. Never infer ownership from a
+primary key, or retry an insert blindly.
+
+For example, in a harness with disposable targets, after catching a
+`SetupError` and deciding to remove this fixture:
+
+```ts
+const result = await seam.cleanup(error)
+if (!result.complete) {
+  // Harness operation. Provision a fresh target, seed and sandbox.
+  seam = await replaceIsolatedTarget()
+}
+// Retry only after fixing the input and checking external prerequisites.
+const fixture = await seam.setup(correctedManifest)
+```
+
+Conditional cleanup can still fail or be blocked by unresolved dependents.
+Retry cleanup on the original error after resolving a transient failure.
+A complete result covers tracked writes only. Check external effects and
+event history separately. If cleanup throws, a receipt is lost or SQL
+writes remain uncertain, discard the disposable target. Stop for operator
+review on shared targets. Never delete a seed to make a retry pass.
