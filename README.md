@@ -23,10 +23,10 @@ To test the upgrade on its own, start with
 
 ## Try it
 
-Use Node 22 or newer. Install the Seam beta in your test project:
+Use Node 22 or newer. Install Seam in your test project:
 
 ```sh
-npm install -D @withseam/core@0.2.0-beta.0
+npm install -D @withseam/core@0.2.0
 ```
 
 See the [package guide](docs/packages.md) for adapters, local tarballs,

@@ -1,18 +1,18 @@
 # Install Seam packages
 
-Install the published beta in a Node 22+ test project. Use the same version
+Install the published packages in a Node 22+ test project. Use the same version
 of every Seam package in your project.
 
 ```sh
-npm install -D @withseam/core@0.2.0-beta.0
+npm install -D @withseam/core@0.2.0
 ```
 
-For SQLite on Node 22.13 or newer, also install `@withseam/sql@0.2.0-beta.0`.
+For SQLite on Node 22.13 or newer, also install `@withseam/sql@0.2.0`.
 For a PostgreSQL project using Drizzle, install:
 
 ```sh
-npm install -D @withseam/core@0.2.0-beta.0 @withseam/sql@0.2.0-beta.0 \
-  @withseam/drizzle@0.2.0-beta.0 'pg@^8.23.1' drizzle-orm
+npm install -D @withseam/core@0.2.0 @withseam/sql@0.2.0 \
+  @withseam/drizzle@0.2.0 'pg@^8.23.1' drizzle-orm
 ```
 
 For Prisma, see the [generator guide](../packages/prisma/README.md). The
@@ -26,7 +26,7 @@ project, then run:
 
 ```sh
 npm init -y
-npm install -D ./withseam-core-0.2.0-beta.0.tgz
+npm install -D ./withseam-core-0.2.0.tgz
 node getting-started.mjs
 node getting-started.mjs --wrong
 ```
@@ -111,4 +111,4 @@ checks use `SEAM_TEST_GCS_URL`, `SEAM_TEST_FIRESTORE_URL`,
 Set `SEAM_TEST_PLAYWRIGHT=1` to exercise Chromium.
 
 For release candidates and the isolated registry audit, see
-[Preparing the first beta](releasing.md).
+[Releasing Seam](releasing.md).

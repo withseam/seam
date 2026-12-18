@@ -1,6 +1,6 @@
 {
   "name": "@withseam/mailpit",
-  "version": "0.2.0-beta.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Seam store adapter for MailPit: sent mail as event resources.",
   "license": "MIT",

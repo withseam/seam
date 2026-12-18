@@ -10,8 +10,8 @@ the Seam generator and its SQL and core dependencies with Prisma CLI
 7.10.1 and your SQL driver. For example, on PostgreSQL:
 
 ```sh
-npm install -D @withseam/prisma@0.2.0-beta.0 @withseam/core@0.2.0-beta.0 \
-  @withseam/sql@0.2.0-beta.0 prisma@7.10.1 'pg@^8.23.1'
+npm install -D @withseam/prisma@0.2.0 @withseam/core@0.2.0 \
+  @withseam/sql@0.2.0 prisma@7.10.1 'pg@^8.23.1'
 ```
 
 Add the generator next to your existing generators in `schema.prisma`:

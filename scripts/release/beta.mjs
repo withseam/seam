@@ -5,6 +5,7 @@ import { join, resolve } from "node:path"
 import { parseArgs } from "node:util"
 import {
   command,
+  distTag,
   packages,
   registry,
   sha256,
@@ -13,6 +14,7 @@ import {
   verifyGitHub,
 } from "./archives.mjs"
 
+import { selectReceipt } from "./receipt.mjs"
 import { verifyBootstrap } from "./registry-state.mjs"
 
 const first = JSON.parse(readFileSync(new URL("./first-beta.json", import.meta.url)))
@@ -69,7 +71,8 @@ async function publicState(pkg, bootstrap) {
   if (!published) {
     return bootstrap ? "placeholder" : "existing"
   }
-  assert.equal(tags.beta, pkg.version, `The beta tag on ${pkg.name} differs from approval`)
+  const tag = distTag(pkg.version)
+  assert.equal(tags[tag], pkg.version, `The ${tag} tag on ${pkg.name} differs from approval`)
   assert.equal(
     published.dist.integrity,
     pkg.integrity,
@@ -97,7 +100,7 @@ function verifyStaged(cwd, pkg, id) {
   assert.equal(details.id, id)
   assert.equal(details.packageName, pkg.name)
   assert.equal(details.version, pkg.version)
-  assert.equal(details.tag, "beta")
+  assert.equal(details.tag, distTag(pkg.version))
   const download = mkdtempSync(join(cwd, "stage-"))
   try {
     npm(download, ["stage", "download", id, "--json", "--ignore-scripts"])
@@ -119,7 +122,7 @@ function submit(cwd, pkg, dryRun, provenance) {
     "stage",
     "publish",
     pkg.path,
-    "--tag=beta",
+    `--tag=${distTag(pkg.version)}`,
     "--access=public",
     "--ignore-scripts",
     "--json",
@@ -139,12 +142,12 @@ function submit(cwd, pkg, dryRun, provenance) {
   }
 }
 
-async function ownerBatch(cwd, candidates, mode) {
+async function ownerBatch(cwd, candidates, mode, bootstrap) {
   const pending = []
   for (const pkg of candidates) {
-    const state = await publicState(pkg, true)
+    const state = await publicState(pkg, bootstrap)
     if (state === "published") {
-      console.log(`${pkg.name} published bytes and beta tag verified`)
+      console.log(`${pkg.name} published bytes and dist-tag verified`)
       continue
     }
     if (mode === "public") throw new Error(`${pkg.name}@${pkg.version} is not publicly available`)
@@ -156,7 +159,7 @@ async function ownerBatch(cwd, candidates, mode) {
     }
     assert.equal(
       state,
-      "unused",
+      bootstrap ? "unused" : "existing",
       `Investigate the npm reservation for ${pkg.name} before proceeding`,
     )
     console.log(`${pkg.name} is available`)
@@ -192,27 +195,14 @@ async function run() {
     !flags.local || (mode === "audit" && !flags.zip),
     "--local is available for artifact-only audit",
   )
-  let receipt = automated
-    ? {
-        source: process.env.RELEASE_SOURCE,
-        version: process.env.RELEASE_VERSION,
-        artifact: process.env.RELEASE_ARTIFACT,
-        digest: process.env.RELEASE_DIGEST,
-      }
-    : first
+  const receipt = selectReceipt(mode, process.env, first, { local: Boolean(flags.local) })
 
   if (automated) {
     assert.ok(packages.includes(process.env.RELEASE_PACKAGE), "Choose an allowlisted package")
     assert.equal(process.env.GITHUB_REPOSITORY, "withseam/seam")
     assert.equal(process.env.GITHUB_REF, "refs/heads/main")
     assert.equal(process.env.GITHUB_EVENT_NAME, "workflow_dispatch")
-    if (receipt.version === first.version) {
-      assert.equal(mode, "ci-check", "The first beta uses the owner session for staging")
-      for (const field of ["source", "artifact", "digest"]) {
-        assert.equal(receipt[field], first[field], `First beta approval differs for ${field}`)
-      }
-      receipt = first
-    } else {
+    if (receipt !== first) {
       assert.equal(
         process.env.GITHUB_SHA,
         receipt.source,
@@ -235,7 +225,11 @@ async function run() {
     if (mode === "audit") return
     verifyNpm(work, !automated && mode !== "public")
     if (!automated) {
-      await ownerBatch(work, candidates, mode)
+      const scope =
+        receipt === first || mode === "public"
+          ? candidates
+          : candidates.filter((pkg) => pkg.name === `@withseam/${process.env.RELEASE_PACKAGE}`)
+      await ownerBatch(work, scope, mode, receipt === first)
       return
     }
 
@@ -262,7 +256,7 @@ async function run() {
     const pkg = candidates[target]
     const state = await publicState(pkg, false)
     if (state === "published") {
-      console.log(`${pkg.name} published bytes and beta tag verified`)
+      console.log(`${pkg.name} published bytes and dist-tag verified`)
       return
     }
     assert.equal(

@@ -8,6 +8,7 @@ import { tmpdir } from "node:os"
 import { basename, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
+import { distTag } from "./release/archives.mjs"
 
 const execFile = promisify(execFileCallback)
 const root = fileURLToPath(new URL("../", import.meta.url))
@@ -40,12 +41,11 @@ for (const artifact of index) {
   )
   assert.equal(manifest.name, artifact.name)
   assert.equal(manifest.version, artifact.version)
-  assert.match(manifest.version, /^\d+\.\d+\.\d+-beta\.\d+$/)
   assert.equal(manifest.private, undefined)
   assert.equal(manifest.license, "MIT")
   assert.equal(manifest.type, "module")
   assert.match(manifest.engines.node, /22/)
-  assert.deepEqual(manifest.publishConfig, { access: "public", tag: "beta" })
+  assert.deepEqual(manifest.publishConfig, { access: "public", tag: distTag(manifest.version) })
   assert.equal(manifest.homepage, "https://github.com/withseam/seam#readme")
   assert.equal(manifest.bugs.url, "https://github.com/withseam/seam/issues")
   assert.equal(manifest.repository.url, "git+https://github.com/withseam/seam.git")
@@ -93,7 +93,7 @@ const server = createServer((request, response) => {
   const { manifest, artifact } = item
   response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({
     name: manifest.name,
-    "dist-tags": { beta: manifest.version },
+    "dist-tags": { [distTag(manifest.version)]: manifest.version },
     versions: {
       [manifest.version]: {
         ...manifest,
@@ -154,7 +154,7 @@ try {
     }
     await execFile("npm", [
       "publish", join(archives, artifact.filename), "--dry-run", "--offline", "--ignore-scripts",
-      "--access", "public", "--tag", "beta", "--registry", endpoint,
+      "--access", "public", "--tag", distTag(manifest.version), "--registry", endpoint,
     ], { cwd, env })
     console.log(`${manifest.name}@${manifest.version}: ${artifact.size} bytes, install and dry-run passed`)
   }

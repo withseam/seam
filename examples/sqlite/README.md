@@ -4,11 +4,11 @@
 SQLite database, reads its generated ID, and checks that the application
 marked that invoice paid. The application and Seam share one connection.
 
-Use Node 22.13 or newer. For the published beta, copy
+Use Node 22.13 or newer. To use the published packages, copy
 `invoice.mjs` into a project and install from npm:
 
 ```sh
-npm install -D @withseam/core@0.2.0-beta.0 @withseam/sql@0.2.0-beta.0
+npm install -D @withseam/core@0.2.0 @withseam/sql@0.2.0
 node invoice.mjs
 node invoice.mjs --wrong
 ```
@@ -28,7 +28,7 @@ consumer in the [package tests](../../docs/packages.md) also runs this file.
 ```sh
 npm init -y
 npm pkg set type=module
-npm install -D @withseam/core@0.2.0-beta.0 @withseam/sql@0.2.0-beta.0 typescript@5.9.3 @types/node@24
+npm install -D @withseam/core@0.2.0 @withseam/sql@0.2.0 typescript@5.9.3 @types/node@24
 npx tsc --strict --target ES2022 --module NodeNext reuse.ts
 node reuse.js
 ```

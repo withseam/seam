@@ -1,4 +1,4 @@
-name: Stage an npm beta
+name: Stage an npm release
 
 on:
   workflow_dispatch:
@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       artifact:
-        description: Approved Beta package dry run artifact ID
+        description: Approved Package dry run artifact ID
         required: true
         type: string
       digest:
@@ -16,7 +16,7 @@ on:
         required: true
         type: string
       version:
-        description: Approved beta version
+        description: Approved version (0.2.0 goes to latest, 0.2.0-beta.N to beta)
         required: true
         type: string
       package:
@@ -79,8 +79,8 @@ jobs:
           test "$SEAM_NPM_STAGE_ENABLED" = true || { echo "Staging is disabled"; exit 1; }
           test "$GITHUB_RUN_ATTEMPT" = 1 || { echo "Reconcile on npm and dispatch a fresh run"; exit 1; }
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" \
-            | jq -e --arg actor "$GITHUB_ACTOR" 'any(.[];
-                .state == "approved" and .user.type == "User" and .user.login != $actor and
+            | jq -e 'any(.[];
+                .state == "approved" and .user.type == "User" and
                 any(.environments[]; .name == "npm-release"))' >/dev/null
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

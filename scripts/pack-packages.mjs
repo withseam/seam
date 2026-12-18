@@ -14,6 +14,7 @@ import {
 import { tmpdir } from "node:os"
 import { basename, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
+import { distTag } from "./release/archives.mjs"
 
 const root = fileURLToPath(new URL("../", import.meta.url))
 const args = process.argv.slice(2)
@@ -38,8 +39,9 @@ for (const { directory, manifest } of packages) {
   assert.equal(manifest.version, packages[0].manifest.version, "Seam versions must match")
 }
 let sourceCommit
+let tag
 if (release) {
-  assert.match(packages[0].manifest.version, /^\d+\.\d+\.\d+-beta\.\d+$/)
+  tag = distTag(packages[0].manifest.version)
   const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim()
   assert.equal(git("status", "--porcelain"), "", "Build release artifacts from a clean commit")
   sourceCommit = git("rev-parse", "HEAD")
@@ -101,7 +103,7 @@ try {
     const packaged = {
       name: manifest.name,
       version: manifest.version,
-      ...(release ? { publishConfig: { access: "public", tag: "beta" } } : { private: true }),
+      ...(release ? { publishConfig: { access: "public", tag } } : { private: true }),
       description: manifest.description,
       license: manifest.license,
       type: "module",
