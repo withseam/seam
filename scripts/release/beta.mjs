@@ -204,7 +204,8 @@ async function run() {
         }
       : first
   if (receipt !== first && receipt.version === first.version) {
-    if (automated) assert.equal(mode, "ci-check", "The first beta uses the owner session for staging")
+    if (automated)
+      assert.equal(mode, "ci-check", "The first beta uses the owner session for staging")
     for (const field of ["source", "artifact", "digest"]) {
       assert.equal(receipt[field], first[field], `First beta approval differs for ${field}`)
     }

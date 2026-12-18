@@ -10,7 +10,15 @@ test("a stable version takes latest and a beta never does", () => {
 })
 
 test("other prereleases and malformed versions are rejected", () => {
-  for (const version of ["0.2.0-rc.1", "0.2.0-alpha.0", "0.2", "v0.2.0", "0.2.0-beta", "0.2.0+build.1", ""]) {
+  for (const version of [
+    "0.2.0-rc.1",
+    "0.2.0-alpha.0",
+    "0.2",
+    "v0.2.0",
+    "0.2.0-beta",
+    "0.2.0+build.1",
+    "",
+  ]) {
     assert.throws(() => distTag(version), /Unsupported release version/, version)
   }
 })
