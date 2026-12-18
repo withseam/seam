@@ -17,8 +17,8 @@ local build. The release tooling can run from a newer main checkout.
 
 The **Stage an npm release** workflow (formerly Stage an npm beta) can
 verify the first beta receipt and rehearse staging without npm
-credentials. Enter the receipt values, select `core`, and leave **Submit**
-unchecked. This mode checks all ten packages.
+credentials. Enter the receipt values and leave **Submit** unchecked. This
+mode checks all ten packages.
 
 ### Verify on a Mac
 
@@ -211,8 +211,10 @@ node scripts/release/beta.mjs staged
 dist-tag (`latest` for `X.Y.Z`, `beta` for a beta) and the SHA-256 of the
 downloaded tarball to match the approved artifact. It prints the approval
 commands in dependency order. In your npm account's **Staged Packages**,
-select the ten versions, use **Add to batch** and approve with 2FA if
-batch actions are available. Otherwise run the printed commands in order.
+select the versions whose stage IDs `staged` printed, confirm the version
+and dist-tag, and wait for validation. Use **Add to batch** and approve
+with 2FA if batch actions are available. Otherwise run the printed
+commands in order.
 A package approved before its dependencies cannot be installed until they
 are approved too.
 
@@ -223,7 +225,9 @@ reservation to prevent duplicate staging. After approval, confirm that npm
 recorded provenance:
 
 ```sh
-npm view @withseam/core@VERSION dist.attestations.provenance --json
+for p in core sql drizzle prisma redis s3 gcs firebase mailpit playwright; do
+  npm view "@withseam/$p@VERSION" dist.attestations.provenance --json
+done
 ```
 
 ### Check and announce

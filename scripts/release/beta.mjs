@@ -6,7 +6,6 @@ import { parseArgs } from "node:util"
 import {
   command,
   distTag,
-  packages,
   registry,
   sha256,
   unpack,
@@ -257,10 +256,18 @@ async function run() {
         "existing",
         "Register Trusted Publishing on an existing public package first",
       )
-      const id = submit(work, pkg, mode === "ci-check", mode === "ci-stage")
-      console.log(
-        id ? `${pkg.name} submitted. Stage ID: ${id}` : `${pkg.name} staging dry run passed`,
+      if (mode === "ci-check") {
+        submit(work, pkg, true, false)
+        console.log(`${pkg.name} staging dry run passed`)
+        continue
+      }
+      const id = submit(work, pkg, false, true)
+      assert.match(
+        String(id),
+        /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i,
+        "Unexpected npm stage ID",
       )
+      console.log(`${pkg.name} submitted. Stage ID: ${id}`)
     }
     if (mode === "ci-stage")
       console.log("Verify the staged tarballs with the maintainer account before approving them")
