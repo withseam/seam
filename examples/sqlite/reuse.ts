@@ -102,15 +102,23 @@ async function run(source: "api" | "fixture", employee: bigint, shift: boolean) 
     const fields = result.coverage.entries.loan.fields
     assert.equal(fields.ticket.against, "observed")
     assert.equal(fields.status.redeclared, true)
-    const rows = db
-      .prepare(
-        "SELECT p.tag, l.status, l.renewals FROM loans l JOIN pcs p ON p.id=l.pc WHERE l.employee=?",
+    const checkRows = () => {
+      const rows = db
+        .prepare(
+          "SELECT p.tag, l.status, l.renewals FROM loans l JOIN pcs p ON p.id=l.pc WHERE l.employee=?",
+        )
+        .all(employee)
+      assert.deepEqual(
+        rows.map((row) => ({ ...row })),
+        [{ tag: "PC-A", status: "returned", renewals: 2 }],
       )
-      .all(employee)
-    assert.deepEqual(
-      rows.map((row) => ({ ...row })),
-      [{ tag: "PC-A", status: "returned", renewals: 2 }],
-    )
+    }
+    checkRows()
+    if (response && !shift) {
+      db.prepare("UPDATE loans SET renewals=0 WHERE ticket=?").run(ticket.value)
+      assert.throws(checkRows, assert.AssertionError)
+      assert.equal((await seam.verify(returned, { before })).coverage.verdict, "violated")
+    }
     console.log(source, employee, "returned", pc, "path resolved to", target.tag)
   } finally {
     await dialect.close()

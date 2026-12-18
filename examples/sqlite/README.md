@@ -40,6 +40,8 @@ to prove that no earlier checkout is needed.
 
 - **API path.** Checkout generates a ticket and uses the database default
   for status. Assert the resulting loan, including two prior renewals.
+  After a successful check-in on the unshifted API path, deliberately reset
+  the counter. Both the independent join and the contract must reject it.
 - **Same object.** Setup uses that exact manifest with a sampled ticket,
   an explicit status and a generated PC key. Both paths check in by ticket,
   inspect the response and join the persisted loan to its PC. Coverage

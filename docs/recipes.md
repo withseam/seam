@@ -14,6 +14,10 @@ seeding before Seam. SQL setup inserts each entry, including inherited ones.
 | External parent | Its owner, then a scoped lookup or separate verification | Its owner only |
 | Scenario PC and loans | Fixture or application API, then a state assertion | Application during the test, then the disposable sandbox owner |
 
+Use explicit SQL for isolated preparation when no application hooks are
+required and you control the schema. For pre-existing state that needs no
+changes, verify it directly without setup.
+
 If the PC already exists, check its tag and eligibility and use its current
 ID as an input to the loan contract. Leave the PC out of setup. If the
 test needs the application to issue a loan or run hooks, use the API and
