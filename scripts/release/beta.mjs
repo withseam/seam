@@ -195,8 +195,7 @@ async function run() {
     !flags.local || (mode === "audit" && !flags.zip),
     "--local is available for artifact-only audit",
   )
-  const receipt = selectReceipt(mode, process.env, first)
-  assert.ok(!flags.local || receipt === first, "--local audits only the first beta receipt")
+  const receipt = selectReceipt(mode, process.env, first, { local: Boolean(flags.local) })
 
   if (automated) {
     assert.ok(packages.includes(process.env.RELEASE_PACKAGE), "Choose an allowlisted package")
@@ -213,8 +212,6 @@ async function run() {
     assert.ok(!flags.zip, "CI must download the approved artifact directly from GitHub")
     if (mode === "ci-stage")
       assert.equal(process.env.SEAM_NPM_STAGE_ENABLED, "true", "Staging is disabled")
-  } else if (receipt !== first && mode === "staged") {
-    assert.ok(packages.includes(process.env.RELEASE_PACKAGE), "Choose an allowlisted package")
   }
   if (!flags.local) verifyGitHub(receipt)
   const work = mkdtempSync(join(tmpdir(), "seam-beta-"))

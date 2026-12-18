@@ -34,9 +34,33 @@ test("a first beta approval must match the pinned receipt", () => {
 
 test("a later release uses the approved artifact and stages only through the workflow", () => {
   for (const mode of ["ci-check", "ci-stage", "staged", "public", "audit"]) {
-    assert.deepEqual(selectReceipt(mode, env(stable), first), stable)
+    assert.deepEqual(
+      selectReceipt(mode, { ...env(stable), RELEASE_PACKAGE: "core" }, first),
+      stable,
+    )
   }
   for (const mode of ["verify", "stage"]) {
     assert.throws(() => selectReceipt(mode, env(stable), first), /Stage an npm release workflow/)
   }
+})
+
+test("a local directory cannot stand in for a later release's approval", () => {
+  assert.equal(selectReceipt("audit", {}, first, { local: true }), first)
+  assert.equal(selectReceipt("audit", env(first), first, { local: true }), first)
+  assert.throws(
+    () => selectReceipt("audit", env(stable), first, { local: true }),
+    /--local audits only the first beta receipt/,
+  )
+})
+
+test("a later release's staged readback names one allowlisted package", () => {
+  assert.throws(() => selectReceipt("staged", env(stable), first), /allowlisted/)
+  assert.throws(
+    () => selectReceipt("staged", { ...env(stable), RELEASE_PACKAGE: "drizzle-seam" }, first),
+    /allowlisted/,
+  )
+  assert.deepEqual(
+    selectReceipt("staged", { ...env(stable), RELEASE_PACKAGE: "core" }, first),
+    stable,
+  )
 })

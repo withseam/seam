@@ -15,9 +15,10 @@ local build. The release tooling can run from a newer main checkout.
 [Required CI](https://github.com/withseam/seam/actions/runs/49784671169) ·
 [Approved dry run](https://github.com/withseam/seam/actions/runs/49784678136)
 
-The **Stage an npm release** workflow (formerly Stage an npm beta) can verify the first beta receipt and
-rehearse staging without npm credentials. Enter the receipt values, select
-`core`, and leave **Submit** unchecked. This mode checks all ten packages.
+The **Stage an npm release** workflow (formerly Stage an npm beta) can
+verify the first beta receipt and rehearse staging without npm
+credentials. Enter the receipt values, select `core`, and leave **Submit**
+unchecked. This mode checks all ten packages.
 
 ### Verify on a Mac
 
@@ -219,7 +220,11 @@ interrupted job, reconcile the stage ID and published version with the
 same artifact, then dispatch a fresh run for approval. The workflow
 verifies published predecessors, verifies and skips an already-published
 exact candidate, and relies on npm's single version reservation to prevent
-duplicate staging. Check each package's provenance after approval.
+duplicate staging. After approval, confirm that npm recorded provenance:
+
+```sh
+npm view @withseam/PACKAGE@VERSION dist.attestations.provenance --json
+```
 
 ### Check and announce
 
