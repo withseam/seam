@@ -1,8 +1,16 @@
 import { existsSync, linkSync, mkdtempSync, rmSync, symlinkSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterEach, beforeEach, describe, expect, test } from "vitest"
-import { Bytes, createSeam, defineManifest, expr, memoryStore, resource } from "@withseam/core"
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
+import {
+  SetupError,
+  Bytes,
+  createSeam,
+  defineManifest,
+  expr,
+  memoryStore,
+  resource,
+} from "@withseam/core"
 import { KIT_RESOURCES } from "@withseam/core/testkit"
 import { sqliteDialect, type SqliteDialect } from "../sqlite.js"
 import { sqlStore } from "../store.js"
@@ -180,6 +188,95 @@ describe("SQLite storage guarantees", () => {
     await seam.setup(manifest)
     expect((await seam.verify(manifest)).passed).toBe(true)
     expect(dialect.database.prepare("SELECT body FROM temp.items").get()?.body).toBe("temporary")
+  })
+
+  test("checks later insert requirements before sampling or writing, only for setup", async () => {
+    dialect.database.exec(`
+      CREATE TABLE items (id INTEGER PRIMARY KEY, parent INTEGER, label TEXT NOT NULL,
+        state TEXT NOT NULL DEFAULT 'draft', display TEXT NOT NULL AS (upper(label))) STRICT;
+    `)
+    const tables = await dialect.introspect(["items"])
+    const db = sqlStore({ dialect, tables })
+    const insert = vi.spyOn(dialect, "insert")
+    const sample = vi.fn(() => "first")
+    const seam = createSeam({ stores: { db } })
+    const partial = defineManifest("orders", (m) => {
+      const first = m.entry("first", items, {
+        id: expr.generated(),
+        label: expr.rule({
+          id: "label",
+          valueType: "string",
+          sample,
+          member: (value) =>
+            value === "first" ? { ok: true } : { ok: false, reason: "different label" },
+        }),
+      })
+      return {
+        child: m.entry("child", items, { id: expr.generated(), parent: expr.ref(first, "id") }),
+      }
+    })
+    await expect(seam.setup(partial)).rejects.toThrow(/child.*db.items.*label/)
+    expect(insert).not.toHaveBeenCalled()
+    expect(sample).not.toHaveBeenCalled()
+    expect(dialect.database.prepare("SELECT * FROM items").all()).toEqual([])
+    const full = partial.extend("full", (m) => {
+      m.update(partial.handles.child, { label: "second" })
+    })
+    await seam.setup(full)
+    expect(sample).toHaveBeenCalledTimes(1)
+    expect(insert).toHaveBeenCalledTimes(2)
+    expect(dialect.database.prepare("SELECT state,display FROM items ORDER BY id").all()).toEqual([
+      { state: "draft", display: "FIRST" },
+      { state: "draft", display: "SECOND" },
+    ])
+    expect((await seam.verify(partial)).passed).toBe(true)
+  })
+
+  test("does not infer missing columns from a partial schema, refreshed metadata catches drift", async () => {
+    dialect.database.exec("CREATE TABLE items(id INTEGER PRIMARY KEY) STRICT")
+    const original = await dialect.introspect(["items"])
+    dialect.database.exec("ALTER TABLE items ADD COLUMN label TEXT NOT NULL")
+    const manifest = defineManifest("drift", (m) => m.entry("one", items, { id: 1n }))
+    const insert = vi.spyOn(dialect, "insert")
+    const stale = createSeam({ stores: { db: sqlStore({ dialect, tables: original }) } })
+    await expect(stale.setup(manifest)).rejects.toMatchObject({
+      name: "SetupError",
+      cause: { message: expect.stringMatching(/NOT NULL/) },
+    })
+    expect(insert).toHaveBeenCalledTimes(1)
+    const current = createSeam({
+      stores: { db: sqlStore({ dialect, tables: await dialect.introspect(["items"]) }) },
+    })
+    await expect(current.setup(manifest)).rejects.toThrow(/one.*db.items.*label/)
+    expect(insert).toHaveBeenCalledTimes(1)
+  })
+
+  test("a later SQL collision preserves the seed and reports the residual insert", async () => {
+    dialect.database.exec(
+      "CREATE TABLE items(id INTEGER PRIMARY KEY, label TEXT NOT NULL) STRICT; INSERT INTO items VALUES (2,'seed')",
+    )
+    const db = sqlStore({ dialect, tables: await dialect.introspect(["items"]) })
+    const seam = createSeam({ stores: { db } })
+    const manifest = defineManifest("conflict", (m) => {
+      m.entry("first", items, { id: 1n, label: "private" })
+      m.entry("second", items, { id: 2n, label: "replacement" })
+      m.entry("third", items, { id: 3n, label: "never" })
+    })
+    const error: unknown = await seam.setup(manifest).catch((e: unknown) => e)
+    if (!(error instanceof SetupError)) throw new Error("expected partial setup failure")
+    expect(error.cause).toMatchObject({ message: expect.stringMatching(/UNIQUE/) })
+    expect(error.message).toMatch(/first.*materialized.*cleanup unsupported/)
+    expect(error.message).toMatch(/second.*outcome unknown/)
+    expect(error.message).toMatch(/third.*not attempted/)
+    expect(error.message).not.toMatch(/private|replacement/)
+    expect((await seam.cleanup(error)).items.map((i) => i.status)).toEqual([
+      "unconfirmed",
+      "unsupported",
+    ])
+    expect(dialect.database.prepare("SELECT label FROM items ORDER BY id").all()).toEqual([
+      { label: "private" },
+      { label: "seed" },
+    ])
   })
 
   test("classifies rowid aliases, defaults, generated expressions and composite keys", async () => {
@@ -417,7 +514,10 @@ test("an approved path cannot be redirected before its first SQLite open", async
     symlinkSync(other, path)
 
     const fixture = defineManifest("fixture", (m) => m.entry("item", items, { id: 1n }))
-    await expect(seam.setup(fixture)).rejects.toThrow(/SQLite target path changed/)
+    await expect(seam.setup(fixture)).rejects.toMatchObject({
+      name: "SetupError",
+      cause: { message: expect.stringMatching(/SQLite target path changed/) },
+    })
     expect(application.database.prepare("SELECT id FROM items").all()).toEqual([])
   } finally {
     await dialect.close()

@@ -32,6 +32,37 @@ const assertionMessages: Record<FailureKind, string> = {
   inconclusive: "the search budget ran out before a solution was found or ruled out",
 }
 
+// A path can have several explanations. Summarize by kind without inferring
+// causality or changing the evidence order in VerificationError.failures.
+function assertionLines(failures: readonly Failure[]): string[] {
+  const limit = 10
+  const line = ({ path, message }: Failure) => `  ${path}: ${message}`
+  if (failures.length <= limit) return failures.map(line)
+
+  const counts = new Map<FailureKind, number>()
+  const shown = new Set<Failure>()
+  const scopes = new Map<string, Failure>()
+  for (const f of failures) {
+    if (!counts.has(f.kind)) shown.add(f)
+    if (f.kind === "unexpected" && scopes.size < limit && !scopes.has(f.path)) scopes.set(f.path, f)
+    counts.set(f.kind, (counts.get(f.kind) ?? 0) + 1)
+  }
+  // Preserve distinct scope violations even after a long cascade of references.
+  for (const f of scopes.values()) {
+    if (shown.size >= limit) break
+    shown.add(f)
+  }
+  for (const f of failures) {
+    if (shown.size >= limit) break
+    shown.add(f)
+  }
+  return [
+    "  " + [...counts].map(([kind, count]) => `${count} ${kind}`).join(", "),
+    ...[...shown].map(line),
+    `  … ${failures.length - shown.size} more. See error.failures for all ${failures.length} findings.`,
+  ]
+}
+
 /** A violated or inconclusive assertion, with diagnostics that omit stored values. */
 export class VerificationError extends Error {
   readonly verdict: Verdict
@@ -48,12 +79,10 @@ export class VerificationError extends Error {
           : assertionMessages[kind]
       return failure(path, kind, message)
     })
-    const shown = failures.slice(0, 10).map(({ path, message }) => `  ${path}: ${message}`)
-    if (failures.length > shown.length) shown.push(`  … ${failures.length - shown.length} more`)
     super(
       [
         `[seam] verification of ${JSON.stringify(manifest)}: ${result.snapshot.verdict}`,
-        ...shown,
+        ...assertionLines(failures),
       ].join("\n"),
     )
     this.name = "VerificationError"

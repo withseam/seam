@@ -148,7 +148,10 @@ describe.skipIf(!url)("Redis/Valkey string keys", () => {
     const name = physical(key)
     await app.set(name, Buffer.from([9]))
     const fixture = defineManifest("fixture", (m) => m.entry("key", strings, { key, value: bytes }))
-    await expect(seam.setup(fixture)).rejects.toThrow(/already exists/)
+    await expect(seam.setup(fixture)).rejects.toMatchObject({
+      name: "SetupError",
+      cause: { message: expect.stringMatching(/already exists/) },
+    })
     expect(await app.get(name)).toEqual(Buffer.from([9]))
     await app.del(name)
     await app.hSet(name, "format", "hash")

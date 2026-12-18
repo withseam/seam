@@ -277,7 +277,10 @@ for (const database of databases) {
         const manifest = defineManifest("e", (s) =>
           s.entry("event", db.blog_events, { id: expr.generated(), kind: "signup" }),
         )
-        await expect(seam.setup(manifest)).rejects.toThrow(/cannot report the generated key/)
+        await expect(seam.setup(manifest)).rejects.toMatchObject({
+          name: "SetupError",
+          cause: { message: expect.stringMatching(/cannot report the generated key/) },
+        })
         // Refused before the insert: nothing was written.
         expect(await sql("SELECT * FROM blog_events")).toEqual([])
       })

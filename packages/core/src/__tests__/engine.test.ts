@@ -432,7 +432,10 @@ describe("configuration errors come before any I/O", () => {
           s.entry("b", posts, { id: 2, author: expr.ref(a, "missing") })
         }),
       ),
-    ).rejects.toThrow(/ref\("a", "missing"\) is not available/)
+    ).rejects.toMatchObject({
+      name: "SetupError",
+      cause: { message: expect.stringMatching(/ref\("a", "missing"\) is not available/) },
+    })
   })
 
   test("definitions reject refs to unknown entries and entries nothing can locate", () => {

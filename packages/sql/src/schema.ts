@@ -46,6 +46,10 @@ export function resourceSpec(table: SqlTable): ResourceSpec {
     capabilities: { setup: true, discover: "all" },
     key: [...table.primaryKey],
     generated: table.columns.filter((c) => c.generated).map((c) => c.name),
+    // Only positive schema evidence. An omitted metadata flag is not a false flag.
+    requiredOnSetup: table.columns
+      .filter((c) => c.nullable === false && c.generated === false && !c.autoIncrement)
+      .map((c) => c.name),
     precision,
     fields: Object.fromEntries(
       table.columns.map((c) => [c.name, { type: c.type, nullable: c.nullable }]),

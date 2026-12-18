@@ -212,7 +212,10 @@ describe.skipIf(!enabled)("App-owned runtime state in Chromium", () => {
       const fixture = defineManifest("fixture", (m) =>
         m.entry("editor", runtime.editor, { status: "submitted" }),
       )
-      await expect(seam.setup(fixture)).rejects.toThrow(/runtime document changed/)
+      await expect(seam.setup(fixture)).rejects.toMatchObject({
+        name: "SetupError",
+        cause: { message: expect.stringMatching(/runtime document changed/) },
+      })
       expect(await page.getByLabel("Proposal status").textContent()).toBe("draft")
     } finally {
       spy.mockRestore()

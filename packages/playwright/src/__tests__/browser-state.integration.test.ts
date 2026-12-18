@@ -261,7 +261,10 @@ describe.skipIf(!run)("Chromium browser state", () => {
           value: "replacement",
         }),
       )
-      await expect(seam.setup(manifest)).rejects.toThrow(/key already exists/)
+      await expect(seam.setup(manifest)).rejects.toMatchObject({
+        name: "SetupError",
+        cause: { message: expect.stringMatching(/key already exists/) },
+      })
       expect(await page.localStorage.getItem("seam-key")).toBe("original")
       expect(await otherPage.localStorage.getItem("seam-key")).toBe("other context")
     } finally {
@@ -323,7 +326,10 @@ describe.skipIf(!run)("Chromium browser state", () => {
       await page.goto(otherOrigin)
       return openSession(target)
     })
-    await expect(seam.setup(manifest)).rejects.toThrow(/write did not complete/)
+    await expect(seam.setup(manifest)).rejects.toMatchObject({
+      name: "SetupError",
+      cause: { message: expect.stringMatching(/write did not complete/) },
+    })
     expect(await page.localStorage.getItem("seam-key")).toBeNull()
     await page.goto(origin)
     expect(await page.localStorage.getItem("seam-key")).toBeNull()
@@ -343,7 +349,10 @@ describe.skipIf(!run)("Chromium browser state", () => {
         value: "different",
       }),
     )
-    await expect(seam.setup(manifest)).rejects.toThrow(/cookie key already exists/)
+    await expect(seam.setup(manifest)).rejects.toMatchObject({
+      name: "SetupError",
+      cause: { message: expect.stringMatching(/cookie key already exists/) },
+    })
     expect(await context.cookies(origin)).toEqual([
       expect.objectContaining({ value: "existing", secure: true }),
     ])
@@ -368,7 +377,10 @@ describe.skipIf(!run)("Chromium browser state", () => {
         value: "fixture",
       }),
     )
-    await expect(seam.setup(manifest)).rejects.toThrow(/cookie capacity/)
+    await expect(seam.setup(manifest)).rejects.toMatchObject({
+      name: "SetupError",
+      cause: { message: expect.stringMatching(/cookie capacity/) },
+    })
     expect(await jar()).toEqual(before)
   })
 
@@ -395,7 +407,10 @@ describe.skipIf(!run)("Chromium browser state", () => {
     expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1)
     const failures = results.filter((result) => result.status === "rejected")
     expect(failures).toHaveLength(1)
-    expect(failures[0]?.reason).toMatchObject({ message: expect.stringMatching(/cookie capacity/) })
+    expect(failures[0]?.reason).toMatchObject({
+      name: "SetupError",
+      cause: { message: expect.stringMatching(/cookie capacity/) },
+    })
 
     const after = await jar()
     expect(after.filter((cookie) => cookie.name.startsWith("existing-"))).toEqual(before)
@@ -466,9 +481,12 @@ describe.skipIf(!run)("Chromium browser state", () => {
         value: "fixture",
       }),
     )
-    await expect(seam.setup(setup)).rejects.toThrow(
-      /namespace includes a domain or partitioned cookie/,
-    )
+    await expect(seam.setup(setup)).rejects.toMatchObject({
+      name: "SetupError",
+      cause: {
+        message: expect.stringMatching(/namespace includes a domain or partitioned cookie/),
+      },
+    })
     expect(await context.cookies(origin)).not.toContainEqual(
       expect.objectContaining({ name: "seam-fresh" }),
     )

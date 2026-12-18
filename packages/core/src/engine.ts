@@ -278,12 +278,28 @@ export class SetupError extends Error {
   }
 }
 
-function setupCauseMessage(cause: unknown): string {
-  try {
-    return String(cause instanceof Error ? cause.message : cause)
-  } catch {
-    return "the cause could not be displayed"
-  }
+// Render only declaration names and evidence from the receipt. The cause and
+// detailed observations may contain values. Only cleanup can determine removal.
+function recoverySummary(order: readonly EntryDef[], writes: readonly CleanupWrite[]): string {
+  const lines = order.map(({ key }, index) => {
+    const write = writes[index]
+    if (!write) return `  ${key}: not attempted`
+    const evidence = write.returned
+      ? "materialized"
+      : write.ownership
+        ? "creation confirmed"
+        : "write outcome unknown"
+    const cleanup = !write.remove
+      ? "cleanup unsupported"
+      : write.ownership
+        ? "conditional cleanup available"
+        : "no ownership proof"
+    return `  ${key}: ${evidence}, ${cleanup}`
+  })
+  return [
+    ...lines,
+    "Use seam.cleanup(error) with the original error. If recovery is incomplete, replace the isolated target before retrying.",
+  ].join("\n")
 }
 
 export async function setup(env: RunEnvironment, manifest: Manifest): Promise<Snapshot> {
@@ -292,17 +308,24 @@ export async function setup(env: RunEnvironment, manifest: Manifest): Promise<Sn
     const spec = specOf(env, entry)
     if (!spec.capabilities.setup || typeof env.stores[entry.store]!.materialize !== "function")
       throw new Error(`[seam] ${entry.store}.${entry.resource} does not support setup`)
+    for (const field of spec.requiredOnSetup ?? []) {
+      if (!entry.fields.has(field))
+        throw new Error(
+          `[seam] setup entry "${entry.key}" requires ${entry.store}.${entry.resource}.${field}. Supply a value, reference or rule with a sample.`,
+        )
+    }
     // Setup's readback knows the complete location of everything it writes.
     requireDiscovery(env, entry, [])
   }
   for (const constraint of manifest.constraints)
     requireDiscovery(env, constraint, [filterOf(constraint.where, specOf(env, constraint))])
   const materialized = new Map<string, EntryObservation>()
+  const order = dependencyOrder([...manifest.entries.values()])
   const cleanupWrites: CleanupWrite[] = []
   let reported: SetupError | undefined
   const report: ReportSetupFailure = (message, failures = [], options) => {
     reported = new SetupError(
-      message,
+      message + "\n" + recoverySummary(order, cleanupWrites),
       failures,
       Object.freeze(Object.fromEntries(materialized)),
       options,
@@ -310,17 +333,20 @@ export async function setup(env: RunEnvironment, manifest: Manifest): Promise<Sn
     return reported
   }
   try {
-    const snapshot = await buildFixture(env, manifest, materialized, cleanupWrites, report)
+    const snapshot = await buildFixture(env, manifest, order, materialized, cleanupWrites, report)
     return retainCleanup(snapshot, env.ledger, cleanupWrites)
   } catch (error) {
     // Every failure after a write attempt keeps its receipt, including errors
     // between writes and while planning or checking the finished fixture.
     if (!reported || error !== reported) {
       if (cleanupWrites.length === 0) throw error
+      const last = cleanupWrites[cleanupWrites.length - 1]!
       reported = report(
-        `[seam] setup of "${manifest.name}" failed: ${setupCauseMessage(error)}`,
+        `[seam] setup of "${manifest.name}" failed after writing "${last.entry}"`,
         [],
-        { cause: error },
+        {
+          cause: error,
+        },
       )
     }
     throw retainCleanup(reported, env.ledger, cleanupWrites)
@@ -336,6 +362,7 @@ type ReportSetupFailure = (
 async function buildFixture(
   env: RunEnvironment,
   manifest: Manifest,
+  order: readonly EntryDef[],
   materialized: Map<string, EntryObservation>,
   cleanupWrites: CleanupWrite[],
   report: ReportSetupFailure,
@@ -358,10 +385,10 @@ async function buildFixture(
       manifest,
       env.stores,
     )
-  const fail = (failures: readonly Failure[]) =>
+  const fail = (failures: readonly Failure[], stage = "final readback") =>
     report(
-      `[seam] setup of "${manifest.name}" does not satisfy its own contract:\n${failures
-        .map((f) => `  ${f.kind} ${f.path}: ${f.message}`)
+      `[seam] setup of "${manifest.name}" does not satisfy its own contract during ${stage}:\n${failures
+        .map((f) => `  ${f.kind} ${f.path}`)
         .join("\n")}`,
       failures,
     )
@@ -406,7 +433,7 @@ async function buildFixture(
     throw new Error(`[seam] setup ${path}: unknown expression`)
   }
 
-  for (const entry of dependencyOrder([...manifest.entries.values()])) {
+  for (const entry of order) {
     const spec = specOf(env, entry)
     const written: [string, SeamValue][] = []
     for (const [field, def] of entry.fields) {
@@ -417,8 +444,17 @@ async function buildFixture(
         window,
         precision: spec.precision?.[field],
       }
-      const value = evaluate(def.expr, `${entry.key}.${field}`, true, ctx)
-      if (value !== OMIT) written.push([field, value])
+      try {
+        const value = evaluate(def.expr, `${entry.key}.${field}`, true, ctx)
+        if (value !== OMIT) written.push([field, value])
+      } catch (cause) {
+        if (!cleanupWrites.length) throw cause
+        throw report(
+          `[seam] setup of "${manifest.name}" failed evaluating "${entry.key}".${field}`,
+          [],
+          { cause },
+        )
+      }
     }
     writtenValues.set(entry.key, written)
     const values = Object.freeze(Object.fromEntries(written)) as StoreRecord
@@ -464,11 +500,9 @@ async function buildFixture(
       if (eventType) env.ledger.createdEvents.add(located.id)
     } catch (error) {
       if (eventType) env.ledger.tainted.add(eventType)
-      throw report(
-        `[seam] setup of "${manifest.name}" failed while writing "${entry.key}": ${setupCauseMessage(error)}`,
-        [],
-        { cause: error },
-      )
+      throw report(`[seam] setup of "${manifest.name}" failed while writing "${entry.key}"`, [], {
+        cause: error,
+      })
     } finally {
       acceptingOwnership = false
     }
@@ -506,7 +540,7 @@ async function buildFixture(
         )
       }
     }
-    if (changed.length > 0) throw fail(changed)
+    if (changed.length > 0) throw fail(changed, `write check for "${entry.key}"`)
   }
 
   // The fixture check: the same decision kernel, pinned to what setup wrote,
@@ -520,11 +554,9 @@ async function buildFixture(
   const plan = makePlan(env, manifest, { kind: "fixture", written, now })
   // A check that cannot decide (a store refusing) still keeps the receipt.
   const { decision, failures } = await run(env, plan, now, true).catch((error: unknown) => {
-    throw report(
-      `[seam] setup of "${manifest.name}" could not check what it wrote: ${setupCauseMessage(error)}`,
-      [],
-      { cause: error },
-    )
+    throw report(`[seam] setup of "${manifest.name}" failed during final readback`, [], {
+      cause: error,
+    })
   })
   if (decision.verdict !== "satisfied" || failures.length > 0) throw fail(failures)
 

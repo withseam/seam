@@ -94,7 +94,10 @@ describe.skipIf(!firestoreUrl || !authUrl)("Firebase adapters audit", () => {
     )
     // Sign-in refuses a disabled user, so the password cannot be checked:
     // setup refuses it explicitly instead of reporting a wrong password.
-    await expect(seam.setup(m)).rejects.toThrow(/password of a disabled user cannot be checked/)
+    await expect(seam.setup(m)).rejects.toMatchObject({
+      name: "SetupError",
+      cause: { message: expect.stringMatching(/password of a disabled user cannot be checked/) },
+    })
   })
 
   test("a direct read of a missing database is an error, never an absent document", async () => {

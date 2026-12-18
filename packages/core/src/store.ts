@@ -24,6 +24,8 @@ export interface ResourceSpec {
   readonly key: readonly string[]
   /** Fields the store assigns when the manifest marks them `generated()`. */
   readonly generated?: readonly string[]
+  /** Fields that must be supplied when creating a fixture. Verification may omit them. */
+  readonly requiredOnSetup?: readonly string[]
   /** Time precision of instant fields, used by rules that judge time. */
   readonly precision?: Readonly<Record<string, TimePrecision>>
   /**

@@ -103,7 +103,10 @@ describe.skipIf(!url)("GCS adapter", () => {
       { method: "POST", headers: { "content-type": "text/plain" }, body: "existing" },
     )
     expect(inserted.ok).toBe(true)
-    await expect(seam.setup(uploaded)).rejects.toThrow(/HTTP 412/)
+    await expect(seam.setup(uploaded)).rejects.toMatchObject({
+      name: "SetupError",
+      cause: { message: expect.stringMatching(/HTTP 412/) },
+    })
     expect(await (await api(`${path}?alt=media`)).text()).toBe("existing")
     expect((await (await api(path)).json()).contentType).toBe("text/plain")
   })

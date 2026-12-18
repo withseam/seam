@@ -106,3 +106,53 @@ test("assert does not turn adapter and configuration errors into verification fa
   expect(configurationError).not.toBeInstanceOf(VerificationError)
   expect(String(configurationError)).toContain('unknown store "missing"')
 })
+
+test("a truncated assertion keeps independent scope evidence and every structured failure", async () => {
+  const store = memoryStore({ drafts: { key: ["id"] }, audit: { key: ["id"] } })
+  const discover = vi.fn(store.discover)
+  const seam = createSeam({ stores: { db: { ...store, discover } } })
+  const audit = resource("db", "audit")
+  store.insert("drafts", { id: 1, status: "old-private" })
+  store.insert("audit", { id: 99 })
+  for (let i = 0; i < 12; i++) store.insert("drafts", { id: i + 2, parent: 1 })
+  const manifest = defineManifest("changes", (m) => {
+    const parent = m.entry("parent", drafts, { id: 1, status: "new-private" })
+    for (let i = 0; i < 12; i++)
+      m.entry("child" + i, drafts, { id: i + 2, parent: expr.ref(parent, "id") })
+    m.complete(drafts, {})
+    m.absent(audit, {})
+  })
+  const result = await seam.verify(manifest)
+
+  const reads = discover.mock.calls.length
+  discover.mockClear()
+  const error = await seam.assert(manifest).catch((e: unknown) => e)
+  if (!(error instanceof VerificationError)) throw new Error("expected verification failure")
+  expect(discover).toHaveBeenCalledTimes(reads)
+  expect(error.failures.map(({ kind, path }) => [kind, path])).toEqual(
+    result.failures.map(({ kind, path }) => [kind, path]),
+  )
+  expect(error.failures.length).toBeGreaterThan(10)
+  expect(error.message).toContain("parent.status")
+  expect(error.message).toContain("complete(db.drafts)")
+  expect(error.message).toContain("absent(db.audit)")
+  expect(error.message).toContain("12 unresolved")
+  expect(error.message).toContain("5 more. See error.failures for all 15 findings")
+  expect(error.message).not.toContain("private")
+  expect(new VerificationError(manifest.name, result).message).toBe(error.message)
+})
+
+test("several plausible rows do not produce a guessed field diagnosis", async () => {
+  const store = memoryStore({ drafts: { key: ["id"], generated: ["id"] } })
+  store.insert("drafts", { status: "secret-a" })
+  store.insert("drafts", { status: "secret-b" })
+  const seam = createSeam({ stores: { db: store } })
+  const manifest = defineManifest("uncertain", (m) =>
+    m.entry("choice", drafts, { id: expr.generated(), status: "expected" }),
+  )
+  await expect(seam.assert(manifest)).rejects.toMatchObject({
+    name: "VerificationError",
+    failures: [{ kind: "missing", path: "choice" }],
+    message: expect.not.stringMatching(/secret|choice\.status/),
+  })
+})

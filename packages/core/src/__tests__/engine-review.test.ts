@@ -45,6 +45,7 @@ describe("setup is checked against what it wrote", () => {
     )
     const error = (await seam.setup(manifest).catch((e: unknown) => e)) as SetupError
     expect(error).toBeInstanceOf(SetupError)
+    expect(error.message).not.toMatch(/setup wrote|"[ab]"/)
     expect(error.failures[0]!.message).toMatch(/setup wrote "[ab]", but the store kept "[ab]"/)
   })
 
