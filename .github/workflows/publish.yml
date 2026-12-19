@@ -40,7 +40,10 @@ jobs:
           TAG: ${{ steps.release.outputs.tag_name }}
           VERSION: ${{ steps.release.outputs.version }}
         run: |
-          notes=$(gh api "repos/$GITHUB_REPOSITORY/contents/docs/$VERSION-notes.md?ref=$TAG" --jq .content 2>/dev/null) || exit 0
+          notes=$(gh api "repos/$GITHUB_REPOSITORY/contents/docs/$VERSION-notes.md?ref=$TAG" --jq .content) || {
+            echo "::notice::No docs/$VERSION-notes.md; keeping the generated release notes"
+            exit 0
+          }
           printf '%s' "$notes" | base64 -d > notes.md
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.md
 
@@ -93,8 +96,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          tagged=$(gh api "repos/$GITHUB_REPOSITORY/commits/seam-v$VERSION" --jq .sha) || tagged=missing
-          test "$tagged" = "$GITHUB_SHA" || { echo "seam-v$VERSION is not this commit ($tagged)"; exit 1; }
+          read -r type sha < <(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/seam-v$VERSION" \
+            --jq '.object.type + " " + .object.sha') || { echo "seam-v$VERSION is not tagged"; exit 1; }
+          if [ "$type" = tag ]; then
+            sha=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$sha" --jq .object.sha)
+          fi
+          test "$sha" = "$GITHUB_SHA" || { echo "seam-v$VERSION is $sha, not this commit"; exit 1; }
       - id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

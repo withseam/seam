@@ -200,10 +200,10 @@ commit.
    node scripts/release/beta.mjs staged
    ```
 
-   `staged` uses the newest Release run that started a build. It requires each staged
-   record's version, dist-tag (`latest` for `X.Y.Z`, `beta` for a beta) and
-   tarball SHA-256 to match that run's artifact, and prints the approval
-   commands in dependency order.
+   `staged` uses the newest Release run that started a build. It requires
+   each staged record's version, dist-tag (`latest`) and tarball SHA-256 to
+   match that run's artifact, and prints the approval commands in
+   dependency order.
 4. In your npm account's **Staged Packages**, select the versions whose
    stage IDs `staged` printed, confirm the version and dist-tag, and wait
    for validation. Use **Add to batch** and approve with 2FA if batch
@@ -215,13 +215,14 @@ Do not merge anything to main after the release PR until `public` passes.
 Recovery rebuilds main's head, which must still be the tagged commit, and
 versions already public cannot be replaced.
 
-The one exception is recovery: if a run stops partway, run `staged`,
+If a run stops partway, run `staged`,
 approve the packages it verified, and run
 [Release](https://github.com/withseam/seam/actions/workflows/publish.yml)
 manually on main. npm's single version reservation prevents duplicate staging. The
 new run rebuilds the archives, so already-published packages are skipped
-only if the rebuild is byte-identical. Otherwise bump to the next patch
-version in a pull request and release that.
+only if the rebuild is byte-identical. If it is not, or main has moved past
+the tag, release the next patch: merge a `fix:` change and, while
+`release-as` is still set, change it to that version.
 
 To check a run other than the newest, name its receipt for one command:
 
