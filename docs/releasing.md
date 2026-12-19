@@ -138,10 +138,10 @@ and the [roadmap #19](https://github.com/withseam/seam/issues/19) release sectio
 [Release Please](https://github.com/googleapis/release-please) decides the
 version from Conventional Commits PR titles ([ADR 0031](adr/0031-release-please.md)).
 While Seam is below 1.0, `feat` bumps the minor version, `fix` and `perf`
-bump the patch, and a breaking change (`!`) bumps the minor. The version
-decides the npm dist-tag ([ADR 0030](adr/0030-stable-releases-on-latest.md)):
-`X.Y.Z` goes to `latest` and `X.Y.Z-beta.N` goes to `beta`. Packages are
-staged by GitHub Actions with npm provenance.
+bump the patch, and a breaking change (`!`) bumps the minor. Stable
+versions go to the npm `latest` dist-tag
+([ADR 0030](adr/0030-stable-releases-on-latest.md)). This path does not
+produce betas. Packages are staged by GitHub Actions with npm provenance.
 
 ### One-time setup
 
@@ -171,16 +171,20 @@ variable `RELEASE_APP_CLIENT_ID` and a private key as the repository secret
 
 In the repository's **Settings → General → Pull Requests**, set the squash
 merge default commit message to **Pull request title**, so the checked
-title is the commit Release Please reads. Add **PR title / conventional**
-to the required status checks on `main`.
+title is the commit Release Please reads, and turn off merge commits and
+rebase merging. Add **PR title / conventional** to the required status
+checks on `main`.
 
 ### Release
 
-Every push to main updates a release PR titled
-`chore(main): release seam X.Y.Z` with the next version and the changelog.
-Merge it when you want to release. The same **Release** run then tags
-`seam-vX.Y.Z`, creates the GitHub release and, once main CI has passed on
-the merge commit, builds the packages.
+When main has `feat`, `fix` or `perf` commits since the last release,
+Release Please keeps a release PR titled `chore(main): release seam X.Y.Z`
+with the next version and the changelog. Merge it when you want to
+release. The same **Release** run then tags `seam-vX.Y.Z` and creates the
+GitHub release, using `docs/X.Y.Z-notes.md` as its notes when that file
+exists. Once main CI has passed on the merge commit, it builds the
+packages. Building and staging fail unless the tag points at the built
+commit.
 
 1. The `build` job packs the ten packages from that commit, audits them
    against a read-only local registry and uploads them as one artifact.
@@ -196,7 +200,7 @@ the merge commit, builds the packages.
    node scripts/release/beta.mjs staged
    ```
 
-   `staged` uses the newest Release run on main that built packages. It requires each staged
+   `staged` uses the newest Release run that started a build. It requires each staged
    record's version, dist-tag (`latest` for `X.Y.Z`, `beta` for a beta) and
    tarball SHA-256 to match that run's artifact, and prints the approval
    commands in dependency order.
@@ -207,15 +211,14 @@ the merge commit, builds the packages.
    package approved before its dependencies cannot be installed until they
    are approved too.
 
-Do not run Release manually or merge another release PR until `public`
-passes. The run stages only the commit it built, versions already public
-cannot be replaced, and the maintainer commands use the newest run that
-built packages. Ordinary merges build nothing and are safe.
+Do not merge anything to main after the release PR until `public` passes.
+Recovery rebuilds main's head, which must still be the tagged commit, and
+versions already public cannot be replaced.
 
 The one exception is recovery: if a run stops partway, run `staged`,
 approve the packages it verified, and run
 [Release](https://github.com/withseam/seam/actions/workflows/publish.yml)
-manually on the same commit. npm's single version reservation prevents duplicate staging. The
+manually on main. npm's single version reservation prevents duplicate staging. The
 new run rebuilds the archives, so already-published packages are skipped
 only if the rebuild is byte-identical. Otherwise bump to the next patch
 version in a pull request and release that.
@@ -256,3 +259,7 @@ and Prisma consumers.
 Once both pass, update
 [release issue #70](https://github.com/withseam/seam/issues/70) with the
 release link and the verified smoke results.
+
+After `0.2.0` ships, remove `release-as` from `release-please-config.json`
+in a `chore:` pull request; otherwise the next release PR proposes `0.2.0`
+again.

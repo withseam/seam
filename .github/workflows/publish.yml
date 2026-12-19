@@ -15,6 +15,9 @@ jobs:
   release-please:
     if: github.repository == 'withseam/seam' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    concurrency:
+      group: release-please
+      cancel-in-progress: false
     outputs:
       created: ${{ steps.release.outputs.release_created }}
     steps:
@@ -23,14 +26,31 @@ jobs:
         with:
           client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
       - id: release
         uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
         with:
           token: ${{ steps.app.outputs.token }}
+      - name: Use the curated release notes when they exist
+        if: steps.release.outputs.release_created == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          TAG: ${{ steps.release.outputs.tag_name }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          notes=$(gh api "repos/$GITHUB_REPOSITORY/contents/docs/$VERSION-notes.md?ref=$TAG" --jq .content 2>/dev/null) || exit 0
+          printf '%s' "$notes" | base64 -d > notes.md
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.md
 
+  # Manual runs rebuild the tagged release for recovery, even if the
+  # release-please job failed.
   build:
     needs: release-please
-    if: github.event_name == 'workflow_dispatch' || needs.release-please.outputs.created == 'true'
+    if: >-
+      !cancelled() && github.repository == 'withseam/seam' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' || needs.release-please.outputs.created == 'true')
     runs-on: ubuntu-latest
     outputs:
       artifact: ${{ steps.upload.outputs.artifact-id }}
@@ -43,8 +63,11 @@ jobs:
         run: |
           for _ in $(seq 60); do
             state=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&branch=main&event=push" \
-              --jq 'if .total_count == 0 then "pending" elif all(.workflow_runs[]; .status == "completed") then "done" else "pending" end')
-            test "$state" = done && exit 0
+              --jq '.workflow_runs as $runs
+                | if ($runs | length) == 0 or any($runs[]; .status != "completed") then "pending"
+                  elif any($runs[]; .conclusion == "success") then "passed" else "failed" end')
+            test "$state" = passed && exit 0
+            test "$state" = failed && { echo "Main CI did not pass on this commit"; exit 1; }
             sleep 30
           done
           echo "Main CI did not finish"; exit 1
@@ -65,6 +88,13 @@ jobs:
         run: node scripts/audit-beta-packages.mjs dist/beta
       - id: version
         run: echo "version=$(node -p 'require("./packages/core/package.json").version')" >> "$GITHUB_OUTPUT"
+      - name: Require the release tag on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          tagged=$(gh api "repos/$GITHUB_REPOSITORY/commits/seam-v$VERSION" --jq .sha) || tagged=missing
+          test "$tagged" = "$GITHUB_SHA" || { echo "seam-v$VERSION is not this commit ($tagged)"; exit 1; }
       - id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
