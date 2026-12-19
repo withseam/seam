@@ -41,7 +41,12 @@ function fakeGitHub(runs, { artifacts = {}, builds = {} }) {
     throw new Error(`unexpected ${path}`)
   }
 }
-const run = (id, sha) => ({ id, head_sha: sha.repeat(40), html_url: `run/${id}` })
+const run = (id, sha, status = "completed") => ({
+  id,
+  head_sha: sha.repeat(40),
+  html_url: `run/${id}`,
+  status,
+})
 const artifact = (id, sha) => ({ id, name: `seam-beta-${sha.repeat(40)}`, digest: "sha256:ab" })
 
 test("maintainer commands use the newest run that started a build", () => {
@@ -65,6 +70,14 @@ test("a newer build without an artifact never falls back to an older release", (
     })
     assert.throws(() => latestRelease(github), /run\/2 has no package artifact/)
   }
+})
+
+test("a run that has not reached its build job yet is not skipped", () => {
+  const github = fakeGitHub([run(2, "b", "in_progress"), run(1, "a")], {
+    builds: { 1: "success" },
+    artifacts: { 1: [artifact(10, "a")] },
+  })
+  assert.throws(() => latestRelease(github), /run\/2 has not decided/)
 })
 
 test("runs from before the build job existed are not releases", () => {

@@ -66,11 +66,9 @@ export function verifyGitHub(receipt, { run: ownRun } = {}) {
   assert.equal(run.head_sha, source)
   if (run.path === ".github/workflows/publish.yml") {
     assert.ok(["push", "workflow_dispatch"].includes(run.event), `Unexpected ${run.event} run`)
-    assert.equal(
-      gh(`${api}/commits/seam-v${version}`).sha,
-      source,
-      `Tag seam-v${version} does not point at the built commit`,
-    )
+    let { object } = gh(`${api}/git/ref/tags/seam-v${version}`)
+    if (object.type === "tag") ({ object } = gh(`${api}/git/tags/${object.sha}`))
+    assert.equal(object.sha, source, `Tag seam-v${version} does not point at the built commit`)
     // The release run may still be staging, or may have stopped after its build.
     const { jobs } = gh(`${api}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs`)
     assert.ok(
@@ -113,6 +111,10 @@ export function latestRelease(github = gh) {
   const run = runs.find((candidate) => {
     const { jobs } = github(`${api}/actions/runs/${candidate.id}/jobs`)
     const build = jobs.find((job) => job.name === "build")
+    assert.ok(
+      build || candidate.status === "completed",
+      `Release run ${candidate.html_url} has not decided whether to build yet`,
+    )
     return build && build.conclusion !== "skipped"
   })
   assert.ok(run, "No recent Release run on main built packages")
