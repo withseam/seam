@@ -62,10 +62,10 @@ export function verifyGitHub(receipt, { run: ownRun } = {}) {
     assert.equal(String(metadata.workflow_run.id), ownRun, "Stage only this run's artifact")
   }
   const run = gh(`${api}/actions/runs/${metadata.workflow_run.id}`)
-  assert.equal(run.event, "workflow_dispatch")
   assert.equal(run.head_branch, "main")
   assert.equal(run.head_sha, source)
   if (run.path === ".github/workflows/publish.yml") {
+    assert.ok(["push", "workflow_dispatch"].includes(run.event), `Unexpected ${run.event} run`)
     // The release run may still be staging, or may have stopped after its build.
     const { jobs } = gh(`${api}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs`)
     assert.ok(
@@ -74,6 +74,7 @@ export function verifyGitHub(receipt, { run: ownRun } = {}) {
     )
   } else {
     assert.equal(run.path, ".github/workflows/beta-dry-run.yml")
+    assert.equal(run.event, "workflow_dispatch")
     assert.equal(run.conclusion, "success")
   }
   assert.ok(
@@ -96,16 +97,21 @@ export function verifyGitHub(receipt, { run: ownRun } = {}) {
   console.log(`Verified GitHub source ${source}, artifact ${artifact}, and both required CI jobs`)
 }
 
-// The newest Release run on main names the artifact to verify, so maintainer
+// The newest Release run on main that built packages names the artifact to verify, so maintainer
 // commands need no copied inputs. verifyGitHub still checks everything it names.
 export function latestRelease() {
-  const {
-    workflow_runs: [run],
-  } = gh(`${api}/actions/workflows/publish.yml/runs?branch=main&event=workflow_dispatch&per_page=1`)
-  assert.ok(run, "No Release run found on main")
-  const { artifacts } = gh(`${api}/actions/runs/${run.id}/artifacts`)
-  const artifact = artifacts.find((item) => item.name === `seam-beta-${run.head_sha}`)
-  assert.ok(artifact, `Release run ${run.id} has no package artifact`)
+  // Most runs only update the release PR and build nothing.
+  const { workflow_runs: runs } = gh(
+    `${api}/actions/workflows/publish.yml/runs?branch=main&per_page=50`,
+  )
+  let run
+  let artifact
+  for (run of runs) {
+    const { artifacts } = gh(`${api}/actions/runs/${run.id}/artifacts`)
+    artifact = artifacts.find((item) => item.name === `seam-beta-${run.head_sha}`)
+    if (artifact) break
+  }
+  assert.ok(artifact, "No recent Release run on main built packages")
   const core = gh(`${api}/contents/packages/core/package.json?ref=${run.head_sha}`)
   const { version } = JSON.parse(Buffer.from(core.content, "base64").toString("utf8"))
   console.log(`Using Release run ${run.html_url} (Seam ${version} from ${run.head_sha})`)
