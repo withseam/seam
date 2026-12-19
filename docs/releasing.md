@@ -2,9 +2,10 @@
 
 ## First beta
 
-This section records how `0.2.0-beta.0` was published. Its owner-session
-checks expect `latest` to be npm's staging placeholder, so they no longer
-pass once a stable version is public.
+This section records how `0.2.0-beta.0` was published. Its commands need
+`RELEASE_VERSION=0.2.0-beta.0` in the environment. Its owner-session checks
+expect `latest` to be npm's staging placeholder, so they no longer pass once
+a stable version is public.
 
 The approved source is `a760cadd31f1a9bb1cf6a2a286959996cc5bf016`.
 The ten packages in the [first beta receipt](../scripts/release/first-beta.json)
@@ -14,11 +15,6 @@ the ZIP SHA-256, and the individual tarball SHA-256 values from the reviewed
 local build. The release tooling can run from a newer main checkout.
 [Required CI](https://github.com/withseam/seam/actions/runs/49784671169) ·
 [Approved dry run](https://github.com/withseam/seam/actions/runs/49784678136)
-
-The **Stage an npm release** workflow (formerly Stage an npm beta) can
-verify the first beta receipt and rehearse staging without npm
-credentials. Enter the receipt values and leave **Submit** unchecked. This
-mode checks all ten packages.
 
 ### Verify on a Mac
 
@@ -34,7 +30,8 @@ node --version
 npm install --global npm@11.21.3 --ignore-scripts --registry=https://registry.npmjs.org/
 gh auth status
 npm login --registry=https://registry.npmjs.org/
-node scripts/release/beta.mjs
+export RELEASE_VERSION=0.2.0-beta.0
+node scripts/release/beta.mjs verify
 ```
 
 The script checks the GitHub run, both required CI jobs, the source and
@@ -161,68 +158,57 @@ Enable **Allow npm stage publish** only. Leave direct publish and dist-tag
 permissions off. Configure trust just before use and confirm its first
 successful publication within npm's verification window.
 
-### Build and approve the archives
+### Release
 
-Merge the version bump and confirm that main CI passed both Node 22 and
-Node 24 jobs on the merge commit. Dispatch
-[Package dry run](https://github.com/withseam/seam/actions/workflows/beta-dry-run.yml)
-on main. Record the source commit, the artifact ID, and the artifact's
-ZIP SHA-256 as 64 hex characters:
+Merge the version bump. Once main CI passes both Node 22 and Node 24 jobs
+on the merge commit, run [Release](https://github.com/withseam/seam/actions/workflows/publish.yml)
+on main. It needs no inputs.
+
+1. The `build` job packs the ten packages from that commit, audits them
+   against a read-only local registry and uploads them as one artifact.
+   Its summary shows the version and each archive's SHA-256.
+2. Review the summary and approve the `npm-release` deployment. The
+   `stage` job checks the approval, the artifact digest, main CI and every
+   archive, then stages the packages in dependency order with GitHub OIDC.
+   Already-published packages are verified and skipped.
+3. Stage-only OIDC cannot read the staged copies back, so check them from
+   the maintainer session:
+
+   ```sh
+   node scripts/release/beta.mjs staged
+   ```
+
+   `staged` uses the newest Release run on main. It requires each staged
+   record's version, dist-tag (`latest` for `X.Y.Z`, `beta` for a beta) and
+   tarball SHA-256 to match that run's artifact, and prints the approval
+   commands in dependency order.
+4. In your npm account's **Staged Packages**, select the versions whose
+   stage IDs `staged` printed, confirm the version and dist-tag, and wait
+   for validation. Use **Add to batch** and approve with 2FA if batch
+   actions are available. Otherwise run the printed commands in order. A
+   package approved before its dependencies cannot be installed until they
+   are approved too.
+
+Do not merge to main or run Release again until `public` passes. The run
+stages only the commit it built, versions already public cannot be
+replaced, and the maintainer commands use the newest run.
+
+The one exception is recovery: if a run stops partway, run `staged`,
+approve the packages it verified, and run Release again on the same
+commit. npm's single version reservation prevents duplicate staging. The
+new run rebuilds the archives, so already-published packages are skipped
+only if the rebuild is byte-identical. Otherwise bump to the next patch
+version in a pull request and release that.
+
+To check a run other than the newest, name its receipt for one command:
 
 ```sh
-gh api repos/withseam/seam/actions/artifacts/ARTIFACT_ID --jq '.digest | ltrimstr("sha256:")'
+RELEASE_SOURCE=SOURCE_SHA RELEASE_VERSION=VERSION RELEASE_ARTIFACT=ARTIFACT_ID \
+  RELEASE_DIGEST="$(gh api repos/withseam/seam/actions/artifacts/ARTIFACT_ID --jq .digest)" \
+  node scripts/release/beta.mjs staged
 ```
 
-The workflow run and artifact source must share the approved commit so
-npm provenance identifies the released source. Keep main frozen from the
-dry run until all ten packages are staged: pause merges, auto-merge and
-Dependabot. If main moves earlier, packages not yet staged cannot be staged
-from the approved source, and versions already public cannot be replaced,
-so the release continues as the next patch version.
-
-Export the receipt for the maintainer commands below:
-
-```sh
-export RELEASE_SOURCE=SOURCE_SHA RELEASE_VERSION=VERSION \
-  RELEASE_ARTIFACT=ARTIFACT_ID RELEASE_DIGEST=ZIP_SHA256
-node scripts/release/beta.mjs audit
-```
-
-`audit` downloads the artifact, checks its digest, provenance run and main
-CI, and prints each archive's SHA-256.
-
-### Stage all packages
-
-Dispatch [Stage an npm release](https://github.com/withseam/seam/actions/workflows/publish.yml)
-on main with the source SHA, artifact ID, ZIP SHA-256 and version, and
-check **Submit**. Review the run and approve the `npm-release` deployment.
-The staging job checks the run's approval record and stages all ten
-packages in dependency order with GitHub OIDC from a hosted runner. Leave
-**Submit** unchecked to run only the checks.
-
-Stage-only OIDC cannot read the staged copies back, so check them from the
-maintainer session before approving on npm:
-
-```sh
-node scripts/release/beta.mjs staged
-```
-
-`staged` finds each package's staging record and requires its version, its
-dist-tag (`latest` for `X.Y.Z`, `beta` for a beta) and the SHA-256 of the
-downloaded tarball to match the approved artifact. It prints the approval
-commands in dependency order. In your npm account's **Staged Packages**,
-select the versions whose stage IDs `staged` printed, confirm the version
-and dist-tag, and wait for validation. Use **Add to batch** and approve
-with 2FA if batch actions are available. Otherwise run the printed
-commands in order.
-A package approved before its dependencies cannot be installed until they
-are approved too.
-
-If a run stops partway, run `staged`, approve the packages it verified,
-and dispatch a fresh run with the same inputs. The workflow verifies and
-skips already-published packages and relies on npm's single version
-reservation to prevent duplicate staging. After approval, confirm that npm
-recorded provenance:
+After approval, confirm that npm recorded provenance:
 
 ```sh
 for p in core sql drizzle prisma redis s3 gcs firebase mailpit playwright; do
@@ -232,8 +218,8 @@ done
 
 ### Check and announce
 
-With the same receipt in the environment, check the public registry and
-run the clean consumer smoke test against an empty local PostgreSQL
+These commands also use the newest Release run. Check the public registry
+and run the clean consumer smoke test against an empty local PostgreSQL
 database:
 
 ```sh

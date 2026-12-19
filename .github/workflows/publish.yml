@@ -1,28 +1,7 @@
-name: Stage an npm release
+name: Release
 
 on:
   workflow_dispatch:
-    inputs:
-      source:
-        description: Approved main commit SHA
-        required: true
-        type: string
-      artifact:
-        description: Approved Package dry run artifact ID
-        required: true
-        type: string
-      digest:
-        description: Approved artifact ZIP SHA-256 (64 hex characters)
-        required: true
-        type: string
-      version:
-        description: Approved version (0.2.0 goes to latest, 0.2.0-beta.N to beta)
-        required: true
-        type: string
-      submit:
-        description: Submit to npm staging after environment approval
-        default: false
-        type: boolean
 
 permissions:
   actions: read
@@ -32,38 +11,65 @@ concurrency:
   group: npm-release
   cancel-in-progress: false
 
-env:
-  RELEASE_SOURCE: ${{ inputs.source }}
-  RELEASE_ARTIFACT: ${{ inputs.artifact }}
-  RELEASE_DIGEST: ${{ inputs.digest }}
-  RELEASE_VERSION: ${{ inputs.version }}
-
 jobs:
-  verify:
+  build:
     if: github.repository == 'withseam/seam' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      digest: ${{ steps.upload.outputs.artifact-digest }}
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12.29.0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           package-manager-cache: false
-      - run: npm install --global npm@11.21.3 --ignore-scripts --registry=https://registry.npmjs.org/
-      - run: node scripts/release/beta.mjs ci-check
+      - run: pnpm install --frozen-lockfile
+      - name: Pack the ten release candidates
+        run: node scripts/pack-packages.mjs dist/beta --release
+      - name: Audit and install from a read-only local registry
+        run: node scripts/audit-beta-packages.mjs dist/beta
+      - id: version
+        run: echo "version=$(node -p 'require("./packages/core/package.json").version')" >> "$GITHUB_OUTPUT"
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: seam-beta-${{ github.sha }}
+          path: dist/beta/
+          if-no-files-found: error
+      - name: Summarize what the approval releases
         env:
-          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          {
+            echo "## Seam $VERSION from ${GITHUB_SHA::7}"
+            echo
+            echo "Approving \`npm-release\` stages these archives on npm."
+            echo
+            echo '```'
+            cat dist/beta/SHA256SUMS
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   stage:
-    needs: verify
-    if: inputs.submit && inputs.version != '0.2.0-beta.0'
+    needs: build
     runs-on: ubuntu-latest
     environment: npm-release
     permissions:
       actions: read
       contents: read
       id-token: write
+    env:
+      RELEASE_SOURCE: ${{ github.sha }}
+      RELEASE_VERSION: ${{ needs.build.outputs.version }}
+      RELEASE_ARTIFACT: ${{ needs.build.outputs.artifact }}
+      RELEASE_DIGEST: ${{ needs.build.outputs.digest }}
     steps:
       - name: Require a fresh npm-release approval
         env:
