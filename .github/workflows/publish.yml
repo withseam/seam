@@ -1,25 +1,53 @@
 name: Release
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   actions: read
   contents: read
 
-concurrency:
-  group: npm-release
-  cancel-in-progress: false
-
 jobs:
-  build:
+  # Keeps the release PR up to date. Merging it tags the release and builds it.
+  # The App token lets the release PR trigger CI, which GITHUB_TOKEN cannot.
+  release-please:
     if: github.repository == 'withseam/seam' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      created: ${{ steps.release.outputs.release_created }}
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+      - id: release
+        uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
+        with:
+          token: ${{ steps.app.outputs.token }}
+
+  build:
+    needs: release-please
+    if: github.event_name == 'workflow_dispatch' || needs.release-please.outputs.created == 'true'
     runs-on: ubuntu-latest
     outputs:
       artifact: ${{ steps.upload.outputs.artifact-id }}
       digest: ${{ steps.upload.outputs.artifact-digest }}
       version: ${{ steps.version.outputs.version }}
     steps:
+      - name: Wait for main CI on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for _ in $(seq 60); do
+            state=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&branch=main&event=push" \
+              --jq 'if .total_count == 0 then "pending" elif all(.workflow_runs[]; .status == "completed") then "done" else "pending" end')
+            test "$state" = done && exit 0
+            sleep 30
+          done
+          echo "Main CI did not finish"; exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -61,6 +89,9 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     environment: npm-release
+    concurrency:
+      group: npm-release
+      cancel-in-progress: false
     permissions:
       actions: read
       contents: read
