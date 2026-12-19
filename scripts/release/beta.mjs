@@ -209,7 +209,7 @@ async function run() {
   if (automated) {
     assert.equal(process.env.GITHUB_REPOSITORY, "withseam/seam")
     assert.equal(process.env.GITHUB_REF, "refs/heads/main")
-    assert.equal(process.env.GITHUB_EVENT_NAME, "workflow_dispatch")
+    assert.ok(["push", "workflow_dispatch"].includes(process.env.GITHUB_EVENT_NAME))
     assert.match(String(process.env.GITHUB_RUN_ID), /^[1-9]\d*$/)
     assert.equal(
       process.env.GITHUB_SHA,

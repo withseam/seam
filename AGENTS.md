@@ -67,6 +67,9 @@ abstractions and extension points nobody uses yet.
 
 - Use `vp` for package scripts (`vp run test`, `vp run typecheck`); do not call
   `pnpm` directly. `vp fmt` needs `-c .oxfmtrc.json`.
+- PR titles use Conventional Commits (`feat(sql): …`, `fix: …`, `feat!: …`).
+ Squash merges keep the title, and Release Please builds the version and
+ changelog from it.
 - Code review: CodeRabbit. Address soundness and precision findings. Findings
   that only argue for compatibility with drizzle-seam can be declined.
 - When CodeRabbit is unavailable, an independent review replaces it: CI
