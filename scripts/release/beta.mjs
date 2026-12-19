@@ -195,7 +195,7 @@ async function run() {
   const automated = mode === "ci-stage"
   assert.ok(
     ["verify", "stage", "staged", "public", "audit", "ci-stage"].includes(mode) && !rest.length,
-    "Usage: node scripts/release/beta.mjs staged|public|audit [--zip FILE | --local DIRECTORY]",
+    "Usage: node scripts/release/beta.mjs staged|public|audit [--zip FILE | --local DIRECTORY] (verify and stage are for the first beta)",
   )
   assert.ok(
     !flags.local || (mode === "audit" && !flags.zip),
@@ -218,7 +218,8 @@ async function run() {
     assert.ok(!flags.zip, "CI must download the approved artifact directly from GitHub")
     assert.equal(process.env.SEAM_NPM_STAGE_ENABLED, "true", "Staging is disabled")
   }
-  if (!flags.local) verifyGitHub(receipt)
+  if (!flags.local)
+    verifyGitHub(receipt, { run: automated ? process.env.GITHUB_RUN_ID : undefined })
   const work = mkdtempSync(join(tmpdir(), "seam-beta-"))
   try {
     if (!flags.local) unpack(receipt, work, flags.zip)

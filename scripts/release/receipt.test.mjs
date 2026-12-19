@@ -23,7 +23,7 @@ test("maintainer commands default to the newest Release run", () => {
     assert.deepEqual(selectReceipt(mode, {}, first, { latest }), stable)
   }
   for (const mode of ["verify", "stage"]) {
-    assert.throws(() => selectReceipt(mode, {}, first, { latest }), /Release workflow/)
+    assert.throws(() => selectReceipt(mode, {}, first, { latest: unused }), /Release workflow/)
   }
 })
 

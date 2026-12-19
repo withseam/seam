@@ -189,11 +189,21 @@ on main. It needs no inputs.
    package approved before its dependencies cannot be installed until they
    are approved too.
 
-Do not merge to main between running Release and staging the last
-package. The run stages only the commit it built, and versions already
-public cannot be replaced. If a run stops partway, run `staged`, approve
-the packages it verified, and run Release again on the same commit; npm's
-single version reservation prevents duplicate staging.
+Do not merge to main or run Release again until `public` passes. The run
+stages only the commit it built, versions already public cannot be
+replaced, and the maintainer commands use the newest run. If a run stops
+partway, run `staged`, approve the packages it verified, and run Release
+again on the same commit; npm's single version reservation prevents
+duplicate staging. The new run rebuilds the archives, so already-published
+packages are skipped only if the rebuild is byte-identical; otherwise the
+release continues as the next patch version.
+
+To check a run other than the newest, export its receipt:
+
+```sh
+export RELEASE_SOURCE=SOURCE_SHA RELEASE_VERSION=VERSION RELEASE_ARTIFACT=ARTIFACT_ID \
+  RELEASE_DIGEST="$(gh api repos/withseam/seam/actions/artifacts/ARTIFACT_ID --jq .digest)"
+```
 
 After approval, confirm that npm recorded provenance:
 

@@ -28,17 +28,17 @@ export function selectReceipt(mode, env, first, { local = false, latest } = {}) 
   if (automated) assert.ok(env.RELEASE_VERSION, "CI must pass its release artifact")
   // A local directory carries no approval to compare against.
   assert.ok(!local, `--local audits only the first beta (RELEASE_VERSION=${first.version})`)
-  const receipt = fromEnv(env.RELEASE_VERSION ? env : latest())
-  assert.notEqual(
-    receipt.version,
-    first.version,
-    "The first beta uses the owner session for staging",
-  )
   if (!automated) {
     assert.ok(
       ["staged", "public", "audit"].includes(mode),
       "Stage releases with the Release workflow",
     )
   }
+  const receipt = fromEnv(env.RELEASE_VERSION ? env : latest())
+  assert.notEqual(
+    receipt.version,
+    first.version,
+    "The first beta uses the owner session for staging",
+  )
   return receipt
 }

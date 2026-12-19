@@ -26,13 +26,13 @@ the audit, staging and public checks require the same tag.
 Stable releases use the staged path: one Release workflow run builds and
 audits the artifact, then stages it with stage-only Trusted Publishing
 after a protected deployment approval, followed by maintainer readback and
-npm 2FA approval. A breaking
-change after `0.2.0` takes a new minor version.
+npm 2FA approval. A breaking change after `0.2.0` takes a new minor version.
 
 The project has one maintainer, so the staging job accepts a human
 approval of the `npm-release` deployment from the person who dispatched
-it. The approval, the approved artifact digest and npm's 2FA approval
-still gate every package.
+it. The deployment approval stages only that run's artifact, whose digest
+the stage job checks. Before npm's 2FA approval, the maintainer readback
+compares every staged tarball with that artifact.
 
 ## Consequences
 

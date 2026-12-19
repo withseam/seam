@@ -48,7 +48,7 @@ export function sha256(bytes) {
 const gh = (path) => JSON.parse(command("gh", ["api", path]))
 const api = `repos/${repo}`
 
-export function verifyGitHub(receipt) {
+export function verifyGitHub(receipt, { run: ownRun } = {}) {
   const { source, version, artifact, digest } = receipt
   assert.match(source, /^[0-9a-f]{40}$/)
   distTag(version)
@@ -58,6 +58,9 @@ export function verifyGitHub(receipt) {
   assert.equal(metadata.expired, false, "The approved artifact expired")
   assert.equal(metadata.name, `seam-beta-${source}`)
   assert.equal(metadata.digest, `sha256:${digest}`, "GitHub artifact digest differs from approval")
+  if (ownRun) {
+    assert.equal(String(metadata.workflow_run.id), ownRun, "Stage only this run's artifact")
+  }
   const run = gh(`${api}/actions/runs/${metadata.workflow_run.id}`)
   assert.equal(run.event, "workflow_dispatch")
   assert.equal(run.head_branch, "main")
@@ -105,7 +108,7 @@ export function latestRelease() {
   assert.ok(artifact, `Release run ${run.id} has no package artifact`)
   const core = gh(`${api}/contents/packages/core/package.json?ref=${run.head_sha}`)
   const { version } = JSON.parse(Buffer.from(core.content, "base64").toString("utf8"))
-  console.log(`Using Release run ${run.html_url}`)
+  console.log(`Using Release run ${run.html_url} (Seam ${version} from ${run.head_sha})`)
   return {
     RELEASE_SOURCE: run.head_sha,
     RELEASE_VERSION: version,
