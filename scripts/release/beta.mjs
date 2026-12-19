@@ -6,6 +6,7 @@ import { parseArgs } from "node:util"
 import {
   command,
   distTag,
+  latestRelease,
   registry,
   sha256,
   unpack,
@@ -190,33 +191,32 @@ async function run() {
     allowPositionals: true,
     options: { zip: { type: "string" }, local: { type: "string" } },
   })
-  const [mode = "verify", ...rest] = positionals
-  const automated = mode === "ci-check" || mode === "ci-stage"
+  const [mode, ...rest] = positionals
+  const automated = mode === "ci-stage"
   assert.ok(
-    ["verify", "stage", "staged", "public", "audit", "ci-check", "ci-stage"].includes(mode) &&
-      !rest.length,
-    "Usage: node scripts/release/beta.mjs [verify|stage|staged|public|audit] [--zip FILE | --local DIRECTORY]",
+    ["verify", "stage", "staged", "public", "audit", "ci-stage"].includes(mode) && !rest.length,
+    "Usage: node scripts/release/beta.mjs staged|public|audit [--zip FILE | --local DIRECTORY]",
   )
   assert.ok(
     !flags.local || (mode === "audit" && !flags.zip),
     "--local is available for artifact-only audit",
   )
-  const receipt = selectReceipt(mode, process.env, first, { local: Boolean(flags.local) })
+  const receipt = selectReceipt(mode, process.env, first, {
+    local: Boolean(flags.local),
+    latest: latestRelease,
+  })
 
   if (automated) {
     assert.equal(process.env.GITHUB_REPOSITORY, "withseam/seam")
     assert.equal(process.env.GITHUB_REF, "refs/heads/main")
     assert.equal(process.env.GITHUB_EVENT_NAME, "workflow_dispatch")
-    if (receipt !== first) {
-      assert.equal(
-        process.env.GITHUB_SHA,
-        receipt.source,
-        "Dispatch the workflow on the approved source commit for provenance",
-      )
-    }
+    assert.equal(
+      process.env.GITHUB_SHA,
+      receipt.source,
+      "Stage from the commit the release run built, for provenance",
+    )
     assert.ok(!flags.zip, "CI must download the approved artifact directly from GitHub")
-    if (mode === "ci-stage")
-      assert.equal(process.env.SEAM_NPM_STAGE_ENABLED, "true", "Staging is disabled")
+    assert.equal(process.env.SEAM_NPM_STAGE_ENABLED, "true", "Staging is disabled")
   }
   if (!flags.local) verifyGitHub(receipt)
   const work = mkdtempSync(join(tmpdir(), "seam-beta-"))
@@ -234,15 +234,6 @@ async function run() {
       return
     }
 
-    if (receipt === first) {
-      for (const pkg of candidates) {
-        console.log(`${pkg.name} registry state: ${await publicState(pkg, true)}`)
-        submit(work, pkg, true, false)
-      }
-      console.log("First beta archive comparison and offline staging rehearsal passed")
-      return
-    }
-
     // The OIDC identity can stage but cannot read staged records back. Published
     // packages are skipped, so a fresh run resumes after the maintainer approves.
     for (const pkg of candidates) {
@@ -256,11 +247,6 @@ async function run() {
         "existing",
         "Register Trusted Publishing on an existing public package first",
       )
-      if (mode === "ci-check") {
-        submit(work, pkg, true, false)
-        console.log(`${pkg.name} staging dry run passed`)
-        continue
-      }
       const id = submit(work, pkg, false, true)
       assert.match(
         String(id),
@@ -269,8 +255,7 @@ async function run() {
       )
       console.log(`${pkg.name} submitted. Stage ID: ${id}`)
     }
-    if (mode === "ci-stage")
-      console.log("Verify the staged tarballs with the maintainer account before approving them")
+    console.log("Run `node scripts/release/beta.mjs staged`, then approve on npm")
   } finally {
     rmSync(work, { recursive: true, force: true })
   }

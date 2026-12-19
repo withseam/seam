@@ -59,11 +59,20 @@ export function verifyGitHub(receipt) {
   assert.equal(metadata.name, `seam-beta-${source}`)
   assert.equal(metadata.digest, `sha256:${digest}`, "GitHub artifact digest differs from approval")
   const run = gh(`${api}/actions/runs/${metadata.workflow_run.id}`)
-  assert.equal(run.path, ".github/workflows/beta-dry-run.yml")
   assert.equal(run.event, "workflow_dispatch")
   assert.equal(run.head_branch, "main")
   assert.equal(run.head_sha, source)
-  assert.equal(run.conclusion, "success")
+  if (run.path === ".github/workflows/publish.yml") {
+    // The release run may still be staging, or may have stopped after its build.
+    const { jobs } = gh(`${api}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs`)
+    assert.ok(
+      jobs.some((job) => job.name === "build" && job.conclusion === "success"),
+      "The release run's build did not succeed",
+    )
+  } else {
+    assert.equal(run.path, ".github/workflows/beta-dry-run.yml")
+    assert.equal(run.conclusion, "success")
+  }
   assert.ok(
     ["ahead", "identical"].includes(gh(`${api}/compare/${source}...main`).status),
     "The approved commit is not on main",
@@ -82,6 +91,27 @@ export function verifyGitHub(receipt) {
     "The approved source lacks successful Node 22 and 24 main CI",
   )
   console.log(`Verified GitHub source ${source}, artifact ${artifact}, and both required CI jobs`)
+}
+
+// The newest Release run on main names the artifact to verify, so maintainer
+// commands need no copied inputs. verifyGitHub still checks everything it names.
+export function latestRelease() {
+  const {
+    workflow_runs: [run],
+  } = gh(`${api}/actions/workflows/publish.yml/runs?branch=main&event=workflow_dispatch&per_page=1`)
+  assert.ok(run, "No Release run found on main")
+  const { artifacts } = gh(`${api}/actions/runs/${run.id}/artifacts`)
+  const artifact = artifacts.find((item) => item.name === `seam-beta-${run.head_sha}`)
+  assert.ok(artifact, `Release run ${run.id} has no package artifact`)
+  const core = gh(`${api}/contents/packages/core/package.json?ref=${run.head_sha}`)
+  const { version } = JSON.parse(Buffer.from(core.content, "base64").toString("utf8"))
+  console.log(`Using Release run ${run.html_url}`)
+  return {
+    RELEASE_SOURCE: run.head_sha,
+    RELEASE_VERSION: version,
+    RELEASE_ARTIFACT: String(artifact.id),
+    RELEASE_DIGEST: artifact.digest,
+  }
 }
 
 function artifactFiles(version) {

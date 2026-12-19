@@ -23,9 +23,10 @@ goes to `beta` and never moves `latest`. Other prerelease forms are
 rejected. The packer writes the tag into each archive's `publishConfig`, and
 the audit, staging and public checks require the same tag.
 
-Stable releases use the existing staged path: the reviewed Package dry run
-artifact, the protected Stage an npm release workflow with stage-only
-Trusted Publishing, maintainer readback and npm 2FA approval. A breaking
+Stable releases use the staged path: one Release workflow run builds and
+audits the artifact, then stages it with stage-only Trusted Publishing
+after a protected deployment approval, followed by maintainer readback and
+npm 2FA approval. A breaking
 change after `0.2.0` takes a new minor version.
 
 The project has one maintainer, so the staging job accepts a human
