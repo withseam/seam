@@ -18,7 +18,9 @@ breaking changes bump the minor version, as ADR 0030 requires.
 
 Merging the release PR makes the Release workflow tag `seam-vX.Y.Z`, create
 the GitHub release, wait for main CI on that commit, then build, audit and
-stage exactly as ADR 0030 describes. The deployment approval, the
+stage exactly as ADR 0030 describes. Building and staging require the tag
+to point at the built commit, so npm and the tag cannot name different
+sources. The deployment approval, the
 maintainer readback and npm's 2FA approval still gate every package.
 Manual runs remain for recovery on the same commit.
 
@@ -32,7 +34,9 @@ is removed after it ships.
 ## Consequences
 
 - The GitHub release and tag appear before the npm packages are approved.
-- Release notes for `0.2.0` cover only Conventional Commits since
-  `0.2.0-beta.0`; `docs/0.2.0-notes.md` has the full summary.
+- The changelog for `0.2.0` lists only the entries its PR supplied through
+  a commit override. The GitHub release uses `docs/X.Y.Z-notes.md` when
+  present.
+- Betas are not produced by this path.
 - The App's private key is a repository secret that can push to branches
   allowed by branch protection.
