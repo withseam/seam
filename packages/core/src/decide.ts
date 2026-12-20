@@ -19,7 +19,16 @@
  * running out is `inconclusive`. */
 
 import type { RuleContext } from "./rules.js"
-import { ArrayExpr, Expr, Literal, ObjectExpr, RefExpr, refsOf } from "./expr.js"
+import {
+  ArrayExpr,
+  ConcatExpr,
+  textOf,
+  Expr,
+  Literal,
+  ObjectExpr,
+  RefExpr,
+  refsOf,
+} from "./expr.js"
 import { failure, type Failure } from "./failure.js"
 import { locate, type Located } from "./location.js"
 import type { EntryDef } from "./manifest.js"
@@ -346,7 +355,17 @@ export async function decide(
 
   // Referenced fields: the values the search branches on.
   const pairs = new Map<string, { entry: string; field: string }>()
+  const checkedText = new Set<string>()
   const note = (e: Expr) => {
+    // Validate before search, so invalid candidates cannot be hidden by an early witness.
+    for (const ref of refsOf(e, true)) {
+      const k = pairKey(ref.entry, ref.field)
+      if (checkedText.has(k)) continue
+      checkedText.add(k)
+      for (const row of domains.get(ref.entry) ?? []) {
+        if (Object.hasOwn(row.record, ref.field)) textOf(ref, row.record[ref.field]!)
+      }
+    }
     for (const ref of refsOf(e))
       if (variables.has(ref.entry))
         pairs.set(pairKey(ref.entry, ref.field), { entry: ref.entry, field: ref.field })
@@ -728,6 +747,21 @@ function substitute(
   expr: Expr,
   lookup: (ref: RefExpr) => SeamValue | undefined | typeof KEEP,
 ): Expr | undefined {
+  if (expr instanceof ConcatExpr) {
+    const parts: (string | RefExpr)[] = []
+    for (const p of expr.parts) {
+      if (typeof p === "string") {
+        parts.push(p)
+        continue
+      }
+      const v = lookup(p)
+      if (v === undefined) return undefined
+      parts.push(v === KEEP ? p : textOf(p, v))
+    }
+    return parts.every((p) => typeof p === "string")
+      ? new Literal(parts.join(""))
+      : new ConcatExpr(parts)
+  }
   if (expr instanceof RefExpr) {
     const v = lookup(expr)
     return v === KEEP ? expr : v === undefined ? undefined : new Literal(v)

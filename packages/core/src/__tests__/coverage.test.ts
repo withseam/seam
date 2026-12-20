@@ -58,40 +58,46 @@ describe("identity and verdict", () => {
     expect(r.coverage.inconclusive).toBeUndefined()
   })
 
-  test("inconclusive: the phase, and no identity", async () => {
-    const db = memoryStore({ p: gen, c: gen })
-    const sandbox = createSandbox({ stores: { db } })
-    for (let i = 0; i < 3; i++) {
-      const p = db.insert("p", { kind: "p" })
-      db.insert("c", { parent: p.id! })
-    }
-    const m = defineManifest("m", (s) => {
+  test.each([false, true])(
+    "inconclusive: the phase, and no identity (concat %s)",
+    async (concat) => {
+      const db = memoryStore({ p: gen, c: gen })
+      const sandbox = createSandbox({ stores: { db } })
       for (let i = 0; i < 3; i++) {
-        const p = s.entry(`p${i}`, rows("p"), { id: expr.generated(), kind: "p" })
-        s.entry(`c${i}`, rows("c"), { id: expr.generated(), parent: expr.ref(p, "id") })
+        const p = db.insert("p", { kind: "p" })
+        db.insert("c", { parent: concat ? "p" + String(p.id) : p.id! })
       }
-    })
-    const env = {
-      sandbox: sandbox.name,
-      sandboxId: sandbox.id,
-      stores: sandbox.stores,
-      ledger: ledgerOf(sandbox),
-      random: seededRandom(1),
-    }
-    const plan = makePlan(env, m, { kind: "application" })
-    // Growing budgets: no solution yet, then a solution with identities
-    // undecided, then satisfied. Each inconclusive coverage says which.
-    const phases = new Set<string>()
-    for (let budget = 1; budget < 100_000; budget *= 2) {
-      const decision = await decide(env, plan, clock.now(), budget)
-      const coverage = coverageOf(env, plan, decision)
-      if (coverage.verdict === "satisfied") break
-      expect(coverage.verdict).toBe("inconclusive")
-      phases.add(coverage.inconclusive!.phase)
-      expect(Object.values(coverage.entries).every((e) => e.identity === "undecided")).toBe(true)
-    }
-    expect([...phases].sort()).toEqual(["identity", "witness"])
-  })
+      const m = defineManifest("m", (s) => {
+        for (let i = 0; i < 3; i++) {
+          const p = s.entry(`p${i}`, rows("p"), { id: expr.generated(), kind: "p" })
+          s.entry(`c${i}`, rows("c"), {
+            id: expr.generated(),
+            parent: concat ? expr.concat("p", expr.ref(p, "id")) : expr.ref(p, "id"),
+          })
+        }
+      })
+      const env = {
+        sandbox: sandbox.name,
+        sandboxId: sandbox.id,
+        stores: sandbox.stores,
+        ledger: ledgerOf(sandbox),
+        random: seededRandom(1),
+      }
+      const plan = makePlan(env, m, { kind: "application" })
+      // Growing budgets: no solution yet, then a solution with identities
+      // undecided, then satisfied. Each inconclusive coverage says which.
+      const phases = new Set<string>()
+      for (let budget = 1; budget < 100_000; budget *= 2) {
+        const decision = await decide(env, plan, clock.now(), budget)
+        const coverage = coverageOf(env, plan, decision)
+        if (coverage.verdict === "satisfied") break
+        expect(coverage.verdict).toBe("inconclusive")
+        phases.add(coverage.inconclusive!.phase)
+        expect(Object.values(coverage.entries).every((e) => e.identity === "undecided")).toBe(true)
+      }
+      expect([...phases].sort()).toEqual(["identity", "witness"])
+    },
+  )
 })
 
 describe("how each field was checked", () => {

@@ -25,6 +25,13 @@ produce it.
 - `expr.ref(entry, "field")` copies an observed field during setup and
   checks equality during verification. It can connect records in different
   stores. Use `expr.array([...])` to put references inside an array.
+- `expr.concat("uploads/", expr.ref(photo, "id"), ".png")` builds an exact
+  string on a separate entry. Setup uses the ID assigned on this run.
+  Verification checks the path and the photo together, even with `before`.
+  Use literal text and references to non-null strings, bigints or safe
+  integers. Numbers and bigints use decimal digits with a minus sign for
+  negatives. No escaping or padding is applied. Keep required discovery
+  partitions such as a bucket concrete. Cyclic references are rejected.
 - A [rule](rules.md) describes acceptable values. Setup chooses a member
   where supported and verification checks membership.
 - `m.complete(resource, filter)` requires every record in the scope to be
