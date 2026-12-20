@@ -36,3 +36,4 @@ ADRs are not edited after acceptance; a later ADR supersedes an earlier one.
 | [0030](0030-stable-releases-on-latest.md)    | Release 0.2.0 on `latest`; the version decides the dist-tag (supersedes the beta-only tag in 0029) |
 | [0031](0031-release-please.md)               | Release Please versions releases from Conventional Commits PR titles and starts the Release run |
 | [0032](0032-exact-reference-text.md) | Build exact text from live field references |
+| [0033](0033-manifest-symmetry.md) | Preserve manifest reuse across scenario boundaries (proposed) |
