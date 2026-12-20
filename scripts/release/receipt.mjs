@@ -1,31 +1,44 @@
 import assert from "node:assert/strict"
 
-// The first beta is pinned to its reviewed receipt. Later releases are
-// approved by the Actions artifact named in the RELEASE_* variables.
-export function selectReceipt(mode, env, first, { local = false } = {}) {
-  const automated = mode === "ci-check" || mode === "ci-stage"
-  if (!automated && !env.RELEASE_VERSION) return first
-  const receipt = {
+function fromEnv(env) {
+  return {
     source: env.RELEASE_SOURCE,
     version: env.RELEASE_VERSION,
     artifact: env.RELEASE_ARTIFACT,
-    digest: env.RELEASE_DIGEST,
+    digest: env.RELEASE_DIGEST?.replace(/^sha256:/, ""),
   }
-  if (receipt.version === first.version) {
-    if (automated)
-      assert.equal(mode, "ci-check", "The first beta uses the owner session for staging")
+}
+
+// The first beta is pinned to its reviewed receipt and is chosen with
+// RELEASE_VERSION. Every other release is the artifact of a Release run:
+// CI passes its own run's artifact, and maintainer commands default to the
+// newest run on main.
+export function selectReceipt(mode, env, first, { local = false, latest } = {}) {
+  const automated = mode === "ci-stage"
+  if (!automated && env.RELEASE_VERSION === first.version) {
     for (const field of ["source", "artifact", "digest"]) {
-      assert.equal(receipt[field], first[field], `First beta approval differs for ${field}`)
+      const value = fromEnv(env)[field]
+      assert.ok(
+        value === undefined || value === first[field],
+        `First beta approval differs for ${field}`,
+      )
     }
     return first
   }
+  if (automated) assert.ok(env.RELEASE_VERSION, "CI must pass its release artifact")
   // A local directory carries no approval to compare against.
-  assert.ok(!local, "--local audits only the first beta receipt")
+  assert.ok(!local, `--local audits only the first beta (RELEASE_VERSION=${first.version})`)
   if (!automated) {
     assert.ok(
       ["staged", "public", "audit"].includes(mode),
-      "Stage later releases with the Stage an npm release workflow",
+      "Stage releases with the Release workflow",
     )
   }
+  const receipt = fromEnv(env.RELEASE_VERSION ? env : latest())
+  assert.notEqual(
+    receipt.version,
+    first.version,
+    "The first beta uses the owner session for staging",
+  )
   return receipt
 }

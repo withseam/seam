@@ -5,7 +5,7 @@ import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { unpack, verifyArchives, verifyGitHub } from "./archives.mjs"
+import { latestRelease, unpack, verifyArchives, verifyGitHub } from "./archives.mjs"
 import { selectReceipt } from "./receipt.mjs"
 
 const root = fileURLToPath(new URL("../../", import.meta.url))
@@ -28,7 +28,7 @@ function approvedHashes(receipt) {
 }
 
 const first = readJson(join(root, "scripts/release/first-beta.json"))
-const receipt = selectReceipt("public", process.env, first)
+const receipt = selectReceipt("public", process.env, first, { latest: latestRelease })
 const { version, hashes } = receipt === first ? first : approvedHashes(receipt)
 const packages = Object.keys(hashes).map((file) => {
   assert.ok(file.startsWith("withseam-") && file.endsWith(`-${version}.tgz`))
