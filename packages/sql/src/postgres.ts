@@ -330,7 +330,8 @@ export function postgresDialect(options: PostgresOptions): Dialect {
                                  ORDER BY k.o)::text[] END AS cols
            FROM owners o
            JOIN pg_index i ON i.indrelid = o.rel
-           LEFT JOIN pg_constraint c ON c.conindid = i.indexrelid AND c.conrelid = i.indrelid
+           LEFT JOIN pg_constraint c
+             ON c.conindid = i.indexrelid AND c.conrelid = i.indrelid AND c.contype IN ('p', 'u')
           WHERE i.indisunique AND (o.owner <> o.rel OR NOT i.indisprimary)
             -- An index attached to one higher in the same tree is recorded there.
             AND NOT EXISTS (

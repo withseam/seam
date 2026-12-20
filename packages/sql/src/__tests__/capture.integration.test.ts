@@ -482,6 +482,18 @@ for (const database of isolated) {
         }
       })
 
+      test("a table referring to its own unique key records that key once, as it is", async () => {
+        await run(
+          `CREATE TABLE ${NS}.chain (id INTEGER PRIMARY KEY, a INTEGER UNIQUE, b INTEGER REFERENCES ${NS}.chain (a) DEFERRABLE INITIALLY DEFERRED)`,
+        )
+        try {
+          const chain = table(await captureSql(dialect, { maxRows: 100, maxBytes: 1_000_000 }), "chain")
+          expect(chain.uniqueKeys).toEqual([{ columns: ["a"], definition: expect.stringMatching(/\(a\)$/) }])
+        } finally {
+          await run(`DROP TABLE ${NS}.chain`)
+        }
+      })
+
       test("a partition whose parent is in another schema keeps the keys it inherits", async () => {
         await run(`DROP SCHEMA IF EXISTS seam_capture_elsewhere CASCADE`)
         await run(`CREATE SCHEMA seam_capture_elsewhere`)
