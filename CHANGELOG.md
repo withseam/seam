@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/withseam/seam/compare/seam-v0.2.0...seam-v0.2.0) (2026-12-20)
+
+
+### Features
+
+* **core:** derive exact strings from live references ([#185](https://github.com/withseam/seam/issues/185)) ([bafb4a1](https://github.com/withseam/seam/commit/bafb4a1707891b29b26c7338f73cdb3cf4ea6647))
+
 ## [0.2.0](https://github.com/withseam/seam/compare/seam-v0.2.0-beta.0...seam-v0.2.0) (2026-12-20)
 
 
