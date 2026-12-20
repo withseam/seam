@@ -28,3 +28,20 @@ describe("JSON numbers", () => {
     expect(parseJson(`{"n": ${numeral}}`, "doc")).toEqual({ n: expected })
   })
 })
+
+describe("JSON member names", () => {
+  test("an object that repeats a member name is refused, at any depth and spelling", () => {
+    expect(() => parseJson('{"a":1,"a":2}', "doc")).toThrow(/repeats a member name/)
+    expect(() => parseJson('[{"a":{"b":1,"b":2}}]', "doc")).toThrow(/repeats a member name/)
+    expect(() => parseJson('{"a\\"":1,"a\\u0022":2}', "doc")).toThrow(/repeats a member name/)
+  })
+
+  test("equal names in different objects, and strings equal to names, are fine", () => {
+    expect(parseJson('{"a":{"a":1},"b":["a","a"],"c":"a\\\\"}', "doc")).toEqual({
+      a: { a: 1 },
+      b: ["a", "a"],
+      c: "a\\",
+    })
+    expect(parseJson('[{"a":1},{"a":2}]', "doc")).toEqual([{ a: 1 }, { a: 2 }])
+  })
+})

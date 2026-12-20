@@ -23,10 +23,13 @@ export interface CatalogTable {
   readonly name: string
   /** The table's rows and only its own, as SQL text for a FROM clause. */
   readonly source: string
+  /** SQL for the size in bytes of one row of the table aliased as `t`, counted before it is read. */
+  readonly rowSize: string
   /** `true`, or why the account cannot read every row. */
   readonly readable: true | string
   readonly columns: readonly CatalogColumn[]
   readonly primaryKey: readonly string[]
+  /** Unique indexes: column names, or the index definition when it is not plain columns. */
   readonly uniqueKeys: readonly (readonly string[])[]
   readonly foreignKeys: readonly ForeignKey[]
   /** Why rows may be missing or inconsistent even though the table is readable. */
@@ -40,7 +43,8 @@ export type CatalogColumn =
 
 export interface ForeignKey {
   readonly columns: readonly string[]
-  /** A table in the same namespace, or `schema.table` outside it. */
+  /** The referenced table's namespace, or null for the captured namespace. */
+  readonly schema: string | null
   readonly table: string
   readonly references: readonly string[]
 }
@@ -50,6 +54,8 @@ export interface CaptureOptions {
   readonly select?: (table: string) => boolean
   /** A table with more rows is reported as partial, without rows. */
   readonly maxRows: number
+  /** A table whose rows take more bytes, as the database measures them, is reported as partial, without rows. */
+  readonly maxBytes: number
 }
 
 /**
@@ -100,8 +106,10 @@ export async function captureSql(dialect: Dialect, options: CaptureOptions): Pro
   if (!dialect.readOnly || !dialect.catalog) {
     throw new Error(`[@withseam/sql] the ${dialect.name} dialect does not support capture yet`)
   }
-  if (!Number.isSafeInteger(options.maxRows) || options.maxRows < 0) {
-    throw new Error("[@withseam/sql] maxRows must be a non-negative integer")
+  for (const limit of ["maxRows", "maxBytes"] as const) {
+    if (!Number.isSafeInteger(options[limit]) || options[limit] < 0) {
+      throw new Error(`[@withseam/sql] ${limit} must be a non-negative integer`)
+    }
   }
   const target = await dialect.target()
   if (target.kind !== "external") throw new Error("[@withseam/sql] capture needs an external target")
@@ -168,9 +176,23 @@ async function captureTable(
     return { ...base, status: "partial", reasons: [...reasons, `${table.incomplete}; no rows are kept`] }
   }
 
+  const limited = `SELECT * FROM ${table.source} LIMIT ${options.maxRows + 1}`
   let rows: Row[]
   try {
-    rows = await query(`SELECT * FROM ${table.source} LIMIT ${options.maxRows + 1}`, [])
+    // Measured in the database first, so a table over a limit is never transferred.
+    const [size] = await query(
+      `SELECT COUNT(*) AS n, COALESCE(SUM(${table.rowSize}), 0) AS bytes FROM (${limited}) t`,
+      [],
+    )
+    if (Number(size!.n) > options.maxRows) {
+      reasons.unshift(`more than ${options.maxRows} rows (the row limit); no rows are kept`)
+      return { ...base, status: "partial", reasons }
+    }
+    if (Number(size!.bytes) > options.maxBytes) {
+      reasons.unshift(`more than ${options.maxBytes} bytes (the byte limit); no rows are kept`)
+      return { ...base, status: "partial", reasons }
+    }
+    rows = await query(limited, [])
   } catch (error) {
     // Driver messages can quote stored values, so only the error code is kept.
     return { ...base, status: "unreadable", reasons: [`the read failed (${code(error)})`] }

@@ -205,25 +205,40 @@ export function postgresDialect(options: PostgresOptions): Dialect {
     },
     async readOnly(read) {
       const client = await pool.connect()
+      const run = async (sql: string, params: readonly unknown[]): Promise<Row[]> =>
+        (await client.query(sql, params as unknown[])).rows as Row[]
       try {
+        const space = await captureSchema(run)
+        const readable = async () =>
+          (await run(
+            `SELECT c.oid::int8::text AS oid, format('%I.%I', $2::text, c.relname) AS name FROM pg_class c
+              WHERE c.relnamespace = $1::int8::oid AND c.relkind IN ('r', 'p')
+                AND has_table_privilege(c.oid, 'SELECT') ORDER BY c.oid`,
+            [space.oid, space.name],
+          )) as { oid: string; name: string }[]
+        const locked = await readable()
         await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
-        return await read(async (sql, params) => (await client.query(sql, params as unknown[])).rows)
+        // Before the snapshot: a table rewritten by DDL after it would read as empty.
+        if (locked.length) {
+          await client.query(`LOCK TABLE ${locked.map((t) => t.name).join(", ")} IN ACCESS SHARE MODE`)
+        }
+        const result = await read(run)
+        const seen = await readable()
+        if (seen.map((t) => t.oid).join() !== locked.map((t) => t.oid).join()) {
+          throw new Error(
+            "[@withseam/sql] PostgreSQL: tables were created, dropped or granted while the capture started; run it again",
+          )
+        }
+        return result
       } finally {
         await client.query("ROLLBACK").catch(() => undefined)
         client.release()
       }
     },
     async catalog(query) {
-      // Exact name match: casting to regnamespace would fold the case of a quoted name.
-      const [space] = (await query(
-        "SELECT n.oid::int8::text AS oid, n.nspname AS name FROM pg_namespace n WHERE n.nspname = current_schema()",
-        [],
-      )) as { oid: string; name: string }[]
-      if (!space) {
-        throw new Error("[@withseam/sql] PostgreSQL: no schema on the search path exists, so there is nothing to capture")
-      }
+      const space = await captureSchema(query)
       // pg_catalog lists tables whatever the account may read; information_schema would hide them.
-      // A partition is read through its parent when the parent is in this schema.
+      // A partition is read through its ancestor when one is in this schema.
       const tables = (await query(
         `SELECT c.oid::int8::text AS oid, c.relname AS name, c.relkind AS kind,
                 has_table_privilege(c.oid, 'SELECT') AS readable,
@@ -231,14 +246,15 @@ export function postgresDialect(options: PostgresOptions): Dialect {
                   OR (c.relowner = r.oid AND NOT c.relforcerowsecurity)) AS filtered
            FROM pg_class c, pg_roles r
           WHERE c.relnamespace = $1::int8::oid AND c.relkind IN ('r', 'p') AND r.rolname = current_user
-            AND NOT EXISTS (SELECT 1 FROM pg_inherits i JOIN pg_class p ON p.oid = i.inhparent
-                             WHERE i.inhrelid = c.oid AND c.relispartition AND p.relnamespace = c.relnamespace)`,
+            AND NOT (c.relispartition AND EXISTS (
+              SELECT 1 FROM pg_partition_ancestors(c.oid) a JOIN pg_class p ON p.oid = a.relid
+               WHERE a.relid <> c.oid AND p.relnamespace = c.relnamespace))`,
         [space.oid],
       )) as { oid: string; name: string; kind: "r" | "p"; readable: boolean; filtered: boolean }[]
+      if (tables.length === 0) return { namespace: space.name, tables: [] }
       // Catalog names, not user input: any name is quoted exactly.
       const exact = (name: string) => `"${name.replaceAll('"', '""')}"`
       const qualified = (name: string) => `${exact(space.name)}.${exact(name)}`
-      if (tables.length === 0) return { namespace: space.name, tables: [] }
       const oids = tables.map((t) => t.oid)
       const columns = await query(
         `SELECT a.attrelid::int8::text AS oid, a.attname AS name, t.typname AS udt, t.typtype AS kind,
@@ -262,24 +278,39 @@ export function postgresDialect(options: PostgresOptions): Dialect {
            FROM pg_constraint con
            LEFT JOIN pg_class rc ON rc.oid = con.confrelid
            LEFT JOIN pg_namespace rn ON rn.oid = rc.relnamespace
-          WHERE con.conrelid = ANY($1::int8[]::oid[]) AND con.contype IN ('p', 'u', 'f')
+          WHERE con.conrelid = ANY($1::int8[]::oid[]) AND con.contype IN ('p', 'f')
           ORDER BY con.conname`,
         [oids, space.oid],
       )) as {
         oid: string
-        kind: "p" | "u" | "f"
+        kind: "p" | "f"
         cols: string[]
         refs: string[]
         ref: string | null
         refschema: string | null
         local: boolean | null
       }[]
+      // Unique indexes, whether or not a constraint owns them. One that is not
+      // plain key columns is kept as its definition, so any change to it shows.
+      const unique = (await query(
+        `SELECT i.indrelid::int8::text AS oid,
+                CASE WHEN i.indexprs IS NULL AND i.indpred IS NULL AND i.indnatts = i.indnkeyatts
+                          AND NOT (0 = ANY(i.indkey::int2[]))
+                     THEN ARRAY(SELECT a.attname FROM unnest(i.indkey::int2[]) WITH ORDINALITY k(n, o)
+                                  JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.n
+                                 ORDER BY k.o)::text[]
+                     ELSE ARRAY[pg_get_indexdef(i.indexrelid)] END AS cols
+           FROM pg_index i
+          WHERE i.indrelid = ANY($1::int8[]::oid[]) AND i.indisunique AND NOT i.indisprimary`,
+        [oids],
+      )) as { oid: string; cols: string[] }[]
       const described = tables.map((t): CatalogTable => {
         const own = constraints.filter((c) => c.oid === t.oid)
         return {
           name: t.name,
           // ONLY keeps inheriting tables' rows out; a partitioned table's rows are its partitions'.
           source: t.kind === "r" ? `ONLY ${qualified(t.name)}` : qualified(t.name),
+          rowSize: "octet_length(t::text)",
           readable: t.readable ? true : `the account has no SELECT privilege on "${t.name}"`,
           ...(t.filtered ? { incomplete: "row-level security may hide rows from this account" } : {}),
           columns: columns
@@ -298,12 +329,13 @@ export function postgresDialect(options: PostgresOptions): Dialect {
               )
             }),
           primaryKey: own.find((c) => c.kind === "p")?.cols ?? [],
-          uniqueKeys: own.filter((c) => c.kind === "u").map((c) => c.cols),
+          uniqueKeys: unique.filter((u) => u.oid === t.oid).map((u) => u.cols),
           foreignKeys: own
             .filter((c) => c.kind === "f")
             .map((c) => ({
               columns: c.cols,
-              table: c.local ? c.ref! : `${c.refschema}.${c.ref}`,
+              schema: c.local ? null : c.refschema,
+              table: c.ref!,
               references: c.refs,
             })),
         }
@@ -312,4 +344,39 @@ export function postgresDialect(options: PostgresOptions): Dialect {
     },
     close: () => pool.end(),
   }
+}
+
+/**
+ * The schema a capture reads: the first schema on the search path, which
+ * must exist. Skipping a missing schema, as PostgreSQL does, would capture a
+ * different schema than the one configured.
+ */
+async function captureSchema(
+  query: (sql: string, params: readonly unknown[]) => Promise<Row[]>,
+): Promise<{ oid: string; name: string }> {
+  const [setting] = (await query(
+    "SELECT current_setting('search_path') AS path, current_user AS who, current_schema() AS schema",
+    [],
+  )) as { path: string; who: string; schema: string | null }[]
+  const find = async (name: string) =>
+    ((await query("SELECT oid::int8::text AS oid, nspname AS name FROM pg_namespace WHERE nspname = $1", [
+      name,
+    ])) as { oid: string; name: string }[])[0]
+  for (const [, quoted, plain] of setting!.path.matchAll(/\s*(?:"((?:[^"]|"")*)"|([^,]*?))\s*(?:,|$)/g)) {
+    const token = quoted !== undefined ? quoted.replaceAll('""', '"') : plain!.toLowerCase()
+    if (token === "") continue
+    if (token === "$user") {
+      const own = await find(setting!.who)
+      if (own && own.name === setting!.schema) return own
+      continue
+    }
+    const found = await find(token)
+    if (!found || found.name !== setting!.schema) {
+      throw new Error(
+        `[@withseam/sql] PostgreSQL: the schema "${token}" on the search path does not exist or cannot be used`,
+      )
+    }
+    return found
+  }
+  throw new Error("[@withseam/sql] PostgreSQL: no schema on the search path exists, so there is nothing to capture")
 }

@@ -9,6 +9,7 @@ import { Bytes, Decimal, Instant } from "@withseam/core"
 import { captureSql, type CapturedTable, type SqlCapture } from "../capture.js"
 import type { Dialect } from "../dialect.js"
 import { mysqlDialect } from "../mysql.js"
+import pg from "pg"
 import { postgresDialect } from "../postgres.js"
 import { required } from "./dialects.js"
 
@@ -134,7 +135,7 @@ for (const database of isolated) {
     })
 
     test("lists every table without being told which, with keys, relations and lossless values", async () => {
-      const capture = await captureSql(dialect, { maxRows: 100 })
+      const capture = await captureSql(dialect, { maxRows: 100, maxBytes: 1_000_000 })
       expect(capture.consistency).toBe("transaction")
       expect(capture.names).toEqual(database.name === "mysql" ? [NS] : ["seam_test"])
       expect(capture.tables.map((t) => t.name)).toEqual([
@@ -155,7 +156,7 @@ for (const database of isolated) {
       expect(children.primaryKey).toEqual(["id"])
       expect(children.uniqueKeys).toEqual([["email"]])
       expect(children.foreignKeys).toEqual([
-        { columns: ["region", "code"], table: "parents", references: ["region", "code"] },
+        { columns: ["region", "code"], schema: null, table: "parents", references: ["region", "code"] },
       ])
       expect(children.fields.find((f) => f.name === "at")).toMatchObject({
         type: "instant",
@@ -171,13 +172,13 @@ for (const database of isolated) {
     })
 
     test("a table without a primary key is captured with an empty key", async () => {
-      const keyless = table(await captureSql(dialect, { maxRows: 100 }), "keyless")
+      const keyless = table(await captureSql(dialect, { maxRows: 100, maxBytes: 1_000_000 }), "keyless")
       expect(keyless).toMatchObject({ status: "complete", primaryKey: [] })
       expect(keyless.rows).toEqual([{ value: 7 }, { value: 7 }])
     })
 
     test("a column of an unsupported type makes the table partial, never silently complete", async () => {
-      const shapes = table(await captureSql(dialect, { maxRows: 100 }), "shapes")
+      const shapes = table(await captureSql(dialect, { maxRows: 100, maxBytes: 1_000_000 }), "shapes")
       expect(shapes.status).toBe("partial")
       expect(shapes.reasons.join()).toMatch(/location/)
       expect(shapes.fields.find((f) => f.name === "location")?.type).toBeNull()
@@ -185,7 +186,7 @@ for (const database of isolated) {
     })
 
     test("a table name that needs quoting is read exactly, in the namespace that was listed", async () => {
-      const capture = await captureSql(dialect, { maxRows: 100 })
+      const capture = await captureSql(dialect, { maxRows: 100, maxBytes: 1_000_000 })
       expect(capture.namespace).toBe(NS)
       expect(table(capture, "odd-name").status).toBe("complete")
     })
@@ -194,7 +195,7 @@ for (const database of isolated) {
       await run(`INSERT INTO ${NS}.parents VALUES ('json', 1, 'null doc')`)
       await run(`INSERT INTO ${NS}.children (region, code, doc) VALUES ('json', 1, 'null')`)
       try {
-        const children = table(await captureSql(dialect, { maxRows: 100 }), "children")
+        const children = table(await captureSql(dialect, { maxRows: 100, maxBytes: 1_000_000 }), "children")
         expect(children.status).toBe("partial")
         expect(children.reasons.join()).toMatch(/JSON null cannot be told apart from SQL NULL in doc/)
         expect(children.rows).toHaveLength(2)
@@ -210,7 +211,7 @@ for (const database of isolated) {
         `INSERT INTO ${NS}.children (region, code, doc) VALUES ('lossy', 1, '{"token": 12345678901234567891}')`,
       )
       try {
-        const children = table(await captureSql(dialect, { maxRows: 100 }), "children")
+        const children = table(await captureSql(dialect, { maxRows: 100, maxBytes: 1_000_000 }), "children")
         expect(children.status).toBe("unreadable")
         expect(children.reasons.join()).toMatch(/column "doc"/)
         expect(children.reasons.join()).not.toMatch(/12345678901234567891/)
@@ -222,15 +223,45 @@ for (const database of isolated) {
     })
 
     test("over the row limit, a table is partial and keeps no rows", async () => {
-      const parents = table(await captureSql(dialect, { maxRows: 1 }), "parents")
+      const parents = table(await captureSql(dialect, { maxRows: 1, maxBytes: 1_000_000 }), "parents")
       expect(parents.status).toBe("partial")
       expect(parents.reasons[0]).toMatch(/more than 1 rows/)
       expect(parents.rows).toBeUndefined()
     })
 
+    test("over the byte limit, a table is partial and its rows are not read", async () => {
+      const children = table(await captureSql(dialect, { maxRows: 100, maxBytes: 10 }), "children")
+      expect(children.status).toBe("partial")
+      expect(children.reasons[0]).toMatch(/more than 10 bytes/)
+      expect(children.rows).toBeUndefined()
+    })
+
+    test("unique indexes are listed whether or not a constraint owns them, and keys sharing a name stay apart", async () => {
+      await run(`CREATE TABLE ${NS}.tokens (id INTEGER PRIMARY KEY, token VARCHAR(40) UNIQUE, label VARCHAR(40))`)
+      await run(`CREATE UNIQUE INDEX label_upper ON ${NS}.tokens ((UPPER(label)))`)
+      await run(
+        `CREATE TABLE ${NS}.uses (id INTEGER PRIMARY KEY, ref VARCHAR(40), CONSTRAINT rel UNIQUE (ref), ` +
+          `CONSTRAINT ${database.name === "mysql" ? "rel" : "rel_fk"} FOREIGN KEY (ref) REFERENCES ${NS}.tokens (token))`,
+      )
+      try {
+        const capture = await captureSql(dialect, { maxRows: 100, maxBytes: 1_000_000 })
+        const tokens = table(capture, "tokens")
+        expect(tokens.uniqueKeys).toHaveLength(2)
+        expect(tokens.uniqueKeys).toContainEqual(["token"])
+        expect(tokens.uniqueKeys.find((k) => k[0] !== "token")![0]).toMatch(/upper/i)
+        const uses = table(capture, "uses")
+        expect(uses.uniqueKeys).toEqual([["ref"]])
+        expect(uses.foreignKeys).toEqual([{ columns: ["ref"], schema: null, table: "tokens", references: ["token"] }])
+      } finally {
+        await run(`DROP TABLE ${NS}.uses`)
+        await run(`DROP TABLE ${NS}.tokens`)
+      }
+    })
+
     test("an unselected table is excluded, not dropped", async () => {
       const capture = await captureSql(dialect, {
         maxRows: 100,
+        maxBytes: 1_000_000,
         select: (name) => name !== "keyless",
       })
       expect(table(capture, "keyless").status).toBe("excluded")
@@ -266,7 +297,7 @@ for (const database of isolated) {
         )
         const reader = database.connect("seam_capture_reader")
         try {
-          const capture = await captureSql(reader, { maxRows: 100 })
+          const capture = await captureSql(reader, { maxRows: 100, maxBytes: 1_000_000 })
           expect(capture.tables.map((t) => t.name)).toEqual([
             "children",
             "keyless",
@@ -295,9 +326,49 @@ for (const database of isolated) {
         url.searchParams.set("options", "-c search_path=seam_capture_missing")
         const missing = postgresDialect({ connectionString: url.href })
         try {
-          await expect(captureSql(missing, { maxRows: 100 })).rejects.toThrow(/no schema on the search path/)
+          await expect(captureSql(missing, { maxRows: 100, maxBytes: 1_000_000 })).rejects.toThrow(/"seam_capture_missing" on the search path does not exist/)
         } finally {
           await missing.close()
+        }
+      })
+
+      test("a missing schema ahead of an existing one on the search path is refused; a missing $user is skipped", async () => {
+        const connect = (path: string) => {
+          const url = new URL(process.env.SEAM_TEST_POSTGRES_URL!)
+          url.searchParams.set("options", `-c search_path=${path}`)
+          return postgresDialect({ connectionString: url.href })
+        }
+        const skipped = connect(`seam_capture_missing,${NS}`)
+        const user = connect(`"$user",${NS}`)
+        try {
+          await expect(captureSql(skipped, { maxRows: 100, maxBytes: 1_000_000 })).rejects.toThrow(
+            /"seam_capture_missing" on the search path does not exist/,
+          )
+          expect((await captureSql(user, { maxRows: 100, maxBytes: 1_000_000 })).namespace).toBe(NS)
+        } finally {
+          await skipped.close()
+          await user.close()
+        }
+      })
+
+      test("a table rewritten by DDL while the capture starts is read after the rewrite", async () => {
+        await run(`CREATE TABLE ${NS}.rewritten (id INTEGER PRIMARY KEY, v INTEGER)`)
+        await run(`INSERT INTO ${NS}.rewritten VALUES (1, 1)`)
+        const ddl = new pg.Client({ connectionString: process.env.SEAM_TEST_POSTGRES_URL })
+        await ddl.connect()
+        try {
+          await ddl.query("BEGIN")
+          await ddl.query(`ALTER TABLE ${NS}.rewritten ALTER COLUMN v TYPE BIGINT`)
+          const capture = captureSql(dialect, { maxRows: 100, maxBytes: 1_000_000 })
+          await new Promise((done) => setTimeout(done, 300))
+          await ddl.query("COMMIT")
+          const rewritten = table(await capture, "rewritten")
+          expect(rewritten.status).toBe("complete")
+          expect(rewritten.rows).toEqual([{ id: 1, v: 1n }])
+        } finally {
+          await ddl.query("ROLLBACK").catch(() => undefined)
+          await ddl.end()
+          await run(`DROP TABLE ${NS}.rewritten`)
         }
       })
 
@@ -312,7 +383,7 @@ for (const database of isolated) {
         url.searchParams.set("options", `-c search_path="SeamCaptureMixed"`)
         const mixed = postgresDialect({ connectionString: url.href })
         try {
-          const capture = await captureSql(mixed, { maxRows: 100 })
+          const capture = await captureSql(mixed, { maxRows: 100, maxBytes: 1_000_000 })
           expect(capture.namespace).toBe("SeamCaptureMixed")
           expect(capture.tables.map((t) => t.name)).toEqual(["upper_rows"])
         } finally {
@@ -339,16 +410,27 @@ for (const database of isolated) {
           `CREATE TABLE ${NS}.logs_2026 PARTITION OF seam_capture_elsewhere.logs FOR VALUES FROM ('2026-01-01') TO ('2027-01-01')`,
         )
         await run(`INSERT INTO seam_capture_elsewhere.logs VALUES (5, '2026-12-20')`)
+        await run(`CREATE TABLE ${NS}.nested (id INTEGER, day DATE) PARTITION BY RANGE (day)`)
+        await run(
+          `CREATE TABLE seam_capture_elsewhere.nested_mid PARTITION OF ${NS}.nested FOR VALUES FROM ('2026-01-01') TO ('2027-01-01') PARTITION BY RANGE (day)`,
+        )
+        await run(
+          `CREATE TABLE ${NS}.nested_leaf PARTITION OF seam_capture_elsewhere.nested_mid FOR VALUES FROM ('2026-01-01') TO ('2027-01-01')`,
+        )
+        await run(`INSERT INTO ${NS}.nested VALUES (1, '2026-12-20')`)
         try {
-          const capture = await captureSql(dialect, { maxRows: 100 })
+          const capture = await captureSql(dialect, { maxRows: 100, maxBytes: 1_000_000 })
           expect(table(capture, "base").rows).toEqual([{ id: 1, label: "base" }])
           expect(table(capture, "derived").rows).toEqual([{ id: 1, label: "derived", extra: "x" }])
           expect(table(capture, "events").rows).toHaveLength(1)
           expect(capture.tables.some((t) => t.name === "events_2026")).toBe(false)
           expect(table(capture, "logs_2026").rows).toHaveLength(1)
+          // A leaf under a local root, through a partition in another schema, is read through the root.
+          expect(capture.tables.some((t) => t.name === "nested_leaf")).toBe(false)
+          expect(table(capture, "nested").rows).toHaveLength(1)
         } finally {
           await run(`DROP SCHEMA seam_capture_elsewhere CASCADE`)
-          for (const t of ["derived", "base", "events"]) await run(`DROP TABLE IF EXISTS ${NS}.${t}`)
+          for (const t of ["derived", "base", "events", "nested"]) await run(`DROP TABLE IF EXISTS ${NS}.${t}`)
         }
       })
     }
@@ -358,7 +440,7 @@ for (const database of isolated) {
         await run("SET GLOBAL sql_select_limit = 1")
         const capped = database.connect()
         try {
-          const capture = await captureSql(capped, { maxRows: 100 })
+          const capture = await captureSql(capped, { maxRows: 100, maxBytes: 1_000_000 })
           expect(capture.tables).toHaveLength(5)
           expect(table(capture, "parents").rows).toHaveLength(2)
         } finally {
@@ -380,7 +462,7 @@ for (const database of isolated) {
           url.password = ""
           const account = mysqlDialect({ uri: url.href })
           try {
-            await expect(captureSql(account, { maxRows: 100 })).rejects.toThrow(/cannot show that every table/)
+            await expect(captureSql(account, { maxRows: 100, maxBytes: 1_000_000 })).rejects.toThrow(/cannot show that every table/)
           } finally {
             await account.close()
             await run("DROP USER 'seam_capture_case'@'%'")
@@ -403,7 +485,7 @@ for (const database of isolated) {
         await run(`GRANT SELECT ON ${NS}.parents TO 'seam_capture_reader'@'%'`)
         const narrow = database.connect("seam_capture_reader")
         try {
-          await expect(captureSql(narrow, { maxRows: 100 })).rejects.toThrow(
+          await expect(captureSql(narrow, { maxRows: 100, maxBytes: 1_000_000 })).rejects.toThrow(
             /cannot show that every table/,
           )
         } finally {
@@ -413,7 +495,7 @@ for (const database of isolated) {
         await run(`GRANT SELECT ON ${NS}.* TO 'seam_capture_reader'@'%'`)
         const wide = database.connect("seam_capture_reader")
         try {
-          const capture = await captureSql(wide, { maxRows: 100 })
+          const capture = await captureSql(wide, { maxRows: 100, maxBytes: 1_000_000 })
           expect(table(capture, "children").status).toBe("complete")
         } finally {
           await wide.close()

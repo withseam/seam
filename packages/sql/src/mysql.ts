@@ -246,7 +246,9 @@ export function mysqlDialect(options: MysqlOptions): Dialect {
                               WHERE GRANTEE = account.who AND PRIVILEGE_TYPE = 'SELECT'))
              OR EXISTS(SELECT 1 FROM information_schema.SCHEMA_PRIVILEGES, account
                         WHERE GRANTEE = account.who AND PRIVILEGE_TYPE = 'SELECT'
-                          AND CAST(DATABASE() AS BINARY) LIKE CAST(TABLE_SCHEMA AS BINARY)) AS ok`,
+                          AND IF(@@partial_revokes,
+                                 CAST(DATABASE() AS BINARY) = CAST(TABLE_SCHEMA AS BINARY),
+                                 CAST(DATABASE() AS BINARY) LIKE CAST(TABLE_SCHEMA AS BINARY))) AS ok`,
         [],
       )) as [{ db: string | null; ok: number | string }]
       if (grant!.db === null) throw new Error("[@withseam/sql] MySQL: no database is selected")
@@ -273,10 +275,22 @@ export function mysqlDialect(options: MysqlOptions): Dialect {
              ON tc.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA AND tc.TABLE_NAME = k.TABLE_NAME
             AND tc.CONSTRAINT_NAME = k.CONSTRAINT_NAME
           WHERE k.TABLE_SCHEMA = DATABASE()
-            AND tc.CONSTRAINT_TYPE IN ('PRIMARY KEY', 'UNIQUE', 'FOREIGN KEY')
+            AND tc.CONSTRAINT_TYPE IN ('PRIMARY KEY', 'FOREIGN KEY')
+            -- A unique key and a foreign key may share a name.
+            AND (tc.CONSTRAINT_TYPE = 'FOREIGN KEY') = (k.REFERENCED_TABLE_NAME IS NOT NULL)
           ORDER BY k.TABLE_NAME, k.CONSTRAINT_NAME, k.ORDINAL_POSITION`,
         [],
       )) as { t: string; n: string; kind: string; c: string; rs: string; rt: string; rc: string; local: number }[]
+      // Unique indexes, with prefix lengths and expressions, so any change to one shows.
+      const unique = (await query(
+        `SELECT TABLE_NAME AS t, INDEX_NAME AS n,
+                COALESCE(CONCAT(COLUMN_NAME, IF(SUB_PART IS NULL, '', CONCAT('(', SUB_PART, ')'))),
+                         CONCAT('(', EXPRESSION, ')')) AS c
+           FROM information_schema.STATISTICS
+          WHERE TABLE_SCHEMA = DATABASE() AND NON_UNIQUE = 0 AND INDEX_NAME <> 'PRIMARY'
+          ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX`,
+        [],
+      )) as { t: string; n: string; c: string }[]
       const exact = (name: string) => `\`${name.replaceAll("`", "``")}\``
       const described = tables.map((t): CatalogTable => {
         const own = keys.filter((k) => k.t === t.name)
@@ -291,6 +305,10 @@ export function mysqlDialect(options: MysqlOptions): Dialect {
         return {
           name: t.name,
           source: `${exact(grant!.db!)}.${exact(t.name)}`,
+          rowSize: [
+            "0",
+            ...columns.filter((c) => c.t === t.name).map((c) => `COALESCE(LENGTH(t.${exact(String(c.c))}), 0)`),
+          ].join(" + "),
           readable: true,
           ...(transactional
             ? {}
@@ -299,10 +317,16 @@ export function mysqlDialect(options: MysqlOptions): Dialect {
             .filter((c) => c.t === t.name)
             .map((c) => catalogColumn(String(c.c), String(c.ct), () => mysqlColumn(c, rounding))),
           primaryKey: (groups("PRIMARY KEY")[0] ?? []).map((k) => k.c),
-          uniqueKeys: groups("UNIQUE").map((g) => g.map((k) => k.c)),
+          uniqueKeys: [
+            ...unique
+              .filter((u) => u.t === t.name)
+              .reduce((m, u) => m.set(u.n, [...(m.get(u.n) ?? []), u.c]), new Map<string, string[]>())
+              .values(),
+          ],
           foreignKeys: groups("FOREIGN KEY").map((g) => ({
             columns: g.map((k) => k.c),
-            table: Number(g[0]!.local) === 1 ? g[0]!.rt : `${g[0]!.rs}.${g[0]!.rt}`,
+            schema: Number(g[0]!.local) === 1 ? null : g[0]!.rs,
+            table: g[0]!.rt,
             references: g.map((k) => k.rc),
           })),
         }
