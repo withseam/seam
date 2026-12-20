@@ -175,10 +175,16 @@ async function captureTable(
 
   const columns = table.columns.flatMap((c) => (exact(c) ? [c.column] : []))
   const reasons: string[] = []
-  const unsupported = table.columns.filter((c) => !exact(c))
+  const unsupported = table.columns.filter((c) => !("column" in c))
   if (unsupported.length) {
     reasons.push(
       `columns of unsupported types are not captured: ${unsupported.map((c) => `${c.name} (${c.dbType})`).join(", ")}`,
+    )
+  }
+  const approximate = table.columns.filter((c) => "column" in c && c.column.approximate)
+  if (approximate.length) {
+    reasons.push(
+      `single-precision values can be rounded when read and are not captured: ${approximate.map((c) => c.name).join(", ")}`,
     )
   }
   if (table.incomplete) {

@@ -294,7 +294,7 @@ export function postgresDialect(options: PostgresOptions): Dialect {
               ORDER BY a.n DESC LIMIT 1
            ) rc ON true
            LEFT JOIN pg_namespace rn ON rn.oid = rc.relnamespace
-          WHERE con.contype IN ('p', 'f')
+          WHERE con.contype IN ('p', 'f') AND con.conparentid = 0
           ORDER BY con.conname`,
         [oids, space.oid],
       )) as {
@@ -307,18 +307,27 @@ export function postgresDialect(options: PostgresOptions): Dialect {
         refschema: string | null
         local: boolean | null
       }[]
-      // Unique indexes, whether or not a constraint owns them. One that is not
-      // plain key columns is kept as its definition, so any change to it shows.
+      // Unique indexes, whether or not a constraint owns them, with those of
+      // partitions not attached to one of the root's. Only a plain column list on
+      // the table itself is kept as columns; the definition records the rest.
       const unique = (await query(
-        `SELECT i.indrelid::int8::text AS oid, pg_get_indexdef(i.indexrelid) AS definition,
-                CASE WHEN i.indexprs IS NULL AND i.indpred IS NULL AND i.indnatts = i.indnkeyatts
-                          AND NOT (0 = ANY(i.indkey::int2[]))
-                          AND pg_get_indexdef(i.indexrelid) NOT LIKE '%NULLS NOT DISTINCT%'
+        `WITH owners AS (
+           SELECT r.oid AS owner, r.oid AS rel FROM unnest($1::int8[]::oid[]) AS r(oid)
+           UNION
+           SELECT r.oid, p.relid FROM unnest($1::int8[]::oid[]) AS r(oid), pg_partition_tree(r.oid) p
+         )
+         SELECT o.owner::int8::text AS oid,
+                pg_get_indexdef(i.indexrelid) || CASE WHEN i.indimmediate THEN '' ELSE ' DEFERRABLE' END AS definition,
+                CASE WHEN o.owner = o.rel AND i.indexprs IS NULL AND i.indpred IS NULL
+                          AND i.indnatts = i.indnkeyatts AND NOT (0 = ANY(i.indkey::int2[]))
+                          AND (to_jsonb(i) ->> 'indnullsnotdistinct') IS DISTINCT FROM 'true'
                      THEN ARRAY(SELECT a.attname FROM unnest(i.indkey::int2[]) WITH ORDINALITY k(n, o)
                                   JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.n
                                  ORDER BY k.o)::text[] END AS cols
-           FROM pg_index i
-          WHERE i.indrelid = ANY($1::int8[]::oid[]) AND i.indisunique AND NOT i.indisprimary
+           FROM owners o
+           JOIN pg_index i ON i.indrelid = o.rel
+          WHERE i.indisunique AND (o.owner <> o.rel OR NOT i.indisprimary)
+            AND NOT EXISTS (SELECT FROM pg_inherits h WHERE h.inhrelid = i.indexrelid)
           ORDER BY definition`,
         [oids],
       )) as { oid: string; definition: string; cols: string[] | null }[]

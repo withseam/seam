@@ -242,7 +242,7 @@ for (const database of isolated) {
       try {
         const floats = table(await captureSql(dialect, { maxRows: 100, maxBytes: 1_000_000 }), "floats")
         expect(floats.status).toBe("partial")
-        expect(floats.reasons.join()).toMatch(/\bf\b/)
+        expect(floats.reasons.join()).toMatch(/rounded when read and are not captured: f$/)
         expect(floats.fields.find((f) => f.name === "f")?.type).toBeNull()
         expect(floats.rows).toEqual([{ id: 1 }])
       } finally {
@@ -268,6 +268,8 @@ for (const database of isolated) {
           ? `CREATE TABLE ${NS}.prefixed (id INTEGER PRIMARY KEY, name VARCHAR(40), \`name(4)\` VARCHAR(40), UNIQUE KEY p (name(4)), UNIQUE KEY q (\`name(4)\`))`
           : `CREATE TABLE ${NS}.prefixed (id INTEGER PRIMARY KEY, name TEXT, other TEXT, UNIQUE (name), UNIQUE NULLS NOT DISTINCT (other))`,
       )
+      const definitions = async () =>
+        table(await captureSql(dialect, { maxRows: 100, maxBytes: 1_000_000 }), "prefixed").uniqueKeys.map((k) => k.definition)
       try {
         const keys = table(await captureSql(dialect, { maxRows: 100, maxBytes: 1_000_000 }), "prefixed").uniqueKeys
         expect(keys.map((k) => k.columns)).toEqual(
@@ -275,6 +277,13 @@ for (const database of isolated) {
         )
         expect(keys).toHaveLength(2)
         expect(new Set(keys.map((k) => k.definition)).size).toBe(2)
+        if (database.name === "postgres") {
+          const before = await definitions()
+          await run(
+            `ALTER TABLE ${NS}.prefixed DROP CONSTRAINT prefixed_name_key, ADD CONSTRAINT prefixed_name_key UNIQUE (name) DEFERRABLE`,
+          )
+          expect(await definitions()).not.toEqual(before)
+        }
       } finally {
         await run(`DROP TABLE ${NS}.prefixed`)
       }
@@ -444,15 +453,32 @@ for (const database of isolated) {
         await run(
           `ALTER TABLE ${NS}.sessions_2026 ADD FOREIGN KEY (account, day) REFERENCES ${NS}.accounts_2026 (id, day)`,
         )
+        await run(`DROP SCHEMA IF EXISTS seam_capture_elsewhere CASCADE`)
+        await run(`CREATE SCHEMA seam_capture_elsewhere`)
+        await run(
+          `CREATE TABLE seam_capture_elsewhere.accounts_2027 PARTITION OF ${NS}.accounts FOR VALUES FROM ('2027-01-01') TO ('2028-01-01')`,
+        )
+        await run(`CREATE TABLE ${NS}.visits (id INTEGER, account INTEGER, day DATE, FOREIGN KEY (account, day) REFERENCES ${NS}.accounts (id, day))`)
+        await run(`CREATE UNIQUE INDEX sessions_2026_id ON ${NS}.sessions_2026 (id)`)
         try {
-          const sessions = table(await captureSql(dialect, { maxRows: 100, maxBytes: 1_000_000 }), "sessions")
+          const capture = await captureSql(dialect, { maxRows: 100, maxBytes: 1_000_000 })
+          const sessions = table(capture, "sessions")
           expect(sessions.foreignKeys).toEqual([
             { columns: ["account", "day"], schema: null, table: "accounts", references: ["id", "day"] },
           ])
           expect(sessions.primaryKey).toEqual([])
+          // A partition's own unique index changes the table, but is not a key of the whole table.
+          expect(sessions.uniqueKeys).toEqual([{ columns: null, definition: expect.stringMatching(/sessions_2026/) }])
+          // A reference to a partitioned table is recorded once, not once per partition.
+          expect(table(capture, "visits").foreignKeys).toEqual([
+            { columns: ["account", "day"], schema: null, table: "accounts", references: ["id", "day"] },
+          ])
+          expect(table(capture, "accounts").uniqueKeys).toEqual([])
         } finally {
+          await run(`DROP TABLE ${NS}.visits`)
           await run(`DROP TABLE ${NS}.sessions`)
           await run(`DROP TABLE ${NS}.accounts`)
+          await run(`DROP SCHEMA seam_capture_elsewhere CASCADE`)
         }
       })
 
