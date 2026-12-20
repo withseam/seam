@@ -193,36 +193,31 @@ commit.
    `stage` job checks the approval, the artifact digest, main CI and every
    archive, then stages the packages in dependency order with GitHub OIDC.
    Already-published packages are verified and skipped.
-3. Stage-only OIDC cannot read the staged copies back, so check them from
-   the maintainer session:
+3. In your npm account's **Staged Packages**, select the new versions,
+   confirm the version and dist-tag (`latest`), use **Add to batch** and
+   approve with 2FA. A package approved before its dependencies cannot be
+   installed until they are approved too.
 
-   ```sh
-   node scripts/release/beta.mjs staged
-   ```
-
-   `staged` uses the newest Release run that started a build. It requires
-   each staged record's version, dist-tag (`latest`) and tarball SHA-256 to
-   match that run's artifact, and prints the approval commands in
-   dependency order.
-4. In your npm account's **Staged Packages**, select the versions whose
-   stage IDs `staged` printed, confirm the version and dist-tag, and wait
-   for validation. Use **Add to batch** and approve with 2FA if batch
-   actions are available. Otherwise run the printed commands in order. A
-   package approved before its dependencies cannot be installed until they
-   are approved too.
+Before approving, `node scripts/release/beta.mjs staged` can optionally
+compare each staged tarball with the run's artifact. It needs your npm
+login, because stage-only OIDC cannot read staged copies. `public` makes
+the same comparison after publication.
 
 Do not merge anything to main after the release PR until `public` passes.
 Recovery rebuilds main's head, which must still be the tagged commit, and
 versions already public cannot be replaced.
 
-If a run stops partway, run `staged`,
-approve the packages it verified, and run
-[Release](https://github.com/withseam/seam/actions/workflows/publish.yml)
-manually on main. npm's single version reservation prevents duplicate staging. The
-new run rebuilds the archives, so already-published packages are skipped
-only if the rebuild is byte-identical. If it is not, or main has moved past
-the tag, release the next patch: merge a `fix:` change and, while
-`release-as` is still set, change it to that version.
+If a run stops partway, approve on npm the packages it staged, then
+start a new run with **Run workflow** on
+[Release](https://github.com/withseam/seam/actions/workflows/publish.yml).
+**Re-run** is refused so that one approval never stages twice. npm's
+single version reservation prevents duplicate staging. The new run
+rebuilds the archives, so already-published packages are skipped only if
+the rebuild is byte-identical. If it is not, or main has moved past the
+tag, merge a `fix:` change and release the next patch.
+
+An `ENEEDAUTH` error while staging one package means its Trusted
+Publishing entry is missing or differs from the values in One-time setup.
 
 To check a run other than the newest, name its receipt for one command:
 
@@ -260,7 +255,3 @@ and Prisma consumers.
 Once both pass, update
 [release issue #70](https://github.com/withseam/seam/issues/70) with the
 release link and the verified smoke results.
-
-After `0.2.0` ships, remove `release-as` from `release-please-config.json`
-in a `chore:` pull request; otherwise the next release PR proposes `0.2.0`
-again.

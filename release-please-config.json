@@ -8,7 +8,6 @@
       "release-type": "node",
       "component": "seam",
       "package-name": "seam",
-      "release-as": "0.2.0",
       "changelog-path": "CHANGELOG.md",
       "extra-files": [
         {

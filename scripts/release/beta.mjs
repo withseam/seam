@@ -257,7 +257,7 @@ async function run() {
       )
       console.log(`${pkg.name} submitted. Stage ID: ${id}`)
     }
-    console.log("Run `node scripts/release/beta.mjs staged`, then approve on npm")
+    console.log("Approve the staged versions on npm with 2FA")
   } finally {
     rmSync(work, { recursive: true, force: true })
   }
