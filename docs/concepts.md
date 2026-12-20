@@ -15,6 +15,37 @@ assertion covers the entries, fields and scopes the manifest declares.
 A fixture can satisfy its manifest even if the application could never
 produce it.
 
+## Can the next test start here?
+
+Use the same manifest for the state reached by the application and the
+fixture that starts the next test. For example, given a writable
+`submitted` manifest and a read-only browser projection `runtime.banner`,
+keep the extra observation at the end of the submission test:
+
+```ts
+// Excerpt from the submission test, after submitting the form
+const submissionScreen = submitted.extend("submission screen", (m) => {
+  m.entry("banner", runtime.banner, { visible: true })
+})
+await seam.assert(submissionScreen, { before: draftSnapshot })
+
+// In a separate approval test with a fresh sandbox
+const before = await freshSeam.setup(submitted)
+await approve()
+await freshSeam.assert(approved, { before })
+```
+
+Derive `approved` from `submitted` only if approval can start without the
+banner state. If approval reads it, restore it through the application or
+run the preceding flow. Setup refuses an entry it cannot write, even
+when the entry was inherited. It never skips that entry.
+
+A partial SQL assertion can pass while omitting a required insert value.
+For reuse, put the value or a rule with a valid sample in the shared
+manifest. Check the [next operation](../examples/sqlite/reuse.ts) on both
+paths. A passing assertion alone cannot establish that the fixture has
+every input the operation needs.
+
 ## Values, references and scopes
 
 - A literal requires an exact value. Seam distinguishes kinds such as

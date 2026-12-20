@@ -191,6 +191,9 @@ Seam guarantees less than the formal concept, the difference is stated.
     it and the precondition of the scenario that starts from it.
   - With resources that support fixture writes and readback, successful setup
     establishes P by building and checking a state that satisfies it.
+  - [Proposed ADR 0033](docs/adr/0033-manifest-symmetry.md) gives review
+    criteria for preserving this reuse when extending the contract language.
+    A partial assertion or an observation-only entry can still prevent setup.
   - The `before` snapshot is not the precondition itself. It is the evidence
     that P held in this sandbox, together with the identities and values
     observed then.
