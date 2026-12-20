@@ -1,18 +1,19 @@
 {
   "name": "seam-workspace",
+  "version": "0.2.0",
   "private": true,
   "description": "Seam, a state contract engine for testing: workspace root.",
-  "type": "module",
+  "homepage": "https://github.com/withseam/seam#readme",
+  "bugs": {
+    "url": "https://github.com/withseam/seam/issues"
+  },
   "license": "MIT",
   "author": "Yoshinori Ishii",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/withseam/seam.git"
   },
-  "homepage": "https://github.com/withseam/seam#readme",
-  "bugs": {
-    "url": "https://github.com/withseam/seam/issues"
-  },
+  "type": "module",
   "scripts": {
     "pack:packages": "node scripts/pack-packages.mjs",
     "test:packages": "node scripts/test-packages.mjs",

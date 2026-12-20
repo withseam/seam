@@ -135,10 +135,13 @@ and the [roadmap #19](https://github.com/withseam/seam/issues/19) release sectio
 
 ## Releases after the first beta
 
-The version decides the npm dist-tag ([ADR 0030](adr/0030-stable-releases-on-latest.md)).
-`X.Y.Z` goes to `latest` and `X.Y.Z-beta.N` goes to `beta`. Bump all ten
-packages to the same version in a reviewed pull request. Releases after the
-first beta are staged by GitHub Actions with npm provenance.
+[Release Please](https://github.com/googleapis/release-please) decides the
+version from Conventional Commits PR titles ([ADR 0031](adr/0031-release-please.md)).
+While Seam is below 1.0, `feat` bumps the minor version, `fix` and `perf`
+bump the patch, and a breaking change (`!`) bumps the minor. Stable
+versions go to the npm `latest` dist-tag
+([ADR 0030](adr/0030-stable-releases-on-latest.md)). This path does not
+produce betas. Packages are staged by GitHub Actions with npm provenance.
 
 ### One-time setup
 
@@ -158,11 +161,30 @@ Enable **Allow npm stage publish** only. Leave direct publish and dist-tag
 permissions off. Configure trust just before use and confirm its first
 successful publication within npm's verification window.
 
+Create a GitHub App owned by `withseam` for Release Please. Give it
+**Contents: Read and write**, **Pull requests: Read and write** and
+**Issues: Read and write** (for release labels), turn off its webhook, and
+install it on `withseam/seam` only. Store its client ID as the repository
+variable `RELEASE_APP_CLIENT_ID` and a private key as the repository secret
+`RELEASE_APP_PRIVATE_KEY`. A pull request opened with the default
+`GITHUB_TOKEN` would not trigger the required CI.
+
+In the repository's **Settings → General → Pull Requests**, set the squash
+merge default commit message to **Pull request title**, so the checked
+title is the commit Release Please reads, and turn off merge commits and
+rebase merging. Add **PR title / conventional** to the required status
+checks on `main`.
+
 ### Release
 
-Merge the version bump. Once main CI passes both Node 22 and Node 24 jobs
-on the merge commit, run [Release](https://github.com/withseam/seam/actions/workflows/publish.yml)
-on main. It needs no inputs.
+When main has `feat`, `fix` or `perf` commits since the last release,
+Release Please keeps a release PR titled `chore(main): release seam X.Y.Z`
+with the next version and the changelog. Merge it when you want to
+release. The same **Release** run then tags `seam-vX.Y.Z` and creates the
+GitHub release, using `docs/X.Y.Z-notes.md` as its notes when that file
+exists. Once main CI has passed on the merge commit, it builds the
+packages. Building and staging fail unless the tag points at the built
+commit.
 
 1. The `build` job packs the ten packages from that commit, audits them
    against a read-only local registry and uploads them as one artifact.
@@ -178,10 +200,10 @@ on main. It needs no inputs.
    node scripts/release/beta.mjs staged
    ```
 
-   `staged` uses the newest Release run on main. It requires each staged
-   record's version, dist-tag (`latest` for `X.Y.Z`, `beta` for a beta) and
-   tarball SHA-256 to match that run's artifact, and prints the approval
-   commands in dependency order.
+   `staged` uses the newest Release run that started a build. It requires
+   each staged record's version, dist-tag (`latest`) and tarball SHA-256 to
+   match that run's artifact, and prints the approval commands in
+   dependency order.
 4. In your npm account's **Staged Packages**, select the versions whose
    stage IDs `staged` printed, confirm the version and dist-tag, and wait
    for validation. Use **Add to batch** and approve with 2FA if batch
@@ -189,16 +211,18 @@ on main. It needs no inputs.
    package approved before its dependencies cannot be installed until they
    are approved too.
 
-Do not merge to main or run Release again until `public` passes. The run
-stages only the commit it built, versions already public cannot be
-replaced, and the maintainer commands use the newest run.
+Do not merge anything to main after the release PR until `public` passes.
+Recovery rebuilds main's head, which must still be the tagged commit, and
+versions already public cannot be replaced.
 
-The one exception is recovery: if a run stops partway, run `staged`,
-approve the packages it verified, and run Release again on the same
-commit. npm's single version reservation prevents duplicate staging. The
+If a run stops partway, run `staged`,
+approve the packages it verified, and run
+[Release](https://github.com/withseam/seam/actions/workflows/publish.yml)
+manually on main. npm's single version reservation prevents duplicate staging. The
 new run rebuilds the archives, so already-published packages are skipped
-only if the rebuild is byte-identical. Otherwise bump to the next patch
-version in a pull request and release that.
+only if the rebuild is byte-identical. If it is not, or main has moved past
+the tag, release the next patch: merge a `fix:` change and, while
+`release-as` is still set, change it to that version.
 
 To check a run other than the newest, name its receipt for one command:
 
@@ -218,7 +242,7 @@ done
 
 ### Check and announce
 
-These commands also use the newest Release run. Check the public registry
+These commands use the same run. Check the public registry
 and run the clean consumer smoke test against an empty local PostgreSQL
 database:
 
@@ -233,17 +257,10 @@ SHA-256 of the public download against the approved artifact. The smoke
 test installs all ten packages from npm and runs Memory, SQLite, Drizzle
 and Prisma consumers.
 
-Once both pass, tag the source and create the GitHub release. For a stable
-version, mark it latest so the repository no longer shows drizzle-seam
-`v0.1.3` as the latest release:
-
-```sh
-git tag -a seam-v0.2.0 SOURCE_SHA -m 'Seam 0.2.0'
-git push origin refs/tags/seam-v0.2.0
-gh release create seam-v0.2.0 --repo withseam/seam --verify-tag \
-  --latest --title 'Seam 0.2.0' --notes-file docs/0.2.0-notes.md
-```
-
-For a beta, use `--prerelease --latest=false` instead. Update
+Once both pass, update
 [release issue #70](https://github.com/withseam/seam/issues/70) with the
 release link and the verified smoke results.
+
+After `0.2.0` ships, remove `release-as` from `release-please-config.json`
+in a `chore:` pull request; otherwise the next release PR proposes `0.2.0`
+again.

@@ -1,25 +1,79 @@
 name: Release
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   actions: read
   contents: read
 
-concurrency:
-  group: npm-release
-  cancel-in-progress: false
-
 jobs:
-  build:
+  # Keeps the release PR up to date. Merging it tags the release and builds it.
+  # The App token lets the release PR trigger CI, which GITHUB_TOKEN cannot.
+  release-please:
     if: github.repository == 'withseam/seam' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: release-please
+      cancel-in-progress: false
+    outputs:
+      created: ${{ steps.release.outputs.release_created }}
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
+      - id: release
+        uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
+        with:
+          token: ${{ steps.app.outputs.token }}
+      - name: Use the curated release notes when they exist
+        if: steps.release.outputs.release_created == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          TAG: ${{ steps.release.outputs.tag_name }}
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          notes=$(gh api "repos/$GITHUB_REPOSITORY/contents/docs/$VERSION-notes.md?ref=$TAG" --jq .content) || {
+            echo "::notice::No docs/$VERSION-notes.md; keeping the generated release notes"
+            exit 0
+          }
+          printf '%s' "$notes" | base64 -d > notes.md
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.md
+
+  # Manual runs rebuild the tagged release for recovery, even if the
+  # release-please job failed.
+  build:
+    needs: release-please
+    if: >-
+      !cancelled() && github.repository == 'withseam/seam' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' || needs.release-please.outputs.created == 'true')
     runs-on: ubuntu-latest
     outputs:
       artifact: ${{ steps.upload.outputs.artifact-id }}
       digest: ${{ steps.upload.outputs.artifact-digest }}
       version: ${{ steps.version.outputs.version }}
     steps:
+      - name: Wait for main CI on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for _ in $(seq 60); do
+            state=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&branch=main&event=push" \
+              --jq '.workflow_runs as $runs
+                | if ($runs | length) == 0 or any($runs[]; .status != "completed") then "pending"
+                  elif any($runs[]; .conclusion == "success") then "passed" else "failed" end')
+            test "$state" = passed && exit 0
+            test "$state" = failed && { echo "Main CI did not pass on this commit"; exit 1; }
+            sleep 30
+          done
+          echo "Main CI did not finish"; exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -37,6 +91,17 @@ jobs:
         run: node scripts/audit-beta-packages.mjs dist/beta
       - id: version
         run: echo "version=$(node -p 'require("./packages/core/package.json").version')" >> "$GITHUB_OUTPUT"
+      - name: Require the release tag on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          read -r type sha < <(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/seam-v$VERSION" \
+            --jq '.object.type + " " + .object.sha') || { echo "seam-v$VERSION is not tagged"; exit 1; }
+          if [ "$type" = tag ]; then
+            sha=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$sha" --jq .object.sha)
+          fi
+          test "$sha" = "$GITHUB_SHA" || { echo "seam-v$VERSION is $sha, not this commit"; exit 1; }
       - id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -61,6 +126,9 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     environment: npm-release
+    concurrency:
+      group: npm-release
+      cancel-in-progress: false
     permissions:
       actions: read
       contents: read
