@@ -5,8 +5,9 @@
  */
 
 import mysql from "mysql2/promise"
-import { Instant, type SeamValue } from "@withseam/core"
+import { Instant, type SeamValue, type TimePrecision } from "@withseam/core"
 import { assertIdentifier, networkUrl, type Dialect, type Row } from "./dialect.js"
+import { catalogColumn, type CatalogTable, type Query } from "./capture.js"
 import { fractionalPrecision, type SqlColumn, type SqlTable } from "./schema.js"
 import { fromDriverValue, toDriverValue } from "./values.js"
 
@@ -61,6 +62,33 @@ function columnType(dataType: string, columnType: string): SqlColumn["type"] {
       return "localDate"
     default:
       throw new Error(`[@withseam/sql] MySQL type "${columnType}" is not supported yet`)
+  }
+}
+
+const COLUMNS = `SELECT TABLE_NAME AS t, COLUMN_NAME AS c, DATA_TYPE AS dt, COLUMN_TYPE AS ct, IS_NULLABLE AS n,
+         COLUMN_DEFAULT AS d, EXTRA AS x, DATETIME_PRECISION AS p
+    FROM information_schema.COLUMNS
+   WHERE TABLE_SCHEMA = DATABASE()`
+
+/** Written fractions round (unless TIME_TRUNCATE_FRACTIONAL), but values from the server clock are truncated: a stored value may be either. */
+async function roundingOf(query: Query): Promise<TimePrecision["mode"]> {
+  const [mode] = (await query("SELECT @@SESSION.sql_mode AS mode", [])) as [{ mode: string }]
+  return mode!.mode.includes("TIME_TRUNCATE_FRACTIONAL") ? "truncate" : "either"
+}
+
+function mysqlColumn(c: Row, rounding: TimePrecision["mode"]): SqlColumn {
+  const extra = String(c.x ?? "").toLowerCase()
+  const type = columnType(String(c.dt), String(c.ct).toLowerCase())
+  return {
+    name: String(c.c),
+    type,
+    nullable: c.n === "YES",
+    generated: extra.includes("auto_increment") || extra.includes("generated") || c.d !== null,
+    autoIncrement: extra.includes("auto_increment"),
+    approximate: String(c.dt) === "float",
+    ...(type === "instant" || type === "localDateTime"
+      ? { precision: fractionalPrecision(Number(c.p ?? 0), rounding) }
+      : {}),
   }
 }
 
@@ -166,19 +194,10 @@ export function mysqlDialect(options: MysqlOptions): Dialect {
     fromDriver: (raw, column) => fromDriverValue(raw, column, formats),
     async introspect(tables) {
       if (tables.length === 0) return []
-      const [[mode]] = (await pool.query("SELECT @@SESSION.sql_mode AS mode")) as unknown as [
-        [{ mode: string }],
-      ]
-      // Written fractions round (unless TIME_TRUNCATE_FRACTIONAL), but values
-      // from the server clock are truncated: a stored value may be either.
-      const rounding = mode!.mode.includes("TIME_TRUNCATE_FRACTIONAL") ? "truncate" : "either"
+      const rounding = await roundingOf(query)
       const marks = tables.map(() => "?").join(", ")
       const columns = await query(
-        `SELECT TABLE_NAME AS t, COLUMN_NAME AS c, DATA_TYPE AS dt, COLUMN_TYPE AS ct, IS_NULLABLE AS n,
-                COLUMN_DEFAULT AS d, EXTRA AS x, DATETIME_PRECISION AS p
-           FROM information_schema.COLUMNS
-          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (${marks})
-          ORDER BY TABLE_NAME, ORDINAL_POSITION`,
+        `${COLUMNS} AND TABLE_NAME IN (${marks}) ORDER BY TABLE_NAME, ORDINAL_POSITION`,
         tables,
       )
       const keys = await query(
@@ -193,24 +212,132 @@ export function mysqlDialect(options: MysqlOptions): Dialect {
         return {
           name,
           primaryKey: keys.filter((k) => k.t === name).map((k) => String(k.c)),
-          columns: own.map((c): SqlColumn => {
-            const extra = String(c.x ?? "").toLowerCase()
-            const type = columnType(String(c.dt), String(c.ct).toLowerCase())
-            return {
-              name: String(c.c),
-              type,
-              nullable: c.n === "YES",
-              generated:
-                extra.includes("auto_increment") || extra.includes("generated") || c.d !== null,
-              autoIncrement: extra.includes("auto_increment"),
-              approximate: String(c.dt) === "float",
-              ...(type === "instant" || type === "localDateTime"
-                ? { precision: fractionalPrecision(Number(c.p ?? 0), rounding) }
-                : {}),
-            }
-          }),
+          columns: own.map((c) => mysqlColumn(c, rounding)),
         }
       })
+    },
+    async readOnly(read) {
+      const connection = await pool.getConnection()
+      try {
+        // A session row cap would silently shorten catalog reads as well as table reads.
+        await connection.query("SET SESSION sql_select_limit = 18446744073709551615")
+        await connection.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        await connection.query("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
+        return await read(async (sql, params) => {
+          const [rows] = await connection.query(sql, params as unknown[])
+          return rows as Row[]
+        })
+      } finally {
+        await connection.query("ROLLBACK").catch(() => undefined)
+        connection.release()
+      }
+    },
+    async catalog(query) {
+      // information_schema lists only the tables the account has some privilege on.
+      // Only a schema-wide SELECT shows that the list is the whole inventory.
+      const [grant] = (await query(
+        `WITH account AS (
+           SELECT CONCAT('''', LEFT(u, LENGTH(u) - LENGTH(SUBSTRING_INDEX(u, '@', -1)) - 1),
+                         '''@''', SUBSTRING_INDEX(u, '@', -1), '''') AS who
+             FROM (SELECT CURRENT_USER() AS u) AS me)
+         SELECT DATABASE() AS db,
+                (@@partial_revokes = 0
+                  AND EXISTS(SELECT 1 FROM information_schema.USER_PRIVILEGES, account
+                              WHERE GRANTEE = account.who AND PRIVILEGE_TYPE = 'SELECT'))
+             OR EXISTS(SELECT 1 FROM information_schema.SCHEMA_PRIVILEGES, account
+                        WHERE GRANTEE = account.who AND PRIVILEGE_TYPE = 'SELECT'
+                          AND IF(@@partial_revokes,
+                                 CAST(DATABASE() AS BINARY) = CAST(TABLE_SCHEMA AS BINARY),
+                                 CAST(DATABASE() AS BINARY) LIKE CAST(TABLE_SCHEMA AS BINARY))) AS ok`,
+        [],
+      )) as [{ db: string | null; ok: number | string }]
+      if (grant!.db === null) throw new Error("[@withseam/sql] MySQL: no database is selected")
+      if (Number(grant!.ok) !== 1) {
+        throw new Error(
+          `[@withseam/sql] MySQL: cannot show that every table of "${grant!.db}" is visible. ` +
+            `Capture needs SELECT on \`${grant!.db}\`.* (or globally, without partial revokes) granted directly to the account; ` +
+            "privileges granted through roles are not recognised",
+        )
+      }
+      const rounding = await roundingOf(query)
+      const tables = (await query(
+        `SELECT TABLE_NAME AS name, ENGINE AS engine FROM information_schema.TABLES
+          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_TYPE = 'BASE TABLE'`,
+        [],
+      )) as { name: string; engine: string | null }[]
+      const columns = await query(`${COLUMNS} ORDER BY TABLE_NAME, ORDINAL_POSITION`, [])
+      const keys = (await query(
+        `SELECT k.TABLE_NAME AS t, k.CONSTRAINT_NAME AS n, tc.CONSTRAINT_TYPE AS kind, k.COLUMN_NAME AS c,
+                k.REFERENCED_TABLE_SCHEMA AS rs, k.REFERENCED_TABLE_NAME AS rt,
+                k.REFERENCED_COLUMN_NAME AS rc, k.REFERENCED_TABLE_SCHEMA = DATABASE() AS local
+           FROM information_schema.KEY_COLUMN_USAGE k
+           JOIN information_schema.TABLE_CONSTRAINTS tc
+             ON tc.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA AND tc.TABLE_NAME = k.TABLE_NAME
+            AND tc.CONSTRAINT_NAME = k.CONSTRAINT_NAME
+          WHERE k.TABLE_SCHEMA = DATABASE()
+            AND tc.CONSTRAINT_TYPE IN ('PRIMARY KEY', 'FOREIGN KEY')
+            -- A unique key and a foreign key may share a name.
+            AND (tc.CONSTRAINT_TYPE = 'FOREIGN KEY') = (k.REFERENCED_TABLE_NAME IS NOT NULL)
+          ORDER BY k.TABLE_NAME, k.CONSTRAINT_NAME, k.ORDINAL_POSITION`,
+        [],
+      )) as { t: string; n: string; kind: string; c: string; rs: string; rt: string; rc: string; local: number }[]
+      const unique = (await query(
+        `SELECT TABLE_NAME AS t, INDEX_NAME AS n, COLUMN_NAME AS c, SUB_PART AS sub, EXPRESSION AS e,
+                COLLATION AS o
+           FROM information_schema.STATISTICS
+          WHERE TABLE_SCHEMA = DATABASE() AND NON_UNIQUE = 0 AND INDEX_NAME <> 'PRIMARY'
+          ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX`,
+        [],
+      )) as { t: string; n: string; c: string | null; sub: number | null; e: string | null; o: string | null }[]
+      const exact = (name: string) => `\`${name.replaceAll("`", "``")}\``
+      const described = tables.map((t): CatalogTable => {
+        const own = keys.filter((k) => k.t === t.name)
+        const groups = (kind: string) => {
+          const byName = new Map<string, typeof own>()
+          for (const k of own.filter((k) => k.kind === kind)) {
+            byName.set(k.n, [...(byName.get(k.n) ?? []), k])
+          }
+          return [...byName.values()]
+        }
+        const transactional = t.engine === null || t.engine.toLowerCase() === "innodb"
+        return {
+          name: t.name,
+          source: `${exact(grant!.db!)}.${exact(t.name)}`,
+          rowSize: [
+            "0",
+            ...columns.filter((c) => c.t === t.name).map((c) => `COALESCE(LENGTH(t.${exact(String(c.c))}), 0)`),
+          ].join(" + "),
+          readable: true,
+          ...(transactional
+            ? {}
+            : { incomplete: `the ${t.engine} engine is not read in the consistent snapshot` }),
+          columns: columns
+            .filter((c) => c.t === t.name)
+            .map((c) => catalogColumn(String(c.c), String(c.ct), () => mysqlColumn(c, rounding))),
+          primaryKey: (groups("PRIMARY KEY")[0] ?? []).map((k) => k.c),
+          uniqueKeys: [
+            ...unique
+              .filter((u) => u.t === t.name)
+              .reduce((m, u) => m.set(u.n, [...(m.get(u.n) ?? []), u]), new Map<string, typeof unique>())
+              .entries(),
+          ].map(([index, parts]) => ({
+            columns: parts.every((p) => p.c !== null && p.sub === null && p.e === null)
+              ? parts.map((p) => p.c!)
+              : null,
+            definition: JSON.stringify({
+              index,
+              parts: parts.map((p) => [p.c, p.sub === null ? null : Number(p.sub), p.e, p.o]),
+            }),
+          })),
+          foreignKeys: groups("FOREIGN KEY").map((g) => ({
+            columns: g.map((k) => k.c),
+            schema: Number(g[0]!.local) === 1 ? null : g[0]!.rs,
+            table: g[0]!.rt,
+            references: g.map((k) => k.rc),
+          })),
+        }
+      })
+      return { namespace: grant!.db!, tables: described }
     },
     close: () => pool.end(),
   }

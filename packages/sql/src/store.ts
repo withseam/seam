@@ -5,6 +5,7 @@
  */
 
 import type { Filter, StoreRecord, StoreAdapter } from "@withseam/core"
+import { captureSql, type CaptureOptions, type SqlCapture } from "./capture.js"
 import type { Dialect, Row } from "./dialect.js"
 import { resourceSpec, type SqlColumn, type SqlTable } from "./schema.js"
 
@@ -15,6 +16,8 @@ export interface SqlStoreOptions {
 
 export interface SqlStore extends StoreAdapter {
   readonly dialect: Dialect
+  /** Capture (ADR 0033): every table of the connected namespace, not only `tables`. */
+  capture(options: CaptureOptions): Promise<SqlCapture>
 }
 
 /** Whether SQL equality on the column is Seam equality; otherwise the core checks it alone. */
@@ -47,6 +50,7 @@ export function sqlStore({ dialect, tables }: SqlStoreOptions): SqlStore {
 
   return {
     dialect,
+    capture: (options) => captureSql(dialect, options),
     async target() {
       const names = [...byName.keys()]
       const target = await dialect.target(names)

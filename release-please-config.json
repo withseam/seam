@@ -60,6 +60,11 @@
           "type": "json",
           "path": "packages/playwright/package.json",
           "jsonpath": "$.version"
+        },
+        {
+          "type": "json",
+          "path": "packages/cli/package.json",
+          "jsonpath": "$.version"
         }
       ]
     }

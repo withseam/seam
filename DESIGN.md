@@ -86,6 +86,22 @@ why an expectation is right are separate questions. Seam records the first;
 recording the second, for example for AI-assisted authoring, is future work
 and adds nothing to snapshots now.
 
+### Capture. Declare. Resume.
+
+The workflow for turning an application's behaviour into a contract has
+three steps (ADR 0033):
+
+1. **Capture.** A one-shot CLI command records the state of the configured
+   stores before and after an operation, and compares any two captures.
+2. **Declare.** A person or an agent writes the intended state as an
+   ordinary Manifest.
+3. **Resume.** Later scenarios start from that Manifest through Setup and
+   Verification.
+
+Capture reuses the store configuration and adapters that tests use. It lives
+outside Core. A capture is an observation of the system, not a Snapshot
+(§10) and not an expectation. Verification never requires one.
+
 ### Four separate properties
 
 | Property            | Meaning                                                  |
@@ -828,4 +844,6 @@ local ESM tarballs and install-time dependencies.
 - New event sources, such as request journals, need their own evidence and
   correlation guarantees (#51). Mailpit uses the event gate in §11.
 - Sharing snapshots across processes would require an explicit persistence
-  and provenance design. Current snapshots are process-local.
+  and provenance design. Current snapshots are process-local. CLI captures
+  (ADR 0033) are persisted, but they are not snapshots and do not answer this
+  question.

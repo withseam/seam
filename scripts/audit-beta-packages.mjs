@@ -8,7 +8,7 @@ import { tmpdir } from "node:os"
 import { basename, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
-import { distTag } from "./release/archives.mjs"
+import { distTag, packages as releasePackages } from "./release/archives.mjs"
 
 const execFile = promisify(execFileCallback)
 const root = fileURLToPath(new URL("../", import.meta.url))
@@ -74,7 +74,7 @@ for (const artifact of index) {
   packages.set(manifest.name, { artifact, manifest, bytes })
   sha256.push(`${createHash("sha256").update(bytes).digest("hex")}  ${artifact.filename}`)
 }
-assert.equal(packages.size, 10)
+assert.equal(packages.size, releasePackages.length)
 assert.deepEqual(packages.get("@withseam/core").manifest.dependencies, undefined)
 
 // A read-only loopback registry serves the actual packuments and archives.

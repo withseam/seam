@@ -60,8 +60,9 @@ export function fromDriverValue(raw: unknown, column: SqlColumn, formats: TimeFo
 
 /**
  * JSON text as a value. A number that a double cannot hold exactly (an
- * integer beyond 2^53, a decimal with more digits than a double keeps) is
- * refused: reading it would compare a different value than the store holds.
+ * integer beyond 2^53, a decimal with more digits than a double keeps) and
+ * an object that repeats a member name (PostgreSQL `json` keeps both) are
+ * refused: reading them would compare a different value than the store holds.
  */
 export function parseJson(text: string, path: string): SeamValue {
   const reviver = (_key: string, value: unknown, context?: { source?: string }) => {
@@ -81,7 +82,12 @@ export function parseJson(text: string, path: string): SeamValue {
     }
     return value
   }
-  return toSeamValue(JSON.parse(text, reviver as (key: string, value: unknown) => unknown), path)
+  const parsed = JSON.parse(text, reviver as (key: string, value: unknown) => unknown)
+  // Only valid JSON reaches the scan.
+  if (repeatsMember(text)) {
+    throw new Error(`[@withseam/sql] ${path}: a JSON object repeats a member name and cannot be read without loss`)
+  }
+  return toSeamValue(parsed, path)
 }
 
 /** A decimal numeral as (digits, exponent) with no redundant zeros. */
@@ -133,4 +139,35 @@ export function toDriverValue(value: SeamValue, column: SqlColumn): unknown {
       expect(column.type)
       return value
   }
+}
+
+/** Whether any object in valid JSON text names a member twice. */
+function repeatsMember(text: string): boolean {
+  const objects: (Set<string> | null)[] = []
+  let expectKey = false
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]!
+    if (c === '"') {
+      let j = i + 1
+      while (j < text.length && text[j] !== '"') j += text[j] === "\\" ? 2 : 1
+      const top = objects.at(-1)
+      if (top && expectKey) {
+        const name = JSON.parse(text.slice(i, j + 1)) as string
+        if (top.has(name)) return true
+        top.add(name)
+        expectKey = false
+      }
+      i = j
+    } else if (c === "{") {
+      objects.push(new Set())
+      expectKey = true
+    } else if (c === "[") {
+      objects.push(null)
+    } else if (c === "}" || c === "]") {
+      objects.pop()
+    } else if (c === ",") {
+      expectKey = objects.at(-1) instanceof Set
+    }
+  }
+  return false
 }

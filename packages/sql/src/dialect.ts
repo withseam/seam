@@ -5,6 +5,7 @@
  */
 
 import type { SeamValue, StoreTarget } from "@withseam/core"
+import type { Catalog, Query } from "./capture.js"
 import type { SqlColumn, SqlTable } from "./schema.js"
 
 export type Row = Record<string, unknown>
@@ -26,6 +27,16 @@ export interface Dialect {
   /** The server, and the database the server reports it is using (ADR 0017). */
   target(tables?: readonly string[]): Promise<StoreTarget>
   close(): Promise<void>
+  /**
+   * Capture (ADR 0033): runs `read` on one connection inside a read-only,
+   * repeatable-read transaction that is rolled back afterwards.
+   */
+  readOnly?<T>(read: (query: Query) => Promise<T>): Promise<T>
+  /**
+   * Capture: every base table in the connected namespace, readable or not.
+   * Throws when the account cannot be shown to see the whole inventory.
+   */
+  catalog?(query: Query): Promise<Catalog>
 }
 
 /** A TCP connection whose authority also identifies its target to the guard. */

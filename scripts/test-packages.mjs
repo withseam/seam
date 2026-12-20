@@ -136,7 +136,7 @@ function checkConsumer(name, packages, peers = [], database = undefined, { tools
   )
   const connected = database || (name === "prisma" && process.env.SEAM_TEST_POSTGRES_URL)
   const databaseResult = connected ? " with a database" : " (imports and types only)"
-  const needsService = ["mysql", "postgres", "prisma", "redis"].includes(name)
+  const needsService = ["mysql", "postgres", "prisma", "redis", "cli"].includes(name)
   const chromium =
     process.env.SEAM_REQUIRE_INTEGRATION === "1" || process.env.SEAM_TEST_PLAYWRIGHT === "1"
   const browserResult = chromium ? " with Chromium" : " (imports and types only)"
@@ -216,6 +216,7 @@ try {
     prepare: generatePrismaFixtures,
   })
   checkConsumer("redis", ["@withseam/core", "@withseam/redis"], ["@redis/client"], redisUrl)
+  checkConsumer("cli", ["@withseam/core", "@withseam/sql", "@withseam/cli"], ["pg", "@types/node"], postgresUrl)
   checkConsumer("playwright", ["@withseam/core", "@withseam/playwright"], ["playwright", "@types/node"])
 } finally {
   rmSync(work, { recursive: true, force: true })

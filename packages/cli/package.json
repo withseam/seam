@@ -1,0 +1,27 @@
+{
+  "name": "@withseam/cli",
+  "version": "0.2.0",
+  "private": true,
+  "description": "The seam command: capture the state of the configured stores and compare any two captures.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "seam": "./dist/bin.js"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "devDependencies": {
+    "@withseam/core": "workspace:*",
+    "@withseam/sql": "workspace:*"
+  },
+  "peerDependencies": {
+    "@withseam/core": "workspace:*",
+    "@withseam/sql": "workspace:*"
+  },
+  "peerDependenciesMeta": {
+    "@withseam/sql": {
+      "optional": true
+    }
+  }
+}
