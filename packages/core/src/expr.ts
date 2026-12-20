@@ -69,6 +69,39 @@ export class RefExpr<T = SeamValue> extends Expr<T> {
   }
 }
 
+type TextPart = string | RefExpr
+type TextPartInput<T> =
+  T extends RefExpr<infer V>
+    ? SeamValue extends V
+      ? T
+      : [V] extends [string | number | bigint]
+        ? T
+        : never
+    : T
+type TextParts<P extends readonly TextPart[]> = { [K in keyof P]: TextPartInput<P[K]> }
+
+export class ConcatExpr extends Expr<string> {
+  constructor(readonly parts: readonly TextPart[]) {
+    super()
+    if (!parts.every((p) => typeof p === "string" || p instanceof RefExpr))
+      throw new Error("[seam] expr.concat accepts only strings and field references")
+    Object.freeze(parts)
+    Object.freeze(this)
+  }
+}
+
+export function textOf(ref: RefExpr, value: SeamValue): string {
+  if (
+    typeof value === "string" ||
+    typeof value === "bigint" ||
+    (typeof value === "number" && Number.isSafeInteger(value))
+  )
+    return String(value)
+  throw new Error(
+    `[seam] expr.concat needs a string, bigint or safe integer at ${ref.entry}.${ref.field}`,
+  )
+}
+
 /**
  * A value the store assigns at setup (an auto-increment key, a server
  * timestamp). Verification accepts any value and observes it.
@@ -121,10 +154,13 @@ export function toExpr(input: unknown, path = "value"): Expr {
 }
 
 /** Every reference inside an expression, for dependency planning. */
-export function refsOf(expr: Expr): RefExpr[] {
-  if (expr instanceof RefExpr) return [expr]
-  if (expr instanceof ObjectExpr) return Object.values(expr.fields).flatMap(refsOf)
-  if (expr instanceof ArrayExpr) return expr.items.flatMap(refsOf)
+export function refsOf(expr: Expr, textOnly = false): RefExpr[] {
+  if (expr instanceof RefExpr) return textOnly ? [] : [expr]
+  if (expr instanceof ConcatExpr)
+    return expr.parts.filter((p): p is RefExpr => p instanceof RefExpr)
+  if (expr instanceof ObjectExpr)
+    return Object.values(expr.fields).flatMap((e) => refsOf(e, textOnly))
+  if (expr instanceof ArrayExpr) return expr.items.flatMap((e) => refsOf(e, textOnly))
   return []
 }
 
@@ -146,6 +182,9 @@ export type MemberValue<X> =
 
 /** Builders for the DSL. */
 export const expr = {
+  /** Exact text built from literal strings and live scalar references. */
+  concat: <const P extends readonly TextPart[]>(...parts: P & TextParts<P>): ValueExpr<string> =>
+    parts.every((p) => typeof p === "string") ? new Literal(parts.join("")) : new ConcatExpr(parts),
   /** The observed value of an entry's field; typed by the entry's resource. */
   ref: <R extends AnyResource, K extends keyof FieldsOf<R> & string>(
     entry: EntryHandle<R>,

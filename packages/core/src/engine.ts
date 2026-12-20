@@ -10,6 +10,7 @@ import type { Clock, Random, TimeWindow } from "./context.js"
 import { retainCleanup, type CleanupWrite } from "./cleanup.js"
 import {
   ArrayExpr,
+  ConcatExpr,
   Expr,
   GeneratedExpr,
   Literal,
@@ -17,6 +18,7 @@ import {
   RefExpr,
   RuleExpr,
   refsOf,
+  textOf,
 } from "./expr.js"
 import { failure, type Failure } from "./failure.js"
 import { locate, type Located } from "./location.js"
@@ -401,6 +403,12 @@ async function buildFixture(
   ): SeamValue | typeof OMIT => {
     if (expr instanceof Literal) return expr.value
     if (expr instanceof RuleExpr) return expr.rule.sample(ctx)
+    if (expr instanceof ConcatExpr)
+      return expr.parts
+        .map((p) =>
+          typeof p === "string" ? p : textOf(p, evaluate(p, path, false, ctx) as SeamValue),
+        )
+        .join("")
     if (expr instanceof RefExpr) {
       const value = own(materialized.get(expr.entry)?.fields, expr.field)
       if (!value) {

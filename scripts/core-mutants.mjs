@@ -68,6 +68,14 @@ const MUTANTS = [
     replace: "void prior",
   },
   {
+    id: "concat-frozen",
+    guarantee: "derived text follows the current reference under before",
+    file: core("plan.ts"),
+    find: "if (expr instanceof RefExpr || expr instanceof ConcatExpr) return expr",
+    replace:
+      "if (expr instanceof ConcatExpr) return new Literal(observed)\n  if (expr instanceof RefExpr) return expr",
+  },
+  {
     id: "carry-disabled",
     guarantee: "the frame condition (ADR 0013)",
     file: core("plan.ts"),

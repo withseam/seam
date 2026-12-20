@@ -16,7 +16,7 @@
  * Small inputs only: the enumeration is exponential.
  */
 
-import { Literal, ObjectExpr, ArrayExpr, RefExpr, type Expr } from "../../expr.js"
+import { ConcatExpr, Literal, ObjectExpr, ArrayExpr, RefExpr, type Expr } from "../../expr.js"
 import type { TimeWindow } from "../../context.js"
 import { locate } from "../../location.js"
 import type { Manifest } from "../../manifest.js"
@@ -113,6 +113,18 @@ export async function oracle(
         ? carriedValue(expr.entry, expr.field)
         : own(sigma.get(expr.entry)?.record, expr.field)
       return value === undefined ? undefined : new Literal(value)
+    }
+    if (expr instanceof ConcatExpr) {
+      let result = ""
+      for (const part of expr.parts) {
+        if (typeof part === "string") result += part
+        else {
+          const s = substitute(part, sigma)
+          if (!(s instanceof Literal)) return undefined
+          result += String(s.value)
+        }
+      }
+      return new Literal(result)
     }
     if (expr instanceof ObjectExpr) {
       // Built with fromEntries: an own `__proto__` key stays a field.
