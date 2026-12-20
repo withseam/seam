@@ -120,6 +120,15 @@ importers:
         specifier: ^8.23.1
         version: 8.23.1
 
+  packages/cli:
+    devDependencies:
+      '@withseam/core':
+        specifier: workspace:*
+        version: link:../core
+      '@withseam/sql':
+        specifier: workspace:*
+        version: link:../sql
+
   packages/core:
     devDependencies:
       fast-check:

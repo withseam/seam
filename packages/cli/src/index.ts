@@ -1,0 +1,5 @@
+export { main, type Io } from "./main.js"
+export type { CaptureSettings, Pattern } from "./config.js"
+export type { CaptureFile, Row, StoreCapture, TableCapture } from "./model.js"
+export type { Diff, Inserted, Related, RelatedState, StoreDiff, TableDiff, Updated } from "./diff.js"
+export type { Encoded } from "./codec.js"
