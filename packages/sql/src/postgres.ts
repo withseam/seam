@@ -266,8 +266,15 @@ export function postgresDialect(options: PostgresOptions): Dialect {
           ORDER BY a.attrelid, a.attnum`,
         [oids],
       )
+      // A partitioned table owns its partitions' constraints: their rows are read through it.
+      // A reference to a partition is a reference to its topmost ancestor in this schema.
       const constraints = (await query(
-        `SELECT con.conrelid::int8::text AS oid, con.contype AS kind,
+        `WITH owners AS (
+           SELECT r.oid AS owner, r.oid AS rel FROM unnest($1::int8[]::oid[]) AS r(oid)
+           UNION
+           SELECT r.oid, p.relid FROM unnest($1::int8[]::oid[]) AS r(oid), pg_partition_tree(r.oid) p
+         )
+         SELECT o.owner::int8::text AS oid, o.owner = o.rel AS own, con.contype AS kind,
                 ARRAY(SELECT a.attname FROM unnest(con.conkey) WITH ORDINALITY k(n, i)
                         JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.n
                        ORDER BY k.i)::text[] AS cols,
@@ -275,14 +282,24 @@ export function postgresDialect(options: PostgresOptions): Dialect {
                         JOIN pg_attribute a ON a.attrelid = con.confrelid AND a.attnum = k.n
                        ORDER BY k.i)::text[] AS refs,
                 rc.relname AS ref, rn.nspname AS refschema, rn.oid = $2::int8::oid AS local
-           FROM pg_constraint con
-           LEFT JOIN pg_class rc ON rc.oid = con.confrelid
+           FROM owners o
+           JOIN pg_constraint con ON con.conrelid = o.rel
+           LEFT JOIN LATERAL (
+             SELECT c.relname, c.relnamespace
+               FROM (SELECT con.confrelid AS relid, 0::int8 AS n
+                     UNION ALL
+                     SELECT relid, n FROM pg_partition_ancestors(con.confrelid) WITH ORDINALITY x(relid, n)) a
+               JOIN pg_class c ON c.oid = a.relid
+              WHERE c.relnamespace = (SELECT relnamespace FROM pg_class WHERE oid = con.confrelid)
+              ORDER BY a.n DESC LIMIT 1
+           ) rc ON true
            LEFT JOIN pg_namespace rn ON rn.oid = rc.relnamespace
-          WHERE con.conrelid = ANY($1::int8[]::oid[]) AND con.contype IN ('p', 'f')
+          WHERE con.contype IN ('p', 'f')
           ORDER BY con.conname`,
         [oids, space.oid],
       )) as {
         oid: string
+        own: boolean
         kind: "p" | "f"
         cols: string[]
         refs: string[]
@@ -293,24 +310,25 @@ export function postgresDialect(options: PostgresOptions): Dialect {
       // Unique indexes, whether or not a constraint owns them. One that is not
       // plain key columns is kept as its definition, so any change to it shows.
       const unique = (await query(
-        `SELECT i.indrelid::int8::text AS oid,
+        `SELECT i.indrelid::int8::text AS oid, pg_get_indexdef(i.indexrelid) AS definition,
                 CASE WHEN i.indexprs IS NULL AND i.indpred IS NULL AND i.indnatts = i.indnkeyatts
                           AND NOT (0 = ANY(i.indkey::int2[]))
+                          AND pg_get_indexdef(i.indexrelid) NOT LIKE '%NULLS NOT DISTINCT%'
                      THEN ARRAY(SELECT a.attname FROM unnest(i.indkey::int2[]) WITH ORDINALITY k(n, o)
                                   JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.n
-                                 ORDER BY k.o)::text[]
-                     ELSE ARRAY[pg_get_indexdef(i.indexrelid)] END AS cols
+                                 ORDER BY k.o)::text[] END AS cols
            FROM pg_index i
-          WHERE i.indrelid = ANY($1::int8[]::oid[]) AND i.indisunique AND NOT i.indisprimary`,
+          WHERE i.indrelid = ANY($1::int8[]::oid[]) AND i.indisunique AND NOT i.indisprimary
+          ORDER BY definition`,
         [oids],
-      )) as { oid: string; cols: string[] }[]
+      )) as { oid: string; definition: string; cols: string[] | null }[]
       const described = tables.map((t): CatalogTable => {
         const own = constraints.filter((c) => c.oid === t.oid)
         return {
           name: t.name,
           // ONLY keeps inheriting tables' rows out; a partitioned table's rows are its partitions'.
           source: t.kind === "r" ? `ONLY ${qualified(t.name)}` : qualified(t.name),
-          rowSize: "octet_length(t::text)",
+          rowSize: "octet_length(ROW(t.*)::text)",
           readable: t.readable ? true : `the account has no SELECT privilege on "${t.name}"`,
           ...(t.filtered ? { incomplete: "row-level security may hide rows from this account" } : {}),
           columns: columns
@@ -328,16 +346,20 @@ export function postgresDialect(options: PostgresOptions): Dialect {
                 }),
               )
             }),
-          primaryKey: own.find((c) => c.kind === "p")?.cols ?? [],
-          uniqueKeys: unique.filter((u) => u.oid === t.oid).map((u) => u.cols),
-          foreignKeys: own
-            .filter((c) => c.kind === "f")
-            .map((c) => ({
-              columns: c.cols,
-              schema: c.local ? null : c.refschema,
-              table: c.ref!,
-              references: c.refs,
-            })),
+          primaryKey: own.find((c) => c.kind === "p" && c.own)?.cols ?? [],
+          uniqueKeys: unique
+            .filter((u) => u.oid === t.oid)
+            .map((u) => ({ columns: u.cols, definition: u.definition })),
+          foreignKeys: [
+            ...new Map(
+              own
+                .filter((c) => c.kind === "f")
+                .map((c) => {
+                  const fk = { columns: c.cols, schema: c.local ? null : c.refschema, table: c.ref!, references: c.refs }
+                  return [JSON.stringify(fk), fk] as const
+                }),
+            ).values(),
+          ],
         }
       })
       return { namespace: space.name, tables: described }
@@ -363,12 +385,14 @@ async function captureSchema(
       name,
     ])) as { oid: string; name: string }[])[0]
   for (const [, quoted, plain] of setting!.path.matchAll(/\s*(?:"((?:[^"]|"")*)"|([^,]*?))\s*(?:,|$)/g)) {
-    const token = quoted !== undefined ? quoted.replaceAll('""', '"') : plain!.toLowerCase()
+    // PostgreSQL folds only ASCII letters in unquoted names.
+    const token = quoted !== undefined ? quoted.replaceAll('""', '"') : plain!.replace(/[A-Z]+/g, (m) => m.toLowerCase())
     if (token === "") continue
     if (token === "$user") {
       const own = await find(setting!.who)
-      if (own && own.name === setting!.schema) return own
-      continue
+      if (!own) continue
+      if (own.name === setting!.schema) return own
+      throw new Error(`[@withseam/sql] PostgreSQL: the schema "${own.name}" on the search path cannot be used`)
     }
     const found = await find(token)
     if (!found || found.name !== setting!.schema) {

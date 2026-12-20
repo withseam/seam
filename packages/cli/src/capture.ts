@@ -126,7 +126,8 @@ async function captureStore(
         const target = fk.schema === null ? redactions.get(fk.table) : undefined
         fk.columns.forEach((column, i) => {
           const reference = fk.references[i]!
-          const secret = fk.schema === null ? target?.has(reference) : secretName(reference)
+          // A table that was not captured is judged by the referenced column's name.
+          const secret = target ? target.has(reference) : secretName(reference)
           if (secret && !own.has(column)) {
             own.add(column)
             changed = true
@@ -144,7 +145,10 @@ async function captureStore(
       reasons: table.reasons,
       fields: table.fields,
       primaryKey: table.primaryKey,
-      uniqueKeys: table.uniqueKeys,
+      uniqueKeys: table.uniqueKeys.map((u) => ({
+        columns: u.columns,
+        definition: createHmac("sha256", key).update(u.definition).digest("hex"),
+      })),
       foreignKeys: table.foreignKeys,
       redacted,
       digest,

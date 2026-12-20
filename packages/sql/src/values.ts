@@ -65,9 +65,6 @@ export function fromDriverValue(raw: unknown, column: SqlColumn, formats: TimeFo
  * refused: reading them would compare a different value than the store holds.
  */
 export function parseJson(text: string, path: string): SeamValue {
-  if (repeatsMember(text)) {
-    throw new Error(`[@withseam/sql] ${path}: a JSON object repeats a member name and cannot be read without loss`)
-  }
   const reviver = (_key: string, value: unknown, context?: { source?: string }) => {
     if (typeof value === "number" && context?.source !== undefined) {
       const source = context.source
@@ -85,7 +82,12 @@ export function parseJson(text: string, path: string): SeamValue {
     }
     return value
   }
-  return toSeamValue(JSON.parse(text, reviver as (key: string, value: unknown) => unknown), path)
+  const parsed = JSON.parse(text, reviver as (key: string, value: unknown) => unknown)
+  // Only valid JSON reaches the scan.
+  if (repeatsMember(text)) {
+    throw new Error(`[@withseam/sql] ${path}: a JSON object repeats a member name and cannot be read without loss`)
+  }
+  return toSeamValue(parsed, path)
 }
 
 /** A decimal numeral as (digits, exponent) with no redundant zeros. */
@@ -147,7 +149,7 @@ function repeatsMember(text: string): boolean {
     const c = text[i]!
     if (c === '"') {
       let j = i + 1
-      while (text[j] !== '"') j += text[j] === "\\" ? 2 : 1
+      while (j < text.length && text[j] !== '"') j += text[j] === "\\" ? 2 : 1
       const top = objects.at(-1)
       if (top && expectKey) {
         const name = JSON.parse(text.slice(i, j + 1)) as string

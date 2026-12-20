@@ -156,6 +156,43 @@ for (const engine of engines) {
       expect((await stat(join(cwd, ".seam", "key"))).mode & 0o077).toBe(0)
     })
 
+    test("a unique index that quotes a value is kept only as a digest", async () => {
+      await sql(`CREATE TABLE coupons (id INTEGER PRIMARY KEY, code VARCHAR(100))`)
+      await sql(
+        engine.name === "mysql"
+          ? `CREATE UNIQUE INDEX coupon_code ON coupons ((CONCAT(code, '${CANARY}-index')))`
+          : `CREATE UNIQUE INDEX coupon_code ON coupons (code) WHERE code <> '${CANARY}-index'`,
+      )
+      try {
+        expect(await seam("capture", "indexes", "--config", fixture("basic"))).toBe(0)
+        const text = await readFile(join(cwd, ".seam", "captures", "indexes.json"), "utf8")
+        expect(text).not.toContain(CANARY)
+        const coupons = JSON.parse(text).stores.db.tables.find((t: { name: string }) => t.name === "coupons")
+        expect(coupons.uniqueKeys).toEqual([{ columns: null, definition: expect.stringMatching(/^[0-9a-f]{64}$/) }])
+      } finally {
+        await sql(`DROP TABLE coupons`)
+      }
+    })
+
+    if (engine.name === "postgres") {
+      test("a partition's reference to a secret column is redacted in the partitioned table", async () => {
+        await sql(`CREATE TABLE logins (id INTEGER, day DATE, token VARCHAR(100), PRIMARY KEY (id, day), UNIQUE (token, day)) PARTITION BY RANGE (day)`)
+        await sql(`CREATE TABLE logins_2026 PARTITION OF logins FOR VALUES FROM ('2026-01-01') TO ('2027-01-01')`)
+        await sql(`CREATE TABLE uses (id INTEGER, day DATE, login_ref VARCHAR(100)) PARTITION BY RANGE (day)`)
+        await sql(`CREATE TABLE uses_2026 PARTITION OF uses FOR VALUES FROM ('2026-01-01') TO ('2027-01-01')`)
+        await sql(`ALTER TABLE uses_2026 ADD FOREIGN KEY (login_ref, day) REFERENCES logins_2026 (token, day)`)
+        await sql(`INSERT INTO logins VALUES (1, '2026-12-20', '${CANARY}-login')`)
+        await sql(`INSERT INTO uses VALUES (1, '2026-12-20', '${CANARY}-login')`)
+        try {
+          expect(await seam("capture", "partitions", "--config", fixture("basic"))).toBe(0)
+          expect(await readFile(join(cwd, ".seam", "captures", "partitions.json"), "utf8")).not.toContain(CANARY)
+        } finally {
+          await sql(`DROP TABLE uses`)
+          await sql(`DROP TABLE logins`)
+        }
+      })
+    }
+
     test("a redacted NULL stays NULL, so it neither leaks nor matches another NULL", async () => {
       expect(await seam("capture", "nulls", "--config", fixture("basic"))).toBe(0)
       const file = JSON.parse(await readFile(join(cwd, ".seam", "captures", "nulls.json"), "utf8"))

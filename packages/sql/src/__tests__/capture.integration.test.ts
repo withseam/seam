@@ -154,7 +154,7 @@ for (const database of isolated) {
       const children = table(capture, "children")
       expect(children.status).toBe("complete")
       expect(children.primaryKey).toEqual(["id"])
-      expect(children.uniqueKeys).toEqual([["email"]])
+      expect(children.uniqueKeys.map((k) => k.columns)).toEqual([["email"]])
       expect(children.foreignKeys).toEqual([
         { columns: ["region", "code"], schema: null, table: "parents", references: ["region", "code"] },
       ])
@@ -236,6 +236,50 @@ for (const database of isolated) {
       expect(children.rows).toBeUndefined()
     })
 
+    test("an approximate column is not captured, so rounding cannot hide a change", async () => {
+      await run(`CREATE TABLE ${NS}.floats (id INTEGER PRIMARY KEY, f ${database.name === "mysql" ? "FLOAT" : "REAL"})`)
+      await run(`INSERT INTO ${NS}.floats VALUES (1, 1.0000001)`)
+      try {
+        const floats = table(await captureSql(dialect, { maxRows: 100, maxBytes: 1_000_000 }), "floats")
+        expect(floats.status).toBe("partial")
+        expect(floats.reasons.join()).toMatch(/\bf\b/)
+        expect(floats.fields.find((f) => f.name === "f")?.type).toBeNull()
+        expect(floats.rows).toEqual([{ id: 1 }])
+      } finally {
+        await run(`DROP TABLE ${NS}.floats`)
+      }
+    })
+
+    test("a column named t does not shrink the measured size of a row", async () => {
+      await run(`CREATE TABLE ${NS}.tees (id INTEGER PRIMARY KEY, t INTEGER, payload TEXT)`)
+      await run(`INSERT INTO ${NS}.tees VALUES (1, 1, '${"x".repeat(500)}')`)
+      try {
+        const tees = table(await captureSql(dialect, { maxRows: 100, maxBytes: 100 }), "tees")
+        expect(tees.status).toBe("partial")
+        expect(tees.rows).toBeUndefined()
+      } finally {
+        await run(`DROP TABLE ${NS}.tees`)
+      }
+    })
+
+    test("a unique index is described by its whole definition, never as plain columns when it is not", async () => {
+      await run(
+        database.name === "mysql"
+          ? `CREATE TABLE ${NS}.prefixed (id INTEGER PRIMARY KEY, name VARCHAR(40), \`name(4)\` VARCHAR(40), UNIQUE KEY p (name(4)), UNIQUE KEY q (\`name(4)\`))`
+          : `CREATE TABLE ${NS}.prefixed (id INTEGER PRIMARY KEY, name TEXT, other TEXT, UNIQUE (name), UNIQUE NULLS NOT DISTINCT (other))`,
+      )
+      try {
+        const keys = table(await captureSql(dialect, { maxRows: 100, maxBytes: 1_000_000 }), "prefixed").uniqueKeys
+        expect(keys.map((k) => k.columns)).toEqual(
+          expect.arrayContaining(database.name === "mysql" ? [null, ["name(4)"]] : [["name"], null]),
+        )
+        expect(keys).toHaveLength(2)
+        expect(new Set(keys.map((k) => k.definition)).size).toBe(2)
+      } finally {
+        await run(`DROP TABLE ${NS}.prefixed`)
+      }
+    })
+
     test("unique indexes are listed whether or not a constraint owns them, and keys sharing a name stay apart", async () => {
       await run(`CREATE TABLE ${NS}.tokens (id INTEGER PRIMARY KEY, token VARCHAR(40) UNIQUE, label VARCHAR(40))`)
       await run(`CREATE UNIQUE INDEX label_upper ON ${NS}.tokens ((UPPER(label)))`)
@@ -246,11 +290,13 @@ for (const database of isolated) {
       try {
         const capture = await captureSql(dialect, { maxRows: 100, maxBytes: 1_000_000 })
         const tokens = table(capture, "tokens")
+        expect(tokens.uniqueKeys.map((k) => k.columns)).toEqual(
+          expect.arrayContaining([["token"], null]),
+        )
         expect(tokens.uniqueKeys).toHaveLength(2)
-        expect(tokens.uniqueKeys).toContainEqual(["token"])
-        expect(tokens.uniqueKeys.find((k) => k[0] !== "token")![0]).toMatch(/upper/i)
+        expect(tokens.uniqueKeys.find((k) => k.columns === null)!.definition).toMatch(/upper/i)
         const uses = table(capture, "uses")
-        expect(uses.uniqueKeys).toEqual([["ref"]])
+        expect(uses.uniqueKeys.map((k) => k.columns)).toEqual([["ref"]])
         expect(uses.foreignKeys).toEqual([{ columns: ["ref"], schema: null, table: "tokens", references: ["token"] }])
       } finally {
         await run(`DROP TABLE ${NS}.uses`)
@@ -348,6 +394,65 @@ for (const database of isolated) {
         } finally {
           await skipped.close()
           await user.close()
+        }
+      })
+
+      test("an unquoted search path keeps non-ASCII letters; an existing $user schema the account cannot use is refused", async () => {
+        await run(`DROP SCHEMA IF EXISTS "seam_capture_Ä" CASCADE`)
+        await run(`CREATE SCHEMA "seam_capture_Ä"`)
+        await run(`CREATE TABLE "seam_capture_Ä".umlaut (id INTEGER PRIMARY KEY)`)
+        for (const sql of database.reader) await run(sql)
+        await run("CREATE ROLE seam_capture_reader LOGIN PASSWORD 'seam-capture'")
+        await run(`DROP SCHEMA IF EXISTS seam_capture_reader CASCADE`)
+        await run(`CREATE SCHEMA seam_capture_reader`)
+        await run(`GRANT USAGE ON SCHEMA ${NS} TO seam_capture_reader`)
+        const connect = (path: string, user?: string) => {
+          const url = new URL(process.env.SEAM_TEST_POSTGRES_URL!)
+          if (user) {
+            url.username = user
+            url.password = "seam-capture"
+          }
+          url.searchParams.set("options", `-c search_path=${path}`)
+          return postgresDialect({ connectionString: url.href })
+        }
+        const umlaut = connect("SEAM_CAPTURE_Ä")
+        const reader = connect(`"$user",${NS}`, "seam_capture_reader")
+        try {
+          const capture = await captureSql(umlaut, { maxRows: 100, maxBytes: 1_000_000 })
+          expect(capture.namespace).toBe("seam_capture_Ä")
+          expect(capture.tables.map((t) => t.name)).toEqual(["umlaut"])
+          await expect(captureSql(reader, { maxRows: 100, maxBytes: 1_000_000 })).rejects.toThrow(
+            /"seam_capture_reader" on the search path cannot be used/,
+          )
+        } finally {
+          await umlaut.close()
+          await reader.close()
+          await run(`DROP SCHEMA "seam_capture_Ä" CASCADE`)
+          await run(`DROP SCHEMA seam_capture_reader CASCADE`)
+        }
+      })
+
+      test("a partitioned table carries its partitions' foreign keys, and a reference to a partition names its root", async () => {
+        await run(`CREATE TABLE ${NS}.accounts (id INTEGER, day DATE, PRIMARY KEY (id, day)) PARTITION BY RANGE (day)`)
+        await run(
+          `CREATE TABLE ${NS}.accounts_2026 PARTITION OF ${NS}.accounts FOR VALUES FROM ('2026-01-01') TO ('2027-01-01')`,
+        )
+        await run(`CREATE TABLE ${NS}.sessions (id INTEGER, day DATE, account INTEGER) PARTITION BY RANGE (day)`)
+        await run(
+          `CREATE TABLE ${NS}.sessions_2026 PARTITION OF ${NS}.sessions FOR VALUES FROM ('2026-01-01') TO ('2027-01-01')`,
+        )
+        await run(
+          `ALTER TABLE ${NS}.sessions_2026 ADD FOREIGN KEY (account, day) REFERENCES ${NS}.accounts_2026 (id, day)`,
+        )
+        try {
+          const sessions = table(await captureSql(dialect, { maxRows: 100, maxBytes: 1_000_000 }), "sessions")
+          expect(sessions.foreignKeys).toEqual([
+            { columns: ["account", "day"], schema: null, table: "accounts", references: ["id", "day"] },
+          ])
+          expect(sessions.primaryKey).toEqual([])
+        } finally {
+          await run(`DROP TABLE ${NS}.sessions`)
+          await run(`DROP TABLE ${NS}.accounts`)
         }
       })
 

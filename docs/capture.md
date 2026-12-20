@@ -80,7 +80,7 @@ Every table gets a status. Nothing is dropped silently.
 | Status       | Meaning                                                                                         |
 | ------------ | ----------------------------------------------------------------------------------------------- |
 | `complete`   | Every row and column was read.                                                                  |
-| `partial`    | Read, but not completely. With a column of an unsupported type or a JSON `null` that cannot be told apart from SQL `NULL`, every row is kept and the reason names the columns. Over a limit, under row-level security, or on a non-transactional MySQL engine, the set of rows is not known and no rows are kept. |
+| `partial`    | Read, but not completely. With a column of an unsupported or single-precision floating-point type (which can be rounded on the way out) or a JSON `null` that cannot be told apart from SQL `NULL`, every row is kept and the reason names the columns. Over a limit, under row-level security, or on a non-transactional MySQL engine, the set of rows is not known and no rows are kept. |
 | `unreadable` | The table exists but could not be read, usually for lack of `SELECT`.                           |
 | `excluded`   | Left out by the settings.                                                                       |
 
@@ -93,15 +93,19 @@ to the user directly, so the CLI can show that it saw every table. A global
 grant counts only when `partial_revokes` is off. Without such a grant, the
 capture of that store fails. PostgreSQL lists tables from the catalog, so a
 table without `SELECT` is reported as `unreadable`. The first schema on the
-search path must exist; only a missing `"$user"` schema is skipped. Each table
+search path must exist; only a missing `"$user"` schema is skipped, and one
+that exists but cannot be used is refused. Each table
 is read with only its own rows: inheriting tables are read separately, and
-partitions through their topmost ancestor in the schema. Before its snapshot,
+partitions through their topmost ancestor in the schema, which also carries
+their foreign keys; a reference to a partition names that ancestor. Before its snapshot,
 a PostgreSQL capture locks the readable tables in `ACCESS SHARE` mode, so DDL
 that rewrites a table cannot make it read as empty; if tables appear or
 disappear meanwhile, the capture fails and can be run again.
 
-Unique keys include unique indexes that no constraint owns; an index on
-expressions or with a predicate is recorded by its definition. A JSON object
+Unique keys include unique indexes that no constraint owns. Each is saved
+with a keyed digest of its full definition, because a predicate or an
+expression can quote stored values; only plain column lists are kept as
+names (not prefixes, expressions, predicates or `NULLS NOT DISTINCT`). A JSON object
 that repeats a member name, which a PostgreSQL `json` column can hold, makes
 its table unreadable rather than losing one of the members.
 

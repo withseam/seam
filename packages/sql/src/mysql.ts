@@ -281,16 +281,14 @@ export function mysqlDialect(options: MysqlOptions): Dialect {
           ORDER BY k.TABLE_NAME, k.CONSTRAINT_NAME, k.ORDINAL_POSITION`,
         [],
       )) as { t: string; n: string; kind: string; c: string; rs: string; rt: string; rc: string; local: number }[]
-      // Unique indexes, with prefix lengths and expressions, so any change to one shows.
       const unique = (await query(
-        `SELECT TABLE_NAME AS t, INDEX_NAME AS n,
-                COALESCE(CONCAT(COLUMN_NAME, IF(SUB_PART IS NULL, '', CONCAT('(', SUB_PART, ')'))),
-                         CONCAT('(', EXPRESSION, ')')) AS c
+        `SELECT TABLE_NAME AS t, INDEX_NAME AS n, COLUMN_NAME AS c, SUB_PART AS sub, EXPRESSION AS e,
+                COLLATION AS o
            FROM information_schema.STATISTICS
           WHERE TABLE_SCHEMA = DATABASE() AND NON_UNIQUE = 0 AND INDEX_NAME <> 'PRIMARY'
           ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX`,
         [],
-      )) as { t: string; n: string; c: string }[]
+      )) as { t: string; n: string; c: string | null; sub: number | null; e: string | null; o: string | null }[]
       const exact = (name: string) => `\`${name.replaceAll("`", "``")}\``
       const described = tables.map((t): CatalogTable => {
         const own = keys.filter((k) => k.t === t.name)
@@ -320,9 +318,17 @@ export function mysqlDialect(options: MysqlOptions): Dialect {
           uniqueKeys: [
             ...unique
               .filter((u) => u.t === t.name)
-              .reduce((m, u) => m.set(u.n, [...(m.get(u.n) ?? []), u.c]), new Map<string, string[]>())
-              .values(),
-          ],
+              .reduce((m, u) => m.set(u.n, [...(m.get(u.n) ?? []), u]), new Map<string, typeof unique>())
+              .entries(),
+          ].map(([index, parts]) => ({
+            columns: parts.every((p) => p.c !== null && p.sub === null && p.e === null)
+              ? parts.map((p) => p.c!)
+              : null,
+            definition: JSON.stringify({
+              index,
+              parts: parts.map((p) => [p.c, p.sub === null ? null : Number(p.sub), p.e, p.o]),
+            }),
+          })),
           foreignKeys: groups("FOREIGN KEY").map((g) => ({
             columns: g.map((k) => k.c),
             schema: Number(g[0]!.local) === 1 ? null : g[0]!.rs,

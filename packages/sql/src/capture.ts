@@ -29,8 +29,7 @@ export interface CatalogTable {
   readonly readable: true | string
   readonly columns: readonly CatalogColumn[]
   readonly primaryKey: readonly string[]
-  /** Unique indexes: column names, or the index definition when it is not plain columns. */
-  readonly uniqueKeys: readonly (readonly string[])[]
+  readonly uniqueKeys: readonly UniqueKey[]
   readonly foreignKeys: readonly ForeignKey[]
   /** Why rows may be missing or inconsistent even though the table is readable. */
   readonly incomplete?: string
@@ -40,6 +39,14 @@ export interface CatalogTable {
 export type CatalogColumn =
   | { readonly name: string; readonly dbType: string; readonly column: SqlColumn }
   | { readonly name: string; readonly dbType: string; readonly unsupported: string }
+
+/** A unique index, whether or not a constraint owns it. */
+export interface UniqueKey {
+  /** The key columns, or null when the index is more than plain columns (expressions, prefixes, predicates, null handling). */
+  readonly columns: readonly string[] | null
+  /** The whole index as the database defines it. It can quote stored values. */
+  readonly definition: string
+}
 
 export interface ForeignKey {
   readonly columns: readonly string[]
@@ -81,7 +88,7 @@ export interface CapturedTable {
   readonly reasons: readonly string[]
   readonly fields: readonly CapturedField[]
   readonly primaryKey: readonly string[]
-  readonly uniqueKeys: readonly (readonly string[])[]
+  readonly uniqueKeys: readonly UniqueKey[]
   readonly foreignKeys: readonly ForeignKey[]
   /**
    * Every row of the table, possibly without the columns the reasons name.
@@ -139,9 +146,12 @@ async function captureTable(
   table: CatalogTable,
   options: CaptureOptions,
 ): Promise<CapturedTable> {
+  // Approximate types can be rounded on the way out (MySQL FLOAT), so a change could read as no change.
+  const exact = (c: CatalogColumn): c is Extract<CatalogColumn, { column: SqlColumn }> =>
+    "column" in c && !c.column.approximate
   const fields = table.columns.map(
     (c): CapturedField =>
-      "column" in c
+      exact(c)
         ? {
             name: c.name,
             type: c.column.type,
@@ -163,9 +173,9 @@ async function captureTable(
   }
   if (table.readable !== true) return { ...base, status: "unreadable", reasons: [table.readable] }
 
-  const columns = table.columns.flatMap((c) => ("column" in c ? [c.column] : []))
+  const columns = table.columns.flatMap((c) => (exact(c) ? [c.column] : []))
   const reasons: string[] = []
-  const unsupported = table.columns.filter((c) => !("column" in c))
+  const unsupported = table.columns.filter((c) => !exact(c))
   if (unsupported.length) {
     reasons.push(
       `columns of unsupported types are not captured: ${unsupported.map((c) => `${c.name} (${c.dbType})`).join(", ")}`,

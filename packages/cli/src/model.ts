@@ -1,6 +1,6 @@
 /** The capture file format, version 1. Values are encoded (codec.ts). */
 
-import type { CaptureStatus, CapturedField, ForeignKey } from "@withseam/sql"
+import type { CaptureStatus, CapturedField, ForeignKey, UniqueKey } from "@withseam/sql"
 import type { Encoded } from "./codec.js"
 
 export type Row = { readonly [field: string]: Encoded }
@@ -39,7 +39,8 @@ export interface TableCapture {
   readonly reasons: readonly string[]
   readonly fields: readonly CapturedField[]
   readonly primaryKey: readonly string[]
-  readonly uniqueKeys: readonly (readonly string[])[]
+  /** Definitions are keyed digests: they can quote stored values. */
+  readonly uniqueKeys: readonly UniqueKey[]
   readonly foreignKeys: readonly ForeignKey[]
   /** Fields stored as `{ $hmac }` digests. */
   readonly redacted: readonly string[]

@@ -166,7 +166,8 @@ describe("seam diff", () => {
     const rows = [{ id: 1, v: "x" }]
     for (const changed of [
       { primaryKey: [] },
-      { uniqueKeys: [["v"]] },
+      { uniqueKeys: [{ columns: ["v"], definition: "00" }] },
+      { uniqueKeys: [{ columns: null, definition: "01" }] },
       { foreignKeys: [{ columns: ["v"], schema: null, table: "u", references: ["id"] }] },
       { fields: [field("id"), { ...field("v"), nullable: false }] },
     ]) {

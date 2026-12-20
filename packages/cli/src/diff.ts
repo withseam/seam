@@ -142,11 +142,10 @@ function schemaNotes(a: TableCapture, b: TableCapture): string[] {
   if (removed.length) notes.push(`columns removed: ${removed.join(", ")}`)
   if (altered.length) notes.push(`columns changed: ${altered.join(", ")}`)
   if (canonical(a.primaryKey) !== canonical(b.primaryKey)) notes.push("primary key changed")
-  const set = (lists: readonly Encoded[]) => canonical(lists.map((l) => canonical(l)).sort())
+  const set = (items: readonly object[]) =>
+    canonical(items.map((item) => canonical(item as unknown as Encoded)).sort())
   if (set(a.uniqueKeys) !== set(b.uniqueKeys)) notes.push("unique keys changed")
-  if (set(a.foreignKeys as unknown as Encoded[]) !== set(b.foreignKeys as unknown as Encoded[])) {
-    notes.push("foreign keys changed")
-  }
+  if (set(a.foreignKeys) !== set(b.foreignKeys)) notes.push("foreign keys changed")
   return notes
 }
 

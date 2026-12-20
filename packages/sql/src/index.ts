@@ -10,6 +10,7 @@ export {
   type ForeignKey,
   type Query,
   type SqlCapture,
+  type UniqueKey,
 } from "./capture.js"
 export { assertIdentifier, type Dialect, type Row } from "./dialect.js"
 export { fractionalPrecision, type SqlColumn, type SqlTable } from "./schema.js"

@@ -36,6 +36,12 @@ describe("JSON member names", () => {
     expect(() => parseJson('{"a\\"":1,"a\\u0022":2}', "doc")).toThrow(/repeats a member name/)
   })
 
+  test("malformed JSON is refused as malformed, without scanning past its end", () => {
+    for (const text of ['{"a', '{"a\\', '{"a": 1, "b']) {
+      expect(() => parseJson(text, "doc")).toThrow(SyntaxError)
+    }
+  })
+
   test("equal names in different objects, and strings equal to names, are fine", () => {
     expect(parseJson('{"a":{"a":1},"b":["a","a"],"c":"a\\\\"}', "doc")).toEqual({
       a: { a: 1 },
