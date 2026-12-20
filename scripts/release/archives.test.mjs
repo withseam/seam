@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { distTag, latestRelease } from "./archives.mjs"
+import { readFileSync } from "node:fs"
+import { distTag, inventory, latestRelease, packages } from "./archives.mjs"
 
 test("a stable version takes latest and a beta never does", () => {
   assert.equal(distTag("0.2.0"), "latest")
@@ -83,4 +84,14 @@ test("a run that has not reached its build job yet is not skipped", () => {
 test("runs from before the build job existed are not releases", () => {
   const github = fakeGitHub([run(1, "a")], { builds: {} })
   assert.throws(() => latestRelease(github), /No recent Release run/)
+})
+
+test("a reviewed receipt keeps its own package inventory; a new release uses every package", () => {
+  const first = JSON.parse(readFileSync(new URL("./first-beta.json", import.meta.url), "utf8"))
+  assert.deepEqual(inventory(first), packages.filter((name) => name !== "cli"))
+  assert.deepEqual(inventory({ version: "0.3.0" }), packages)
+  const hashes = (names) => Object.fromEntries(names.map((name) => [`withseam-${name}-0.3.0.tgz`, "0"]))
+  assert.throws(() => inventory({ version: "0.3.0", hashes: hashes(["core", "unknown"]) }), /known and in release order/)
+  assert.throws(() => inventory({ version: "0.3.0", hashes: hashes(["sql", "core"]) }), /known and in release order/)
+  assert.throws(() => inventory({ version: "0.3.0", hashes: { "withseam-core-0.2.0.tgz": "0" } }), /Unexpected archive/)
 })

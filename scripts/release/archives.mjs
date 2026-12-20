@@ -6,6 +6,7 @@ import { join } from "node:path"
 
 export const repo = "withseam/seam"
 export const registry = "https://registry.npmjs.org/"
+// Every released package, in dependency order.
 export const packages = [
   "core",
   "sql",
@@ -133,9 +134,26 @@ export function latestRelease(github = gh) {
   }
 }
 
-function artifactFiles(version) {
-  return packages
-    .map((name) => `withseam-${name}-${version}.tgz`)
+// A receipt with reviewed hashes names its own packages: an earlier release
+// may predate a package that later joined the lockstep release.
+export function inventory({ version, hashes }) {
+  if (!hashes) return packages
+  const names = Object.keys(hashes).map((file) => {
+    const match = /^withseam-([a-z0-9-]+)-(.+)\.tgz$/.exec(file)
+    assert.ok(match && match[2] === version, `Unexpected archive ${file} in the receipt`)
+    return match[1]
+  })
+  assert.deepEqual(
+    names,
+    packages.filter((name) => names.includes(name)),
+    "Receipt packages must be known and in release order",
+  )
+  return names
+}
+
+function artifactFiles(receipt) {
+  return inventory(receipt)
+    .map((name) => `withseam-${name}-${receipt.version}.tgz`)
     .concat("source-commit.txt", "SHA256SUMS", "pack-index.json")
 }
 
@@ -144,7 +162,7 @@ function exactFiles(actual, expected) {
 }
 
 export function unpack(receipt, dir, input) {
-  const files = artifactFiles(receipt.version)
+  const files = artifactFiles(receipt)
   let zip
   try {
     zip = input
@@ -164,15 +182,16 @@ export function unpack(receipt, dir, input) {
 
 export function verifyArchives(receipt, dir, local = false) {
   const { source, version, hashes } = receipt
-  const files = artifactFiles(version)
+  const names = inventory(receipt)
+  const files = artifactFiles(receipt)
   exactFiles(readdirSync(dir), local ? files : [...files, "artifact.zip"])
   assert.equal(readFileSync(join(dir, "source-commit.txt"), "utf8").trim(), source)
   const ledger = readFileSync(join(dir, "SHA256SUMS"), "utf8").trim().split("\n")
   const index = JSON.parse(readFileSync(join(dir, "pack-index.json"), "utf8"))
-  assert.equal(index.length, packages.length)
-  assert.equal(ledger.length, packages.length)
+  assert.equal(index.length, names.length)
+  assert.equal(ledger.length, names.length)
 
-  return packages.map((name, position) => {
+  return names.map((name, position) => {
     const filename = files[position]
     const scoped = `@withseam/${name}`
     const path = join(dir, filename)
@@ -251,7 +270,7 @@ export function verifyArchives(receipt, dir, local = false) {
       if (dependency.startsWith("@withseam/")) {
         assert.equal(range, version)
         assert.ok(
-          packages.slice(0, position).includes(dependency.slice("@withseam/".length)),
+          names.slice(0, position).includes(dependency.slice("@withseam/".length)),
           `Dependency order for ${scoped} is invalid`,
         )
       }

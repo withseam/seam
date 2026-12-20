@@ -7,7 +7,7 @@ verification in your tests. A capture is never an expectation: Seam does not
 turn observed data into expected values (ADR 0032).
 
 ```sh
-npm install -D @withseam/cli@0.2.0
+npm install -D @withseam/cli@0.2.0 @withseam/core@0.2.0 @withseam/sql@0.2.0 'pg@^8.23.1'
 npx seam capture before
 # operate the application
 npx seam capture inquiry-created
@@ -80,7 +80,7 @@ Every table gets a status. Nothing is dropped silently.
 | Status       | Meaning                                                                                         |
 | ------------ | ----------------------------------------------------------------------------------------------- |
 | `complete`   | Every row and column was read.                                                                  |
-| `partial`    | Read, but not completely: over a limit, a column of an unsupported type, row-level security, or a non-transactional MySQL engine. Over a limit, no rows are kept. |
+| `partial`    | Read, but not completely. With a column of an unsupported type or a JSON `null` that cannot be told apart from SQL `NULL`, every row is kept and the reason names the columns. Over a limit, under row-level security, or on a non-transactional MySQL engine, the set of rows is not known and no rows are kept. |
 | `unreadable` | The table exists but could not be read, usually for lack of `SELECT`.                           |
 | `excluded`   | Left out by the settings.                                                                       |
 
@@ -89,9 +89,15 @@ cannot be captured yet (currently everything but MySQL and PostgreSQL), or
 `failed` with the error it raised.
 
 MySQL needs `SELECT` on the whole database (`GRANT SELECT ON db.*`), granted
-to the user directly, so the CLI can show that it saw every table. Without it,
-the capture of that store fails. PostgreSQL lists tables from the catalog, so
-a table without `SELECT` is reported as `unreadable`.
+to the user directly, so the CLI can show that it saw every table. A global
+grant counts only when `partial_revokes` is off. Without such a grant, the
+capture of that store fails. PostgreSQL lists tables from the catalog, so a
+table without `SELECT` is reported as `unreadable`. A search path whose first
+schema does not exist is refused. Each table is read with only its own rows:
+inheriting tables are read separately, and partitions through their parent.
+
+Error messages from the database or from value mapping can quote stored
+values, so a capture keeps only the error code and the column name.
 
 `seam capture` exits with 0 when everything not excluded on purpose is
 complete, 2 when something is not, and 1 on errors.
@@ -104,25 +110,49 @@ one. It cannot show transient changes, order or causes. Updated rows list
 their unchanged values, and changed rows show the rows their foreign keys
 point to, with that row's own state.
 
-A table that was not read completely on either side, a store that is missing
-or failed, a schema change, or different redaction settings make the diff
-**uncertain**. It is reported as such and never as "no change". `seam diff`
-exits with 2 when the result is uncertain.
+The diff is **uncertain** when anything could not be compared completely:
+
+- a table or store that was not read completely, failed, is missing, or was
+  excluded on one side only;
+- any change to a table's recorded schema: columns, types, nullability,
+  primary, unique or foreign keys;
+- missing or repeated primary key values (rows are then matched by value);
+- different redaction or digest settings, a different redaction key, or a
+  different target (system, endpoint, database or schema). In the last two
+  cases rows are not compared at all.
+
+An uncertain result is reported as such and never as "no change". `seam diff`
+exits with 2 when the result is uncertain. A related row whose state cannot be
+established, for example because the database matches references
+case-insensitively, is shown as `unknown`.
 
 Pass `--json` for the `seam-diff/1` format, which an agent can read to draft
 a manifest. A person decides what the manifest expects.
 
 ## Storage and secrets
 
-Captures are written to `.seam/captures/<name>.json` with mode 0600, and
-`.seam/.gitignore` keeps the whole directory out of git. An existing name is
-not replaced without `--force`. `seam list` lists captures and `seam rm`
+Captures are written to `.seam/captures/<name>.json` with mode 0600, as a new
+file renamed into place, and every capture rewrites `.seam/.gitignore` so that
+git ignores the whole directory. An existing name is not replaced without
+`--force`. `seam list` lists captures and `seam rm`
 deletes one. Captures have no expiry: delete them when you are done, or
 delete `.seam/`.
 
-Columns named like passwords, secrets, tokens, salts, credentials or API and
-private keys are always stored as a keyed digest, as are the columns in
-`redact`. The digest key is `.seam/key`, created per checkout. Equal values
-have equal digests, so changes are still detected. Captures can still hold
-personal data in other columns: redact or digest them, and do not pass
-capture files to tools you would not give the database to.
+Columns whose names contain password, passwd, passphrase, pwd, secret, token,
+salt, credential, apikey, privatekey, accesskey or signingkey (ignoring case
+and separators), or the word pass, are always stored as a keyed digest, as are
+the columns in `redact` and the columns whose foreign keys refer to any of
+them. The digest key is `.seam/key`, created per checkout with mode 0600; the
+CLI refuses a key that others can read. Equal values have equal digests, so
+changes are still detected. Captures taken with different keys are not
+compared.
+
+The name rules cannot find every secret. A value copied into a column with an
+ordinary name, a generated column derived from a secret, or a secret inside a
+JSON document is stored as it is. Captures can also hold personal data. Redact
+or digest such columns, and do not pass capture files to tools you would not
+give the database to.
+
+`maxRows` bounds how many rows of a table are read; `maxBytes` bounds what is
+kept. A table under the row limit is held in memory while it is encoded, so
+exclude tables of large binary values or lower `maxRows` for them.
