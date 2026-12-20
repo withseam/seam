@@ -214,18 +214,31 @@ export function postgresDialect(options: PostgresOptions): Dialect {
       }
     },
     async catalog(query) {
+      // Exact name match: casting to regnamespace would fold the case of a quoted name.
+      const [space] = (await query(
+        "SELECT n.oid::int8::text AS oid, n.nspname AS name FROM pg_namespace n WHERE n.nspname = current_schema()",
+        [],
+      )) as { oid: string; name: string }[]
+      if (!space) {
+        throw new Error("[@withseam/sql] PostgreSQL: no schema on the search path exists, so there is nothing to capture")
+      }
       // pg_catalog lists tables whatever the account may read; information_schema would hide them.
+      // A partition is read through its parent when the parent is in this schema.
       const tables = (await query(
-        `SELECT c.oid::int8::text AS oid, c.relname AS name,
+        `SELECT c.oid::int8::text AS oid, c.relname AS name, c.relkind AS kind,
                 has_table_privilege(c.oid, 'SELECT') AS readable,
                 c.relrowsecurity AND NOT (r.rolsuper OR r.rolbypassrls
                   OR (c.relowner = r.oid AND NOT c.relforcerowsecurity)) AS filtered
            FROM pg_class c, pg_roles r
-          WHERE c.relnamespace = current_schema()::regnamespace AND c.relkind IN ('r', 'p')
-            AND NOT c.relispartition AND r.rolname = current_user`,
-        [],
-      )) as { oid: string; name: string; readable: boolean; filtered: boolean }[]
-      if (tables.length === 0) return []
+          WHERE c.relnamespace = $1::int8::oid AND c.relkind IN ('r', 'p') AND r.rolname = current_user
+            AND NOT EXISTS (SELECT 1 FROM pg_inherits i JOIN pg_class p ON p.oid = i.inhparent
+                             WHERE i.inhrelid = c.oid AND c.relispartition AND p.relnamespace = c.relnamespace)`,
+        [space.oid],
+      )) as { oid: string; name: string; kind: "r" | "p"; readable: boolean; filtered: boolean }[]
+      // Catalog names, not user input: any name is quoted exactly.
+      const exact = (name: string) => `"${name.replaceAll('"', '""')}"`
+      const qualified = (name: string) => `${exact(space.name)}.${exact(name)}`
+      if (tables.length === 0) return { namespace: space.name, tables: [] }
       const oids = tables.map((t) => t.oid)
       const columns = await query(
         `SELECT a.attrelid::int8::text AS oid, a.attname AS name, t.typname AS udt, t.typtype AS kind,
@@ -245,13 +258,13 @@ export function postgresDialect(options: PostgresOptions): Dialect {
                 ARRAY(SELECT a.attname FROM unnest(con.confkey) WITH ORDINALITY k(n, i)
                         JOIN pg_attribute a ON a.attrelid = con.confrelid AND a.attnum = k.n
                        ORDER BY k.i)::text[] AS refs,
-                rc.relname AS ref, rn.nspname AS refschema, rn.oid = current_schema()::regnamespace AS local
+                rc.relname AS ref, rn.nspname AS refschema, rn.oid = $2::int8::oid AS local
            FROM pg_constraint con
            LEFT JOIN pg_class rc ON rc.oid = con.confrelid
            LEFT JOIN pg_namespace rn ON rn.oid = rc.relnamespace
           WHERE con.conrelid = ANY($1::int8[]::oid[]) AND con.contype IN ('p', 'u', 'f')
           ORDER BY con.conname`,
-        [oids],
+        [oids, space.oid],
       )) as {
         oid: string
         kind: "p" | "u" | "f"
@@ -261,10 +274,12 @@ export function postgresDialect(options: PostgresOptions): Dialect {
         refschema: string | null
         local: boolean | null
       }[]
-      return tables.map((t): CatalogTable => {
+      const described = tables.map((t): CatalogTable => {
         const own = constraints.filter((c) => c.oid === t.oid)
         return {
           name: t.name,
+          // ONLY keeps inheriting tables' rows out; a partitioned table's rows are its partitions'.
+          source: t.kind === "r" ? `ONLY ${qualified(t.name)}` : qualified(t.name),
           readable: t.readable ? true : `the account has no SELECT privilege on "${t.name}"`,
           ...(t.filtered ? { incomplete: "row-level security may hide rows from this account" } : {}),
           columns: columns
@@ -293,6 +308,7 @@ export function postgresDialect(options: PostgresOptions): Dialect {
             })),
         }
       })
+      return { namespace: space.name, tables: described }
     },
     close: () => pool.end(),
   }

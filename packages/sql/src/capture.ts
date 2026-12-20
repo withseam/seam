@@ -7,13 +7,22 @@
 
 import { Instant, type FieldType, type StoreRecord } from "@withseam/core"
 import type { Dialect, Row } from "./dialect.js"
-import type { SqlColumn, SqlTable } from "./schema.js"
+import type { SqlColumn } from "./schema.js"
 
 export type Query = (sql: string, params: readonly unknown[]) => Promise<Row[]>
+
+/** The tables of the connected namespace, as the database catalog describes them. */
+export interface Catalog {
+  /** The database (MySQL) or schema (PostgreSQL) whose tables are listed. */
+  readonly namespace: string
+  readonly tables: readonly CatalogTable[]
+}
 
 /** A table as the database catalog describes it, whether or not it can be read. */
 export interface CatalogTable {
   readonly name: string
+  /** The table's rows and only its own, as SQL text for a FROM clause. */
+  readonly source: string
   /** `true`, or why the account cannot read every row. */
   readonly readable: true | string
   readonly columns: readonly CatalogColumn[]
@@ -68,7 +77,11 @@ export interface CapturedTable {
   readonly primaryKey: readonly string[]
   readonly uniqueKeys: readonly (readonly string[])[]
   readonly foreignKeys: readonly ForeignKey[]
-  /** Present unless the table is unreadable, excluded or over the row limit. */
+  /**
+   * Every row of the table, possibly without the columns the reasons name.
+   * Absent when the set of rows is not known: unreadable, excluded, over the
+   * row limit, or rows that may be hidden or inconsistent.
+   */
   readonly rows?: readonly StoreRecord[]
 }
 
@@ -76,6 +89,7 @@ export interface SqlCapture {
   readonly system: string
   readonly endpoint: string
   readonly names: readonly string[]
+  readonly namespace: string
   readonly consistency: "transaction"
   readonly startedAt: Instant
   readonly endedAt: Instant
@@ -92,18 +106,18 @@ export async function captureSql(dialect: Dialect, options: CaptureOptions): Pro
   const target = await dialect.target()
   if (target.kind !== "external") throw new Error("[@withseam/sql] capture needs an external target")
   const startedAt = Instant.fromDate(new Date())
-  const tables = await dialect.readOnly(async (query): Promise<CapturedTable[]> => {
-    const described = [...(await dialect.catalog!(query))].sort((a, b) =>
-      a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
-    )
+  const { namespace, tables } = await dialect.readOnly(async (query) => {
+    const catalog = await dialect.catalog!(query)
+    const described = [...catalog.tables].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
     const captured: CapturedTable[] = []
     for (const table of described) captured.push(await captureTable(dialect, query, table, options))
-    return captured
+    return { namespace: catalog.namespace, tables: captured }
   })
   return Object.freeze<SqlCapture>({
     system: target.system,
     endpoint: target.endpoint,
     names: target.names,
+    namespace,
     consistency: "transaction",
     startedAt,
     endedAt: Instant.fromDate(new Date()),
@@ -149,38 +163,65 @@ async function captureTable(
       `columns of unsupported types are not captured: ${unsupported.map((c) => `${c.name} (${c.dbType})`).join(", ")}`,
     )
   }
-  if (table.incomplete) reasons.push(table.incomplete)
+  if (table.incomplete) {
+    // Rows that may be missing must not read as deleted rows.
+    return { ...base, status: "partial", reasons: [...reasons, `${table.incomplete}; no rows are kept`] }
+  }
 
   let rows: Row[]
   try {
-    const sqlTable: SqlTable = { name: table.name, columns, primaryKey: table.primaryKey }
-    const select = dialect.select?.(sqlTable) ?? `SELECT * FROM ${dialect.quote(table.name)}`
-    rows = await query(`${select} LIMIT ${options.maxRows + 1}`, [])
+    rows = await query(`SELECT * FROM ${table.source} LIMIT ${options.maxRows + 1}`, [])
   } catch (error) {
-    return { ...base, status: "unreadable", reasons: [message(error)] }
+    // Driver messages can quote stored values, so only the error code is kept.
+    return { ...base, status: "unreadable", reasons: [`the read failed (${code(error)})`] }
   }
   if (rows.length > options.maxRows) {
     reasons.unshift(`more than ${options.maxRows} rows (the row limit); no rows are kept`)
     return { ...base, status: "partial", reasons }
   }
+  const ambiguous = new Set<string>()
   let records: StoreRecord[]
   try {
     records = rows.map((row) =>
       Object.freeze(
         Object.fromEntries(
           columns.map((c) => {
-            if (!Object.hasOwn(row, c.name)) {
-              throw new Error(`the result has no column "${c.name}"`)
+            if (!Object.hasOwn(row, c.name)) throw new Unreadable(`the result has no column "${c.name}"`)
+            const raw = row[c.name]
+            let value
+            try {
+              value = dialect.fromDriver(raw, c)
+            } catch {
+              // The mapping error can quote the value, which may be a secret.
+              throw new Unreadable(`column "${c.name}" holds a value Seam cannot read as ${c.type}`)
             }
-            return [c.name, dialect.fromDriver(row[c.name], c)]
+            // JSON null and SQL NULL both read as null.
+            if (c.type === "json" && c.nullable && value === null && raw !== null && raw !== undefined) {
+              ambiguous.add(c.name)
+            }
+            return [c.name, value]
           }),
         ),
       ),
     )
   } catch (error) {
-    return { ...base, status: "unreadable", reasons: [message(error)] }
+    return {
+      ...base,
+      status: "unreadable",
+      reasons: [error instanceof Unreadable ? error.message : `the rows could not be read (${code(error)})`],
+    }
+  }
+  if (ambiguous.size) {
+    reasons.push(`JSON null cannot be told apart from SQL NULL in ${[...ambiguous].join(", ")}`)
   }
   return { ...base, status: reasons.length ? "partial" : "complete", reasons, rows: records }
+}
+
+class Unreadable extends Error {}
+
+const code = (error: unknown): string => {
+  const value = (error as { code?: unknown } | null)?.code
+  return typeof value === "string" && /^[\w-]{1,40}$/.test(value) ? value : "no error code"
 }
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error))

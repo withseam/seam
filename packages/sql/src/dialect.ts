@@ -5,7 +5,7 @@
  */
 
 import type { SeamValue, StoreTarget } from "@withseam/core"
-import type { CatalogTable, Query } from "./capture.js"
+import type { Catalog, Query } from "./capture.js"
 import type { SqlColumn, SqlTable } from "./schema.js"
 
 export type Row = Record<string, unknown>
@@ -36,7 +36,7 @@ export interface Dialect {
    * Capture: every base table in the connected namespace, readable or not.
    * Throws when the account cannot be shown to see the whole inventory.
    */
-  catalog?(query: Query): Promise<readonly CatalogTable[]>
+  catalog?(query: Query): Promise<Catalog>
 }
 
 /** A TCP connection whose authority also identifies its target to the guard. */

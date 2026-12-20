@@ -4,6 +4,7 @@ export {
   type CapturedTable,
   type CaptureOptions,
   type CaptureStatus,
+  type Catalog,
   type CatalogColumn,
   type CatalogTable,
   type ForeignKey,

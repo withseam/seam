@@ -184,10 +184,41 @@ for (const database of isolated) {
       expect(shapes.rows).toEqual([{ id: 1 }])
     })
 
-    test("a table Seam cannot query stays in the inventory as unreadable", async () => {
-      const odd = table(await captureSql(dialect, { maxRows: 100 }), "odd-name")
-      expect(odd.status).toBe("unreadable")
-      expect(odd.rows).toBeUndefined()
+    test("a table name that needs quoting is read exactly, in the namespace that was listed", async () => {
+      const capture = await captureSql(dialect, { maxRows: 100 })
+      expect(capture.namespace).toBe(NS)
+      expect(table(capture, "odd-name").status).toBe("complete")
+    })
+
+    test("JSON null that cannot be told apart from SQL NULL makes the table partial", async () => {
+      await run(`INSERT INTO ${NS}.parents VALUES ('json', 1, 'null doc')`)
+      await run(`INSERT INTO ${NS}.children (region, code, doc) VALUES ('json', 1, 'null')`)
+      try {
+        const children = table(await captureSql(dialect, { maxRows: 100 }), "children")
+        expect(children.status).toBe("partial")
+        expect(children.reasons.join()).toMatch(/JSON null cannot be told apart from SQL NULL in doc/)
+        expect(children.rows).toHaveLength(2)
+      } finally {
+        await run(`DELETE FROM ${NS}.children WHERE region = 'json'`)
+        await run(`DELETE FROM ${NS}.parents WHERE region = 'json'`)
+      }
+    })
+
+    test("a value Seam cannot read makes the table unreadable without quoting the value", async () => {
+      await run(`INSERT INTO ${NS}.parents VALUES ('lossy', 1, 'lossy doc')`)
+      await run(
+        `INSERT INTO ${NS}.children (region, code, doc) VALUES ('lossy', 1, '{"token": 12345678901234567891}')`,
+      )
+      try {
+        const children = table(await captureSql(dialect, { maxRows: 100 }), "children")
+        expect(children.status).toBe("unreadable")
+        expect(children.reasons.join()).toMatch(/column "doc"/)
+        expect(children.reasons.join()).not.toMatch(/12345678901234567891/)
+        expect(children.rows).toBeUndefined()
+      } finally {
+        await run(`DELETE FROM ${NS}.children WHERE region = 'lossy'`)
+        await run(`DELETE FROM ${NS}.parents WHERE region = 'lossy'`)
+      }
     })
 
     test("over the row limit, a table is partial and keeps no rows", async () => {
@@ -248,6 +279,8 @@ for (const database of isolated) {
           const parents = table(capture, "parents")
           expect(parents.status).toBe("partial")
           expect(parents.reasons.join()).toMatch(/row-level security/)
+          // Hidden rows must not read as deleted rows.
+          expect(parents.rows).toBeUndefined()
         } finally {
           await reader.close()
           await run(`ALTER TABLE ${NS}.parents DISABLE ROW LEVEL SECURITY`)
@@ -256,7 +289,115 @@ for (const database of isolated) {
       })
     }
 
+    if (database.name === "postgres") {
+      test("a search path without an existing schema is refused instead of reading as empty", async () => {
+        const url = new URL(process.env.SEAM_TEST_POSTGRES_URL!)
+        url.searchParams.set("options", "-c search_path=seam_capture_missing")
+        const missing = postgresDialect({ connectionString: url.href })
+        try {
+          await expect(captureSql(missing, { maxRows: 100 })).rejects.toThrow(/no schema on the search path/)
+        } finally {
+          await missing.close()
+        }
+      })
+
+      test("a quoted mixed-case schema is not confused with its lowercase sibling", async () => {
+        await run(`DROP SCHEMA IF EXISTS "SeamCaptureMixed" CASCADE`)
+        await run(`DROP SCHEMA IF EXISTS seamcapturemixed CASCADE`)
+        await run(`CREATE SCHEMA "SeamCaptureMixed"`)
+        await run(`CREATE SCHEMA seamcapturemixed`)
+        await run(`CREATE TABLE "SeamCaptureMixed".upper_rows (id INTEGER PRIMARY KEY)`)
+        await run(`CREATE TABLE seamcapturemixed.lower_rows (id INTEGER PRIMARY KEY)`)
+        const url = new URL(process.env.SEAM_TEST_POSTGRES_URL!)
+        url.searchParams.set("options", `-c search_path="SeamCaptureMixed"`)
+        const mixed = postgresDialect({ connectionString: url.href })
+        try {
+          const capture = await captureSql(mixed, { maxRows: 100 })
+          expect(capture.namespace).toBe("SeamCaptureMixed")
+          expect(capture.tables.map((t) => t.name)).toEqual(["upper_rows"])
+        } finally {
+          await mixed.close()
+          await run(`DROP SCHEMA "SeamCaptureMixed" CASCADE`)
+          await run(`DROP SCHEMA seamcapturemixed CASCADE`)
+        }
+      })
+
+      test("each table holds only its own rows: inheritance and partitions", async () => {
+        await run(`CREATE TABLE ${NS}.base (id INTEGER PRIMARY KEY, label TEXT)`)
+        await run(`CREATE TABLE ${NS}.derived (extra TEXT) INHERITS (${NS}.base)`)
+        await run(`INSERT INTO ${NS}.base VALUES (1, 'base')`)
+        await run(`INSERT INTO ${NS}.derived VALUES (1, 'derived', 'x')`)
+        await run(`CREATE TABLE ${NS}.events (id INTEGER, day DATE) PARTITION BY RANGE (day)`)
+        await run(
+          `CREATE TABLE ${NS}.events_2026 PARTITION OF ${NS}.events FOR VALUES FROM ('2026-01-01') TO ('2027-01-01')`,
+        )
+        await run(`INSERT INTO ${NS}.events VALUES (1, '2026-12-20')`)
+        await run(`DROP SCHEMA IF EXISTS seam_capture_elsewhere CASCADE`)
+        await run(`CREATE SCHEMA seam_capture_elsewhere`)
+        await run(`CREATE TABLE seam_capture_elsewhere.logs (id INTEGER, day DATE) PARTITION BY RANGE (day)`)
+        await run(
+          `CREATE TABLE ${NS}.logs_2026 PARTITION OF seam_capture_elsewhere.logs FOR VALUES FROM ('2026-01-01') TO ('2027-01-01')`,
+        )
+        await run(`INSERT INTO seam_capture_elsewhere.logs VALUES (5, '2026-12-20')`)
+        try {
+          const capture = await captureSql(dialect, { maxRows: 100 })
+          expect(table(capture, "base").rows).toEqual([{ id: 1, label: "base" }])
+          expect(table(capture, "derived").rows).toEqual([{ id: 1, label: "derived", extra: "x" }])
+          expect(table(capture, "events").rows).toHaveLength(1)
+          expect(capture.tables.some((t) => t.name === "events_2026")).toBe(false)
+          expect(table(capture, "logs_2026").rows).toHaveLength(1)
+        } finally {
+          await run(`DROP SCHEMA seam_capture_elsewhere CASCADE`)
+          for (const t of ["derived", "base", "events"]) await run(`DROP TABLE IF EXISTS ${NS}.${t}`)
+        }
+      })
+    }
+
     if (database.name === "mysql") {
+      test("a session row cap does not shorten the inventory or the rows", async () => {
+        await run("SET GLOBAL sql_select_limit = 1")
+        const capped = database.connect()
+        try {
+          const capture = await captureSql(capped, { maxRows: 100 })
+          expect(capture.tables).toHaveLength(5)
+          expect(table(capture, "parents").rows).toHaveLength(2)
+        } finally {
+          await run("SET GLOBAL sql_select_limit = DEFAULT")
+          await capped.close()
+        }
+      })
+
+      test("grants that do not cover this exact database are refused", async () => {
+        // A table-level grant lets the account use the database while it sees only that table.
+        const refused = async (grants: string[]) => {
+          await run("DROP USER IF EXISTS 'seam_capture_case'@'%'")
+          await run("CREATE USER 'seam_capture_case'@'%'")
+          for (const grant of grants) await run(grant)
+          await run(`GRANT SELECT ON \`${NS}\`.parents TO 'seam_capture_case'@'%'`)
+          const url = new URL(process.env.SEAM_TEST_MYSQL_URL!)
+          url.pathname = `/${NS}`
+          url.username = "seam_capture_case"
+          url.password = ""
+          const account = mysqlDialect({ uri: url.href })
+          try {
+            await expect(captureSql(account, { maxRows: 100 })).rejects.toThrow(/cannot show that every table/)
+          } finally {
+            await account.close()
+            await run("DROP USER 'seam_capture_case'@'%'")
+          }
+        }
+        await refused([`GRANT SELECT ON \`${NS.toUpperCase()}\`.* TO 'seam_capture_case'@'%'`])
+        await run("SET GLOBAL partial_revokes = ON")
+        try {
+          await refused([
+            "GRANT SELECT ON *.* TO 'seam_capture_case'@'%'",
+            `REVOKE SELECT ON \`${NS}\`.* FROM 'seam_capture_case'@'%'`,
+          ])
+        } finally {
+          await run("SET GLOBAL partial_revokes = OFF")
+        }
+      })
+
       test("an account that cannot see the whole inventory is refused (#165 negative control)", async () => {
         await run("CREATE USER 'seam_capture_reader'@'%'")
         await run(`GRANT SELECT ON ${NS}.parents TO 'seam_capture_reader'@'%'`)

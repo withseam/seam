@@ -219,6 +219,8 @@ export function mysqlDialect(options: MysqlOptions): Dialect {
     async readOnly(read) {
       const connection = await pool.getConnection()
       try {
+        // A session row cap would silently shorten catalog reads as well as table reads.
+        await connection.query("SET SESSION sql_select_limit = 18446744073709551615")
         await connection.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         await connection.query("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY")
         return await read(async (sql, params) => {
@@ -239,18 +241,19 @@ export function mysqlDialect(options: MysqlOptions): Dialect {
                          '''@''', SUBSTRING_INDEX(u, '@', -1), '''') AS who
              FROM (SELECT CURRENT_USER() AS u) AS me)
          SELECT DATABASE() AS db,
-                EXISTS(SELECT 1 FROM information_schema.USER_PRIVILEGES, account
-                        WHERE GRANTEE = account.who AND PRIVILEGE_TYPE = 'SELECT')
+                (@@partial_revokes = 0
+                  AND EXISTS(SELECT 1 FROM information_schema.USER_PRIVILEGES, account
+                              WHERE GRANTEE = account.who AND PRIVILEGE_TYPE = 'SELECT'))
              OR EXISTS(SELECT 1 FROM information_schema.SCHEMA_PRIVILEGES, account
                         WHERE GRANTEE = account.who AND PRIVILEGE_TYPE = 'SELECT'
-                          AND DATABASE() LIKE TABLE_SCHEMA) AS ok`,
+                          AND CAST(DATABASE() AS BINARY) LIKE CAST(TABLE_SCHEMA AS BINARY)) AS ok`,
         [],
       )) as [{ db: string | null; ok: number | string }]
       if (grant!.db === null) throw new Error("[@withseam/sql] MySQL: no database is selected")
       if (Number(grant!.ok) !== 1) {
         throw new Error(
           `[@withseam/sql] MySQL: cannot show that every table of "${grant!.db}" is visible. ` +
-            `Capture needs SELECT on \`${grant!.db}\`.* (or globally) granted directly to the account; ` +
+            `Capture needs SELECT on \`${grant!.db}\`.* (or globally, without partial revokes) granted directly to the account; ` +
             "privileges granted through roles are not recognised",
         )
       }
@@ -274,7 +277,8 @@ export function mysqlDialect(options: MysqlOptions): Dialect {
           ORDER BY k.TABLE_NAME, k.CONSTRAINT_NAME, k.ORDINAL_POSITION`,
         [],
       )) as { t: string; n: string; kind: string; c: string; rs: string; rt: string; rc: string; local: number }[]
-      return tables.map((t): CatalogTable => {
+      const exact = (name: string) => `\`${name.replaceAll("`", "``")}\``
+      const described = tables.map((t): CatalogTable => {
         const own = keys.filter((k) => k.t === t.name)
         const groups = (kind: string) => {
           const byName = new Map<string, typeof own>()
@@ -286,6 +290,7 @@ export function mysqlDialect(options: MysqlOptions): Dialect {
         const transactional = t.engine === null || t.engine.toLowerCase() === "innodb"
         return {
           name: t.name,
+          source: `${exact(grant!.db!)}.${exact(t.name)}`,
           readable: true,
           ...(transactional
             ? {}
@@ -302,6 +307,7 @@ export function mysqlDialect(options: MysqlOptions): Dialect {
           })),
         }
       })
+      return { namespace: grant!.db!, tables: described }
     },
     close: () => pool.end(),
   }
