@@ -9,6 +9,7 @@
 import type { TimeWindow } from "./context.js"
 import {
   ArrayExpr,
+  ConcatExpr,
   Expr,
   GeneratedExpr,
   Literal,
@@ -244,6 +245,16 @@ function checkFieldType(
       )
     }
   }
+  for (const ref of refsOf(expr, true)) {
+    const entry = entries.get(ref.entry)
+    const fields = entry && specOf(env, entry).fields
+    if (!fields) continue
+    const source = fields[ref.field]
+    if (!source || source.nullable || !["string", "number", "bigint"].includes(source.type))
+      throw new Error(
+        `[seam] ${path}: expr.concat requires a non-null string, number or bigint field at ${ref.entry}.${ref.field}`,
+      )
+  }
   if (!spec.fields) return
   const declared = spec.fields[field]
   if (!declared) {
@@ -284,6 +295,8 @@ function checkExpr(
   } else if (expr instanceof RuleExpr) {
     if (!assignable(expr.rule.valueType, type))
       throw wrong(`${expr.rule.id} produces ${expr.rule.valueType}`)
+  } else if (expr instanceof ConcatExpr) {
+    if (!assignable("string", type)) throw wrong("expr.concat produces a string")
   } else if (expr instanceof RefExpr) {
     const target = entries.get(expr.entry)
     const targetSpec = target && specOf(env, target)
@@ -555,7 +568,7 @@ export function makePlan(env: PlanEnvironment, manifest: Manifest, purpose: Purp
  * same structure, keeps the value the precondition observed.
  */
 function carry(expr: Expr, observed: SeamValue): Expr {
-  if (expr instanceof RefExpr) return expr
+  if (expr instanceof RefExpr || expr instanceof ConcatExpr) return expr
   if (refsOf(expr).length === 0) return new Literal(observed)
   if (expr instanceof ObjectExpr && valueKind(observed) === "object") {
     const object = observed as SeamObject

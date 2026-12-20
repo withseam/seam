@@ -4,7 +4,7 @@ Capture. Declare. Resume. Run part of a business flow by hand or with any
 tool, capture the state before and after, and read what changed. Then write
 the part you care about as a Seam manifest and use it for setup and
 verification in your tests. A capture is never an expectation: Seam does not
-turn observed data into expected values (ADR 0032).
+turn observed data into expected values (ADR 0033).
 
 ```sh
 npm install -D @withseam/cli@0.2.0 @withseam/core@0.2.0 @withseam/sql@0.2.0 'pg@^8.23.1'

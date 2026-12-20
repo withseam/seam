@@ -1,5 +1,5 @@
 /**
- * The project's store configuration, shared with tests (ADR 0032). The
+ * The project's store configuration, shared with tests (ADR 0033). The
  * module's default export is what tests pass to `createSandbox`: the
  * options object, or a function that returns it. An optional `capture`
  * export narrows what the CLI reads; it never adds connections.

@@ -13,6 +13,7 @@
 
 import {
   ArrayExpr,
+  ConcatExpr,
   Expr,
   GeneratedExpr,
   Literal,
@@ -94,7 +95,7 @@ const kindOf = (e: Expr): FieldCoverage["expression"] =>
     ? "literal"
     : e instanceof RuleExpr
       ? "rule"
-      : e instanceof RefExpr
+      : e instanceof RefExpr || e instanceof ConcatExpr
         ? "reference"
         : e instanceof GeneratedExpr
           ? "generated"
@@ -141,7 +142,7 @@ export function coverageOf(env: PlanEnvironment, plan: Plan, decision: Decision)
       const framed =
         def.layer <= plan.preconditionLayer &&
         own(facts, field) !== undefined &&
-        !(def.expr instanceof RefExpr)
+        !(def.expr instanceof RefExpr || def.expr instanceof ConcatExpr)
       fields.push([
         field,
         Object.freeze({

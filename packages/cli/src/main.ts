@@ -1,5 +1,5 @@
 /**
- * The seam command (ADR 0032). Each invocation is one process: it reads
+ * The seam command (ADR 0033). Each invocation is one process: it reads
  * what it needs, writes its result and exits. There are no sessions.
  *
  * Exit codes: 0 complete, 2 done but something was not read completely

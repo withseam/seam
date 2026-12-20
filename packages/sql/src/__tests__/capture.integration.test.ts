@@ -1,5 +1,5 @@
 /**
- * Capture (ADR 0032): one read-only, consistent read of every table in the
+ * Capture (ADR 0033): one read-only, consistent read of every table in the
  * connected namespace. Nothing that could not be read is ever reported as
  * read, and no table is dropped from the inventory.
  */

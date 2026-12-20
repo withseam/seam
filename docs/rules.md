@@ -69,5 +69,6 @@ assert.equal((await seam.verify(manifest)).passed, false)
 All rules have a sampler. A manifest still needs fixture-write and readback
 support for its resources and scopes. A rule receives run context, without
 access to values from other entries. Use `expr.ref` for equality with
-another field. Composite values derived from references are tracked in
-[#40](https://github.com/withseam/seam/issues/40).
+another field. Use [`expr.concat`](concepts.md#values-references-and-scopes)
+to build exact text from references. A rule cannot interpolate a live
+reference into a sampled pattern.

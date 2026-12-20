@@ -24,7 +24,7 @@ Instructions for coding agents (and humans) working in this repository.
   tests. That covers state across stores, generated values and references,
   typed manifests from existing models, splitting long business flows,
   detecting unintended changes and clear diagnostics.
-- The authoring workflow is **Capture. Declare. Resume.** (ADR 0032).
+- The authoring workflow is **Capture. Declare. Resume.** (ADR 0033).
  Capture is a one-shot CLI over the same store configuration as tests,
  outside Core. Skills and agents use the CLI; they do not replace it with
  their own scripts. A capture is never an expectation or a Snapshot.

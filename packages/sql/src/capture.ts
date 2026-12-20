@@ -1,5 +1,5 @@
 /**
- * Capture (ADR 0032): one read-only, consistent read of every table in the
+ * Capture (ADR 0033): one read-only, consistent read of every table in the
  * connected namespace, for the capture CLI. Capture is not verification: it
  * reads what exists, says what it could not read, and never decides
  * anything about a contract.

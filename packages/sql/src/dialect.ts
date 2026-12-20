@@ -28,7 +28,7 @@ export interface Dialect {
   target(tables?: readonly string[]): Promise<StoreTarget>
   close(): Promise<void>
   /**
-   * Capture (ADR 0032): runs `read` on one connection inside a read-only,
+   * Capture (ADR 0033): runs `read` on one connection inside a read-only,
    * repeatable-read transaction that is rolled back afterwards.
    */
   readOnly?<T>(read: (query: Query) => Promise<T>): Promise<T>

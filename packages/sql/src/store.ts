@@ -16,7 +16,7 @@ export interface SqlStoreOptions {
 
 export interface SqlStore extends StoreAdapter {
   readonly dialect: Dialect
-  /** Capture (ADR 0032): every table of the connected namespace, not only `tables`. */
+  /** Capture (ADR 0033): every table of the connected namespace, not only `tables`. */
   capture(options: CaptureOptions): Promise<SqlCapture>
 }
 

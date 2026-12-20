@@ -89,7 +89,7 @@ and adds nothing to snapshots now.
 ### Capture. Declare. Resume.
 
 The workflow for turning an application's behaviour into a contract has
-three steps (ADR 0032):
+three steps (ADR 0033):
 
 1. **Capture.** A one-shot CLI command records the state of the configured
    stores before and after an operation, and compares any two captures.
@@ -238,6 +238,9 @@ Seam guarantees less than the formal concept, the difference is stated.
     copies the value it materialized.
   - **Verification** treats it as an **equality constraint** between two
     entries' fields, not a value to look up.
+  - For `expr.concat`, render the referenced fields as exact text within
+    that assignment. The inputs remain live and the output may be
+    non-unique ([ADR 0032](docs/adr/0032-exact-reference-text.md)).
 
   The constraint holds over the whole manifest (ADR 0011): a later reference
   can decide which resource an earlier entry is.
@@ -322,7 +325,7 @@ shape. Seam separates them by type (ADR 0001).
 
 - A manifest is an **intermediate representation (IR)**: entries whose fields
   hold `Expr` nodes. `Expr` is a small closed set of classes: `Literal`,
-  `RuleExpr`, `RefExpr`, `GeneratedExpr`, `ObjectExpr`/`ArrayExpr` (structures
+  `RuleExpr`, `RefExpr`, `ConcatExpr`, `GeneratedExpr`, `ObjectExpr`/`ArrayExpr` (structures
   with expressions inside).
 - The DSL converts its input **once, at the boundary**. A builder call such as
   `rule.token()` or `expr.ref(author, "id")` returns an `Expr`. Any other value,
@@ -842,5 +845,5 @@ local ESM tarballs and install-time dependencies.
   correlation guarantees (#51). Mailpit uses the event gate in §11.
 - Sharing snapshots across processes would require an explicit persistence
   and provenance design. Current snapshots are process-local. CLI captures
-  (ADR 0032) are persisted, but they are not snapshots and do not answer this
+  (ADR 0033) are persisted, but they are not snapshots and do not answer this
   question.

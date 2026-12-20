@@ -1,4 +1,4 @@
-# ADR 0032 — Capture is a one-shot CLI that Skills use
+# ADR 0033 — Capture is a one-shot CLI that Skills use
 
 Status: accepted (#92). Replaces the Skill First capture delivery policy
 recorded in #19 and #92, which was not an ADR. The first commands, the
