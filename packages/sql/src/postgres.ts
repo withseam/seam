@@ -294,7 +294,9 @@ export function postgresDialect(options: PostgresOptions): Dialect {
               ORDER BY a.n DESC LIMIT 1
            ) rc ON true
            LEFT JOIN pg_namespace rn ON rn.oid = rc.relnamespace
-          WHERE con.contype IN ('p', 'f') AND con.conparentid = 0
+          WHERE con.contype IN ('p', 'f')
+            -- Copies made for each partition of a referenced table; the original names the table.
+            AND NOT EXISTS (SELECT FROM pg_constraint pc WHERE pc.oid = con.conparentid AND pc.conrelid = con.conrelid)
           ORDER BY con.conname`,
         [oids, space.oid],
       )) as {
@@ -317,7 +319,9 @@ export function postgresDialect(options: PostgresOptions): Dialect {
            SELECT r.oid, p.relid FROM unnest($1::int8[]::oid[]) AS r(oid), pg_partition_tree(r.oid) p
          )
          SELECT o.owner::int8::text AS oid,
-                pg_get_indexdef(i.indexrelid) || CASE WHEN i.indimmediate THEN '' ELSE ' DEFERRABLE' END AS definition,
+                pg_get_indexdef(i.indexrelid)
+                  || CASE WHEN i.indimmediate THEN '' ELSE ' DEFERRABLE' END
+                  || CASE WHEN c.condeferred THEN ' INITIALLY DEFERRED' ELSE '' END AS definition,
                 CASE WHEN o.owner = o.rel AND i.indexprs IS NULL AND i.indpred IS NULL
                           AND i.indnatts = i.indnkeyatts AND NOT (0 = ANY(i.indkey::int2[]))
                           AND (to_jsonb(i) ->> 'indnullsnotdistinct') IS DISTINCT FROM 'true'
@@ -326,8 +330,13 @@ export function postgresDialect(options: PostgresOptions): Dialect {
                                  ORDER BY k.o)::text[] END AS cols
            FROM owners o
            JOIN pg_index i ON i.indrelid = o.rel
+           LEFT JOIN pg_constraint c ON c.conindid = i.indexrelid AND c.conrelid = i.indrelid
           WHERE i.indisunique AND (o.owner <> o.rel OR NOT i.indisprimary)
-            AND NOT EXISTS (SELECT FROM pg_inherits h WHERE h.inhrelid = i.indexrelid)
+            -- An index attached to one higher in the same tree is recorded there.
+            AND NOT EXISTS (
+              SELECT FROM pg_inherits h JOIN pg_index parent ON parent.indexrelid = h.inhparent
+                JOIN owners up ON up.owner = o.owner AND up.rel = parent.indrelid
+               WHERE h.inhrelid = i.indexrelid)
           ORDER BY definition`,
         [oids],
       )) as { oid: string; definition: string; cols: string[] | null }[]

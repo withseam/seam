@@ -482,6 +482,30 @@ for (const database of isolated) {
         }
       })
 
+      test("a partition whose parent is in another schema keeps the keys it inherits", async () => {
+        await run(`DROP SCHEMA IF EXISTS seam_capture_elsewhere CASCADE`)
+        await run(`CREATE SCHEMA seam_capture_elsewhere`)
+        await run(`CREATE TABLE seam_capture_elsewhere.owners (id INTEGER PRIMARY KEY)`)
+        await run(
+          `CREATE TABLE seam_capture_elsewhere.items (id INTEGER, k INTEGER, owner INTEGER REFERENCES seam_capture_elsewhere.owners (id), PRIMARY KEY (id, k), UNIQUE (k, id) DEFERRABLE INITIALLY DEFERRED) PARTITION BY RANGE (k)`,
+        )
+        await run(
+          `CREATE TABLE ${NS}.items_low PARTITION OF seam_capture_elsewhere.items FOR VALUES FROM (0) TO (100)`,
+        )
+        try {
+          const items = table(await captureSql(dialect, { maxRows: 100, maxBytes: 1_000_000 }), "items_low")
+          expect(items.primaryKey).toEqual(["id", "k"])
+          expect(items.foreignKeys).toEqual([
+            { columns: ["owner"], schema: "seam_capture_elsewhere", table: "owners", references: ["id"] },
+          ])
+          expect(items.uniqueKeys).toEqual([
+            { columns: ["k", "id"], definition: expect.stringMatching(/DEFERRABLE INITIALLY DEFERRED$/) },
+          ])
+        } finally {
+          await run(`DROP SCHEMA seam_capture_elsewhere CASCADE`)
+        }
+      })
+
       test("a table rewritten by DDL while the capture starts is read after the rewrite", async () => {
         await run(`CREATE TABLE ${NS}.rewritten (id INTEGER PRIMARY KEY, v INTEGER)`)
         await run(`INSERT INTO ${NS}.rewritten VALUES (1, 1)`)

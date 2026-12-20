@@ -80,7 +80,7 @@ Every table gets a status. Nothing is dropped silently.
 | Status       | Meaning                                                                                         |
 | ------------ | ----------------------------------------------------------------------------------------------- |
 | `complete`   | Every row and column was read.                                                                  |
-| `partial`    | Read, but not completely. With a column of an unsupported or single-precision floating-point type (which MySQL can round when read) or a JSON `null` that cannot be told apart from SQL `NULL`, every row is kept and the reason names the columns. Over a limit, under row-level security, or on a non-transactional MySQL engine, the set of rows is not known and no rows are kept. |
+| `partial`    | Read, but not completely. With a column of an unsupported or single-precision floating-point type (not captured, since values can be rounded when read) or a JSON `null` that cannot be told apart from SQL `NULL`, every row is kept and the reason names the columns. Over a limit, under row-level security, or on a non-transactional MySQL engine, the set of rows is not known and no rows are kept. |
 | `unreadable` | The table exists but could not be read, usually for lack of `SELECT`.                           |
 | `excluded`   | Left out by the settings.                                                                       |
 
