@@ -17,6 +17,7 @@ export const packages = [
   "firebase",
   "mailpit",
   "playwright",
+  "cli",
 ]
 
 // A stable version goes to `latest`. A beta goes to `beta` and never moves `latest`.
@@ -230,6 +231,9 @@ export function verifyArchives(receipt, dir, local = false) {
     if (name === "prisma") {
       assert.deepEqual(manifest.bin, { "seam-prisma": "./dist/cli.js" })
       assert.ok(inventory.includes(manifest.bin["seam-prisma"].slice(2)))
+    } else if (name === "cli") {
+      assert.deepEqual(manifest.bin, { seam: "./dist/bin.js" })
+      assert.ok(inventory.includes(manifest.bin.seam.slice(2)))
     } else {
       assert.equal(manifest.bin, undefined)
     }

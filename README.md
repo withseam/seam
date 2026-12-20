@@ -49,6 +49,8 @@ read a generated primary key from a fixture snapshot.
   MySQL, split a flow into fixtures, and check mail alongside database rows.
 - [API guide](docs/api.md) covers the assertion, verification, setup and
   cleanup calls and their results.
+- [Capture](docs/capture.md) reads the current state of your stores and
+  shows what a business step changed, before you declare it.
 - [Runnable examples](examples/README.md) includes SQL introspection,
   browser and application state, Redis and object storage.
 
@@ -66,6 +68,7 @@ read a generated primary key from a fixture snapshot.
 | [`@withseam/s3`](packages/s3/README.md)                 | S3-compatible object storage, tested with RustFS                |
 | [`@withseam/firebase`](packages/firebase/README.md)     | Firestore documents and Firebase Auth users                     |
 | [`@withseam/redis`](packages/redis/README.md)           | Redis and Valkey string keys and their expiration               |
+| [`@withseam/cli`](packages/cli/README.md)               | `seam capture` and `seam diff` for MySQL and PostgreSQL         |
 
 See [adapter guarantees and authoring](docs/adapters.md) and the
 [engine design](DESIGN.md).

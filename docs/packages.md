@@ -15,6 +15,8 @@ npm install -D @withseam/core@0.2.0 @withseam/sql@0.2.0 \
   @withseam/drizzle@0.2.0 'pg@^8.23.1' drizzle-orm
 ```
 
+To capture MySQL or PostgreSQL state, add `@withseam/cli@0.2.0` and see the
+[capture guide](capture.md).
 For Prisma, see the [generator guide](../packages/prisma/README.md). The
 remaining build and tarball instructions are for checkout and local testing.
 

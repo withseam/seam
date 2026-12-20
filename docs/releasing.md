@@ -235,7 +235,7 @@ RELEASE_SOURCE=SOURCE_SHA RELEASE_VERSION=VERSION RELEASE_ARTIFACT=ARTIFACT_ID \
 After approval, confirm that npm recorded provenance:
 
 ```sh
-for p in core sql drizzle prisma redis s3 gcs firebase mailpit playwright; do
+for p in core sql drizzle prisma redis s3 gcs firebase mailpit playwright cli; do
   npm view "@withseam/$p@VERSION" dist.attestations.provenance --json
 done
 ```

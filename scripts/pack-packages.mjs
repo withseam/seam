@@ -27,7 +27,7 @@ const output = resolve(directories[0] ?? join(root, "dist/packages"))
 const readJson = (file) => JSON.parse(readFileSync(file, "utf8"))
 const { engines, homepage, repository, bugs } = readJson(join(root, "package.json"))
 // The list is also in dependency order for an eventual release.
-const allowlist = ["core", "sql", "drizzle", "prisma", "redis", "s3", "gcs", "firebase", "mailpit", "playwright"]
+const allowlist = ["core", "sql", "drizzle", "prisma", "redis", "s3", "gcs", "firebase", "mailpit", "playwright", "cli"]
 const packages = allowlist.map((directory) => ({
   directory,
   manifest: readJson(join(root, "packages", directory, "package.json")),

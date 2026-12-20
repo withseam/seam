@@ -1,9 +1,9 @@
 # ADR 0032 — Capture is a one-shot CLI that Skills use
 
 Status: accepted (#92). Replaces the Skill First capture delivery policy
-recorded in #19 and #92, which was not an ADR. The command names, the
-configuration shape and the file format are designed in the issues listed
-under Consequences.
+recorded in #19 and #92, which was not an ADR. The first commands, the
+configuration module and the `seam-capture/1` and `seam-diff/1` formats are
+described in [the capture guide](../capture.md).
 
 ## Context
 
