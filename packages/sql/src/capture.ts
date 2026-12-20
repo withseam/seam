@@ -1,0 +1,195 @@
+/**
+ * Capture (ADR 0032): one read-only, consistent read of every table in the
+ * connected namespace, for the capture CLI. Capture is not verification: it
+ * reads what exists, says what it could not read, and never decides
+ * anything about a contract.
+ */
+
+import { Instant, type FieldType, type StoreRecord } from "@withseam/core"
+import type { Dialect, Row } from "./dialect.js"
+import type { SqlColumn, SqlTable } from "./schema.js"
+
+export type Query = (sql: string, params: readonly unknown[]) => Promise<Row[]>
+
+/** A table as the database catalog describes it, whether or not it can be read. */
+export interface CatalogTable {
+  readonly name: string
+  /** `true`, or why the account cannot read every row. */
+  readonly readable: true | string
+  readonly columns: readonly CatalogColumn[]
+  readonly primaryKey: readonly string[]
+  readonly uniqueKeys: readonly (readonly string[])[]
+  readonly foreignKeys: readonly ForeignKey[]
+  /** Why rows may be missing or inconsistent even though the table is readable. */
+  readonly incomplete?: string
+}
+
+/** A column with its Seam mapping, or the database type Seam cannot read yet. */
+export type CatalogColumn =
+  | { readonly name: string; readonly dbType: string; readonly column: SqlColumn }
+  | { readonly name: string; readonly dbType: string; readonly unsupported: string }
+
+export interface ForeignKey {
+  readonly columns: readonly string[]
+  /** A table in the same namespace, or `schema.table` outside it. */
+  readonly table: string
+  readonly references: readonly string[]
+}
+
+export interface CaptureOptions {
+  /** Tables to read; the others are reported as excluded. Default: every table. */
+  readonly select?: (table: string) => boolean
+  /** A table with more rows is reported as partial, without rows. */
+  readonly maxRows: number
+}
+
+/**
+ * `complete`: every row and every column was read.
+ * `partial`: some rows or columns could not be read; what was read is kept.
+ * `unreadable`: nothing could be read.
+ * `excluded`: not selected.
+ */
+export type CaptureStatus = "complete" | "partial" | "unreadable" | "excluded"
+
+export interface CapturedField {
+  readonly name: string
+  /** The Seam type, or null when the database type is not supported (not captured). */
+  readonly type: FieldType | null
+  readonly dbType: string
+  readonly nullable: boolean | null
+  readonly generated: boolean | null
+}
+
+export interface CapturedTable {
+  readonly name: string
+  readonly status: CaptureStatus
+  readonly reasons: readonly string[]
+  readonly fields: readonly CapturedField[]
+  readonly primaryKey: readonly string[]
+  readonly uniqueKeys: readonly (readonly string[])[]
+  readonly foreignKeys: readonly ForeignKey[]
+  /** Present unless the table is unreadable, excluded or over the row limit. */
+  readonly rows?: readonly StoreRecord[]
+}
+
+export interface SqlCapture {
+  readonly system: string
+  readonly endpoint: string
+  readonly names: readonly string[]
+  readonly consistency: "transaction"
+  readonly startedAt: Instant
+  readonly endedAt: Instant
+  readonly tables: readonly CapturedTable[]
+}
+
+export async function captureSql(dialect: Dialect, options: CaptureOptions): Promise<SqlCapture> {
+  if (!dialect.readOnly || !dialect.catalog) {
+    throw new Error(`[@withseam/sql] the ${dialect.name} dialect does not support capture yet`)
+  }
+  if (!Number.isSafeInteger(options.maxRows) || options.maxRows < 0) {
+    throw new Error("[@withseam/sql] maxRows must be a non-negative integer")
+  }
+  const target = await dialect.target()
+  if (target.kind !== "external") throw new Error("[@withseam/sql] capture needs an external target")
+  const startedAt = Instant.fromDate(new Date())
+  const tables = await dialect.readOnly(async (query): Promise<CapturedTable[]> => {
+    const described = [...(await dialect.catalog!(query))].sort((a, b) =>
+      a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+    )
+    const captured: CapturedTable[] = []
+    for (const table of described) captured.push(await captureTable(dialect, query, table, options))
+    return captured
+  })
+  return Object.freeze<SqlCapture>({
+    system: target.system,
+    endpoint: target.endpoint,
+    names: target.names,
+    consistency: "transaction",
+    startedAt,
+    endedAt: Instant.fromDate(new Date()),
+    tables,
+  })
+}
+
+async function captureTable(
+  dialect: Dialect,
+  query: Query,
+  table: CatalogTable,
+  options: CaptureOptions,
+): Promise<CapturedTable> {
+  const fields = table.columns.map(
+    (c): CapturedField =>
+      "column" in c
+        ? {
+            name: c.name,
+            type: c.column.type,
+            dbType: c.dbType,
+            nullable: c.column.nullable,
+            generated: c.column.generated,
+          }
+        : { name: c.name, type: null, dbType: c.dbType, nullable: null, generated: null },
+  )
+  const base = {
+    name: table.name,
+    fields,
+    primaryKey: table.primaryKey,
+    uniqueKeys: table.uniqueKeys,
+    foreignKeys: table.foreignKeys,
+  }
+  if (options.select && !options.select(table.name)) {
+    return { ...base, status: "excluded", reasons: [] }
+  }
+  if (table.readable !== true) return { ...base, status: "unreadable", reasons: [table.readable] }
+
+  const columns = table.columns.flatMap((c) => ("column" in c ? [c.column] : []))
+  const reasons: string[] = []
+  const unsupported = table.columns.filter((c) => !("column" in c))
+  if (unsupported.length) {
+    reasons.push(
+      `columns of unsupported types are not captured: ${unsupported.map((c) => `${c.name} (${c.dbType})`).join(", ")}`,
+    )
+  }
+  if (table.incomplete) reasons.push(table.incomplete)
+
+  let rows: Row[]
+  try {
+    const sqlTable: SqlTable = { name: table.name, columns, primaryKey: table.primaryKey }
+    const select = dialect.select?.(sqlTable) ?? `SELECT * FROM ${dialect.quote(table.name)}`
+    rows = await query(`${select} LIMIT ${options.maxRows + 1}`, [])
+  } catch (error) {
+    return { ...base, status: "unreadable", reasons: [message(error)] }
+  }
+  if (rows.length > options.maxRows) {
+    reasons.unshift(`more than ${options.maxRows} rows (the row limit); no rows are kept`)
+    return { ...base, status: "partial", reasons }
+  }
+  let records: StoreRecord[]
+  try {
+    records = rows.map((row) =>
+      Object.freeze(
+        Object.fromEntries(
+          columns.map((c) => {
+            if (!Object.hasOwn(row, c.name)) {
+              throw new Error(`the result has no column "${c.name}"`)
+            }
+            return [c.name, dialect.fromDriver(row[c.name], c)]
+          }),
+        ),
+      ),
+    )
+  } catch (error) {
+    return { ...base, status: "unreadable", reasons: [message(error)] }
+  }
+  return { ...base, status: reasons.length ? "partial" : "complete", reasons, rows: records }
+}
+
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
+
+/** A catalog column: the Seam mapping, or the reason the type is not supported. */
+export function catalogColumn(name: string, dbType: string, map: () => SqlColumn): CatalogColumn {
+  try {
+    return { name, dbType, column: map() }
+  } catch (error) {
+    return { name, dbType, unsupported: message(error) }
+  }
+}

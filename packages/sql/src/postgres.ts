@@ -7,6 +7,7 @@
 import pg from "pg"
 import { Instant, type SeamValue } from "@withseam/core"
 import { assertIdentifier, networkUrl, type Dialect, type Row } from "./dialect.js"
+import { catalogColumn, type CatalogTable } from "./capture.js"
 import { fractionalPrecision, type SqlColumn, type SqlTable } from "./schema.js"
 import { fromDriverValue, toDriverValue } from "./values.js"
 
@@ -58,6 +59,32 @@ function columnType(udt: string): SqlColumn["type"] {
       return "localDate"
     default:
       throw new Error(`[@withseam/sql] PostgreSQL type "${udt}" is not supported yet`)
+  }
+}
+
+interface PgColumnFacts {
+  readonly name: string
+  readonly udt: string
+  /** pg_type.typtype: 'e' for an enum. */
+  readonly kind: string | null
+  readonly nullable: boolean
+  readonly generated: boolean
+  /** Fractional-second digits of a time column. */
+  readonly precision: number | null
+}
+
+function pgColumn(c: PgColumnFacts): SqlColumn {
+  // An enum's values are strings.
+  const type = c.kind === "e" ? "string" : columnType(c.udt)
+  return {
+    name: c.name,
+    type,
+    nullable: c.nullable,
+    generated: c.generated,
+    approximate: c.udt === "float4",
+    ...(type === "instant" || type === "localDateTime"
+      ? { precision: fractionalPrecision(c.precision ?? 6, "round") }
+      : {}),
   }
 }
 
@@ -163,20 +190,107 @@ export function postgresDialect(options: PostgresOptions): Dialect {
         return {
           name,
           primaryKey: keys.filter((k) => k.t === name).map((k) => String(k.c)),
-          columns: own.map((c): SqlColumn => {
-            // An enum's values are strings.
-            const type = c.kind === "e" ? "string" : columnType(String(c.udt))
-            return {
+          columns: own.map((c) =>
+            pgColumn({
               name: String(c.c),
-              type,
+              udt: String(c.udt),
+              kind: c.kind as string | null,
               nullable: c.n === "YES",
               generated: c.ident === "YES" || c.gen === "ALWAYS" || c.d !== null,
-              approximate: String(c.udt) === "float4",
-              ...(type === "instant" || type === "localDateTime"
-                ? { precision: fractionalPrecision(Number(c.p ?? 6), "round") }
-                : {}),
-            }
-          }),
+              precision: c.p === null ? null : Number(c.p),
+            }),
+          ),
+        }
+      })
+    },
+    async readOnly(read) {
+      const client = await pool.connect()
+      try {
+        await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        return await read(async (sql, params) => (await client.query(sql, params as unknown[])).rows)
+      } finally {
+        await client.query("ROLLBACK").catch(() => undefined)
+        client.release()
+      }
+    },
+    async catalog(query) {
+      // pg_catalog lists tables whatever the account may read; information_schema would hide them.
+      const tables = (await query(
+        `SELECT c.oid::int8::text AS oid, c.relname AS name,
+                has_table_privilege(c.oid, 'SELECT') AS readable,
+                c.relrowsecurity AND NOT (r.rolsuper OR r.rolbypassrls
+                  OR (c.relowner = r.oid AND NOT c.relforcerowsecurity)) AS filtered
+           FROM pg_class c, pg_roles r
+          WHERE c.relnamespace = current_schema()::regnamespace AND c.relkind IN ('r', 'p')
+            AND NOT c.relispartition AND r.rolname = current_user`,
+        [],
+      )) as { oid: string; name: string; readable: boolean; filtered: boolean }[]
+      if (tables.length === 0) return []
+      const oids = tables.map((t) => t.oid)
+      const columns = await query(
+        `SELECT a.attrelid::int8::text AS oid, a.attname AS name, t.typname AS udt, t.typtype AS kind,
+                NOT a.attnotnull AS nullable,
+                a.atthasdef OR a.attidentity <> '' OR a.attgenerated <> '' AS generated,
+                a.atttypmod AS mod, format_type(a.atttypid, a.atttypmod) AS db
+           FROM pg_attribute a JOIN pg_type t ON t.oid = a.atttypid
+          WHERE a.attrelid = ANY($1::int8[]::oid[]) AND a.attnum > 0 AND NOT a.attisdropped
+          ORDER BY a.attrelid, a.attnum`,
+        [oids],
+      )
+      const constraints = (await query(
+        `SELECT con.conrelid::int8::text AS oid, con.contype AS kind,
+                ARRAY(SELECT a.attname FROM unnest(con.conkey) WITH ORDINALITY k(n, i)
+                        JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.n
+                       ORDER BY k.i)::text[] AS cols,
+                ARRAY(SELECT a.attname FROM unnest(con.confkey) WITH ORDINALITY k(n, i)
+                        JOIN pg_attribute a ON a.attrelid = con.confrelid AND a.attnum = k.n
+                       ORDER BY k.i)::text[] AS refs,
+                rc.relname AS ref, rn.nspname AS refschema, rn.oid = current_schema()::regnamespace AS local
+           FROM pg_constraint con
+           LEFT JOIN pg_class rc ON rc.oid = con.confrelid
+           LEFT JOIN pg_namespace rn ON rn.oid = rc.relnamespace
+          WHERE con.conrelid = ANY($1::int8[]::oid[]) AND con.contype IN ('p', 'u', 'f')
+          ORDER BY con.conname`,
+        [oids],
+      )) as {
+        oid: string
+        kind: "p" | "u" | "f"
+        cols: string[]
+        refs: string[]
+        ref: string | null
+        refschema: string | null
+        local: boolean | null
+      }[]
+      return tables.map((t): CatalogTable => {
+        const own = constraints.filter((c) => c.oid === t.oid)
+        return {
+          name: t.name,
+          readable: t.readable ? true : `the account has no SELECT privilege on "${t.name}"`,
+          ...(t.filtered ? { incomplete: "row-level security may hide rows from this account" } : {}),
+          columns: columns
+            .filter((c) => c.oid === t.oid)
+            .map((c) => {
+              const mod = Number(c.mod)
+              return catalogColumn(String(c.name), String(c.db), () =>
+                pgColumn({
+                  name: String(c.name),
+                  udt: String(c.udt),
+                  kind: c.kind as string,
+                  nullable: c.nullable === true,
+                  generated: c.generated === true,
+                  precision: mod >= 0 ? mod : null,
+                }),
+              )
+            }),
+          primaryKey: own.find((c) => c.kind === "p")?.cols ?? [],
+          uniqueKeys: own.filter((c) => c.kind === "u").map((c) => c.cols),
+          foreignKeys: own
+            .filter((c) => c.kind === "f")
+            .map((c) => ({
+              columns: c.cols,
+              table: c.local ? c.ref! : `${c.refschema}.${c.ref}`,
+              references: c.refs,
+            })),
         }
       })
     },
