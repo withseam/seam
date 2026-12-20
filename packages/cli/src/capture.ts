@@ -92,7 +92,11 @@ async function captureStore(
     !(settings.exclude ?? []).some((p) => matches(p, [store, table]))
   let read: SqlCapture
   try {
-    read = await adapter.capture({ maxRows: settings.maxRows ?? MAX_ROWS, select: selected })
+    read = await adapter.capture({
+      maxRows: settings.maxRows ?? MAX_ROWS,
+      maxBytes: settings.maxBytes ?? MAX_BYTES,
+      select: selected,
+    })
   } catch (error) {
     return { status: "failed", reason: error instanceof Error ? error.message : String(error) }
   }
@@ -113,14 +117,17 @@ async function captureStore(
     ]),
   )
   // A column that refers to a redacted column holds the same value, so it is redacted too.
+  // Outside the captured namespace only the referenced column's name is known.
   for (let changed = true; changed; ) {
     changed = false
     for (const table of read.tables) {
       const own = redactions.get(table.name)!
       for (const fk of table.foreignKeys) {
-        const target = redactions.get(fk.table)
+        const target = fk.schema === null ? redactions.get(fk.table) : undefined
         fk.columns.forEach((column, i) => {
-          if (target?.has(fk.references[i]!) && !own.has(column)) {
+          const reference = fk.references[i]!
+          const secret = fk.schema === null ? target?.has(reference) : secretName(reference)
+          if (secret && !own.has(column)) {
             own.add(column)
             changed = true
           }
@@ -155,7 +162,8 @@ async function captureStore(
         Object.fromEntries(
           Object.entries(record).map(([field, value]) => {
             const encoded = encode(value)
-            return [field, redacted.includes(field) ? hmac(encoded) : encoded]
+            // NULL stays NULL: it reveals nothing, and two NULLs are not the same value.
+            return [field, redacted.includes(field) && encoded !== null ? hmac(encoded) : encoded]
           }),
         ),
     )

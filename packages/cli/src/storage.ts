@@ -4,7 +4,7 @@
  */
 
 import { createHmac, randomBytes } from "node:crypto"
-import { lstat, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
+import { link, lstat, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { existsSync } from "node:fs"
 import { join } from "node:path"
 import type { CaptureFile } from "./model.js"
@@ -75,22 +75,32 @@ export class Storage {
   async write(file: CaptureFile, force: boolean): Promise<string> {
     await this.prepare()
     const path = this.path(file.name)
-    if (!force && existsSync(path)) {
+    await this.replace(path, `${JSON.stringify(file)}\n`, force, () => {
       throw new Error(`[seam] capture "${file.name}" already exists; use --force to replace it`)
-    }
-    await this.replace(path, `${JSON.stringify(file)}\n`)
+    })
     return path
   }
 
-  /** Writes a new private file and renames it over `path`, which replaces a link instead of following it. */
-  private async replace(path: string, text: string): Promise<void> {
+  /**
+   * Writes a new private file and moves it into place, which replaces a link
+   * instead of following it. Without `overwrite`, an existing file is never
+   * replaced, even by a concurrent writer.
+   */
+  private async replace(path: string, text: string, overwrite = true, exists?: () => never): Promise<void> {
     const temporary = `${path}.${randomBytes(6).toString("hex")}.tmp`
     await writeFile(temporary, text, { flag: "wx", mode: 0o600 })
     try {
-      await rename(temporary, path)
-    } catch (error) {
+      if (overwrite) await rename(temporary, path)
+      else {
+        try {
+          await link(temporary, path)
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "EEXIST" && exists) exists()
+          throw error
+        }
+      }
+    } finally {
       await rm(temporary, { force: true })
-      throw error
     }
   }
 

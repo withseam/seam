@@ -92,9 +92,18 @@ MySQL needs `SELECT` on the whole database (`GRANT SELECT ON db.*`), granted
 to the user directly, so the CLI can show that it saw every table. A global
 grant counts only when `partial_revokes` is off. Without such a grant, the
 capture of that store fails. PostgreSQL lists tables from the catalog, so a
-table without `SELECT` is reported as `unreadable`. A search path whose first
-schema does not exist is refused. Each table is read with only its own rows:
-inheriting tables are read separately, and partitions through their parent.
+table without `SELECT` is reported as `unreadable`. The first schema on the
+search path must exist; only a missing `"$user"` schema is skipped. Each table
+is read with only its own rows: inheriting tables are read separately, and
+partitions through their topmost ancestor in the schema. Before its snapshot,
+a PostgreSQL capture locks the readable tables in `ACCESS SHARE` mode, so DDL
+that rewrites a table cannot make it read as empty; if tables appear or
+disappear meanwhile, the capture fails and can be run again.
+
+Unique keys include unique indexes that no constraint owns; an index on
+expressions or with a predicate is recorded by its definition. A JSON object
+that repeats a member name, which a PostgreSQL `json` column can hold, makes
+its table unreadable rather than losing one of the members.
 
 Error messages from the database or from value mapping can quote stored
 values, so a capture keeps only the error code and the column name.
@@ -124,7 +133,8 @@ The diff is **uncertain** when anything could not be compared completely:
 An uncertain result is reported as such and never as "no change". `seam diff`
 exits with 2 when the result is uncertain. A related row whose state cannot be
 established, for example because the database matches references
-case-insensitively, is shown as `unknown`.
+case-insensitively, is shown as `unknown`, and so is every row in a table outside the captured
+namespace.
 
 Pass `--json` for the `seam-diff/1` format, which an agent can read to draft
 a manifest. A person decides what the manifest expects.
@@ -142,7 +152,9 @@ Columns whose names contain password, passwd, passphrase, pwd, secret, token,
 salt, credential, apikey, privatekey, accesskey or signingkey (ignoring case
 and separators), or the word pass, are always stored as a keyed digest, as are
 the columns in `redact` and the columns whose foreign keys refer to any of
-them. The digest key is `.seam/key`, created per checkout with mode 0600; the
+them; a reference to a table in another schema is redacted when the
+referenced column's name looks like a secret. NULL stays NULL. The digest key
+is `.seam/key`, created per checkout with mode 0600; the
 CLI refuses a key that others can read. Equal values have equal digests, so
 changes are still detected. Captures taken with different keys are not
 compared.
@@ -153,6 +165,7 @@ JSON document is stored as it is. Captures can also hold personal data. Redact
 or digest such columns, and do not pass capture files to tools you would not
 give the database to.
 
-`maxRows` bounds how many rows of a table are read; `maxBytes` bounds what is
-kept. A table under the row limit is held in memory while it is encoded, so
-exclude tables of large binary values or lower `maxRows` for them.
+Both limits are checked in the database before a table's rows are transferred:
+`maxBytes` against the text form of each row (PostgreSQL) or the byte length
+of each value (MySQL), and again against the encoded rows that would be kept.
+A table over either limit is `partial` and keeps no rows.

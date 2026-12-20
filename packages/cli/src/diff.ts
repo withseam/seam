@@ -292,7 +292,10 @@ export function withRelated(result: Diff, from: CaptureFile, to: CaptureFile): D
           const values = fk.columns.map((c) => own(row, c) ?? null)
           if (values.some((v) => v === null)) return []
           const key: Row = Object.fromEntries(fk.references.map((r, i) => [r, values[i]!]))
-          const unknown: Related = { via: fk.columns, table: fk.table, key, state: "unknown" }
+          const table = fk.schema === null ? fk.table : `${fk.schema}.${fk.table}`
+          const unknown: Related = { via: fk.columns, table, key, state: "unknown" }
+          // A table outside the captured namespace was not captured, whatever a local table is called.
+          if (fk.schema !== null) return [unknown]
           const target = capture.tables.find((t) => t.name === fk.table)
           const diffed = compared.get(fk.table)
           const redactedAlike = fk.columns.every(

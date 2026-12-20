@@ -77,7 +77,7 @@ export function diffText(d: Diff): string {
   }
   lines.push(
     d.certain
-      ? "Every table was read completely in both captures."
+      ? "Every table that was not excluded was read and compared completely."
       : "UNCERTAIN: some stores or tables were not read completely; changes there may be missing.",
   )
   return lines.join("\n")

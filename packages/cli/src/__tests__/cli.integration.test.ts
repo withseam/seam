@@ -74,6 +74,7 @@ for (const engine of engines) {
       await sql(
         `INSERT INTO customers (name, email, password_hash) VALUES ('Aiko', 'aiko@example.test', '${CANARY}')`,
       )
+      await sql(`INSERT INTO customers (name) VALUES ('Nobody')`)
       await sql(`INSERT INTO api_clients VALUES (1, '${CANARY}-api', '${CANARY}-pwd', '${CANARY}-ref')`)
       await sql(`INSERT INTO client_events VALUES (1, '${CANARY}-ref')`)
       await sql(
@@ -153,6 +154,26 @@ for (const engine of engines) {
       }
       expect(await readFile(join(cwd, ".seam", ".gitignore"), "utf8")).toMatch(/^\*$/m)
       expect((await stat(join(cwd, ".seam", "key"))).mode & 0o077).toBe(0)
+    })
+
+    test("a redacted NULL stays NULL, so it neither leaks nor matches another NULL", async () => {
+      expect(await seam("capture", "nulls", "--config", fixture("basic"))).toBe(0)
+      const file = JSON.parse(await readFile(join(cwd, ".seam", "captures", "nulls.json"), "utf8"))
+      const customers = file.stores.db.tables.find((t: { name: string }) => t.name === "customers")
+      expect(customers.rows.find((r: { id: number }) => r.id === 2)).toEqual({
+        id: 2,
+        name: "Nobody",
+        email: null,
+        password_hash: null,
+      })
+    })
+
+    test("two captures racing for one name cannot both write it", async () => {
+      const results = await Promise.all([
+        seam("capture", "raced", "--config", fixture("basic")),
+        seam("capture", "raced", "--config", fixture("basic")),
+      ])
+      expect(results.sort()).toEqual([0, 1])
     })
 
     test("the directory stays ignored and private whatever was there before", async () => {

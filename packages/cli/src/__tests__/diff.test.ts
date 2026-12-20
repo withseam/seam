@@ -133,7 +133,7 @@ describe("seam diff", () => {
   test("related rows carry their own state, and 'unknown' when they cannot be found or compared", () => {
     const parent = (rows: Row[] | undefined) => table("parent", rows)
     const child = (rows: Row[]) =>
-      table("child", rows, { foreignKeys: [{ columns: ["parent_id"], table: "parent", references: ["id"] }] })
+      table("child", rows, { foreignKeys: [{ columns: ["parent_id"], schema: null, table: "parent", references: ["id"] }] })
     const d = run(
       { db: store(parent([{ id: 1, v: "a" }, { id: 2, v: "b" }]), child([])) },
       {
@@ -167,7 +167,7 @@ describe("seam diff", () => {
     for (const changed of [
       { primaryKey: [] },
       { uniqueKeys: [["v"]] },
-      { foreignKeys: [{ columns: ["v"], table: "u", references: ["id"] }] },
+      { foreignKeys: [{ columns: ["v"], schema: null, table: "u", references: ["id"] }] },
       { fields: [field("id"), { ...field("v"), nullable: false }] },
     ]) {
       const d = run({ db: store(table("t", rows)) }, { db: store(table("t", rows, changed)) })
@@ -213,19 +213,31 @@ describe("seam diff", () => {
       {
         db: store(
           table("parent", [{ id: "UPPER" }]),
-          table("child", [], { foreignKeys: [{ columns: ["parent_id"], table: "parent", references: ["id"] }] }),
+          table("child", [], { foreignKeys: [{ columns: ["parent_id"], schema: null, table: "parent", references: ["id"] }] }),
         ),
       },
       {
         db: store(
           table("parent", [{ id: "UPPER" }]),
           table("child", [{ id: 1, parent_id: "upper" }], {
-            foreignKeys: [{ columns: ["parent_id"], table: "parent", references: ["id"] }],
+            foreignKeys: [{ columns: ["parent_id"], schema: null, table: "parent", references: ["id"] }],
           }),
         ),
       },
     )
     const child = d.stores[0]!.tables.find((t) => t.name === "child")!
     expect(child.inserted[0]!.related).toMatchObject([{ table: "parent", state: "unknown" }])
+  })
+
+  test("a reference to another schema is never resolved against a local table of the same name", () => {
+    const external = [{ columns: ["parent_id"], schema: "other", table: "parent", references: ["id"] }]
+    const d = run(
+      { db: store(table("parent", [{ id: 1 }]), table("child", [], { foreignKeys: external })) },
+      { db: store(table("parent", [{ id: 1 }]), table("child", [{ id: 1, parent_id: 1 }], { foreignKeys: external })) },
+    )
+    const child = d.stores[0]!.tables.find((t) => t.name === "child")!
+    expect(child.inserted[0]!.related).toEqual([
+      { via: ["parent_id"], table: "other.parent", key: { id: 1 }, state: "unknown" },
+    ])
   })
 })
