@@ -9,6 +9,8 @@ export interface CaptureFile {
   readonly format: "seam-capture/1"
   readonly name: string
   readonly createdAt: string
+  /** Names the redaction key; digests made with different keys are not comparable. */
+  readonly keyId: string
   readonly stores: { readonly [store: string]: StoreCapture }
 }
 
@@ -18,6 +20,8 @@ export type StoreCapture =
       readonly system: string
       readonly endpoint: string
       readonly names: readonly string[]
+      /** The database or schema whose tables were read. */
+      readonly namespace: string
       readonly consistency: "transaction"
       readonly startedAt: string
       readonly endedAt: string
@@ -41,5 +45,9 @@ export interface TableCapture {
   readonly redacted: readonly string[]
   /** Rows hold only the key fields and `$row`, a digest of the whole row. */
   readonly digest: boolean
+  /**
+   * Every row of the table, possibly without some columns (see `status`).
+   * Absent when the set of rows itself is not known.
+   */
   readonly rows?: readonly Row[]
 }

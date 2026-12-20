@@ -29,6 +29,7 @@ const store = (...tables: TableCapture[]): StoreCapture => ({
   system: "postgres",
   endpoint: "localhost:5432",
   names: ["app_test"],
+  namespace: "public",
   consistency: "transaction",
   startedAt: "2026-12-20T00:00:00Z",
   endedAt: "2026-12-20T00:00:01Z",
@@ -39,6 +40,7 @@ const file = (name: string, stores: Record<string, StoreCapture>): CaptureFile =
   format: "seam-capture/1",
   name,
   createdAt: "2026-12-20T00:00:00Z",
+  keyId: "0123456789abcdef",
   stores,
 })
 
@@ -128,7 +130,7 @@ describe("seam diff", () => {
     expect(run({ db: store(table("t", undefined)) }, { db: store() }).certain).toBe(false)
   })
 
-  test("related rows carry their own state, and 'unknown' when their table was not read", () => {
+  test("related rows carry their own state, and 'unknown' when they cannot be found or compared", () => {
     const parent = (rows: Row[] | undefined) => table("parent", rows)
     const child = (rows: Row[]) =>
       table("child", rows, { foreignKeys: [{ columns: ["parent_id"], table: "parent", references: ["id"] }] })
@@ -142,7 +144,7 @@ describe("seam diff", () => {
       },
     )
     const inserted = d.stores[0]!.tables.find((t) => t.name === "child")!.inserted
-    expect(inserted.map((r) => r.related.map((x) => x.state))).toEqual([["unchanged"], ["missing"], []])
+    expect(inserted.map((r) => r.related.map((x) => x.state))).toEqual([["unchanged"], ["unknown"], []])
 
     const unread = run(
       { db: store(parent(undefined), child([])) },
@@ -151,5 +153,79 @@ describe("seam diff", () => {
     expect(unread.stores[0]!.tables.find((t) => t.name === "child")!.inserted[0]!.related).toMatchObject([
       { table: "parent", state: "unknown" },
     ])
+  })
+
+  test("a table excluded on one side only is uncertain", () => {
+    const excluded = table("t", undefined, { status: "excluded", reasons: [] })
+    expect(run({ db: store(table("t", undefined, { status: "unreadable" })) }, { db: store(excluded) }).certain).toBe(false)
+    expect(run({ db: store(excluded) }, { db: store(table("t", [{ id: 1 }])) }).certain).toBe(false)
+    expect(run({ db: store(excluded) }, { db: store(excluded) }).certain).toBe(true)
+  })
+
+  test("any change to the recorded schema is uncertain: keys, unique keys and nullability", () => {
+    const rows = [{ id: 1, v: "x" }]
+    for (const changed of [
+      { primaryKey: [] },
+      { uniqueKeys: [["v"]] },
+      { foreignKeys: [{ columns: ["v"], table: "u", references: ["id"] }] },
+      { fields: [field("id"), { ...field("v"), nullable: false }] },
+    ]) {
+      const d = run({ db: store(table("t", rows)) }, { db: store(table("t", rows, changed)) })
+      expect(only(d).certain).toBe(false)
+    }
+  })
+
+  test("captures of different targets or with different redaction keys are not compared", () => {
+    const rows = [{ id: 1 }]
+    const elsewhere = { ...store(table("t", rows)), namespace: "other" } as StoreCapture
+    const d = run({ db: store(table("t", rows)) }, { db: elsewhere })
+    expect(d.certain).toBe(false)
+    expect(d.stores[0]!.tables).toEqual([])
+    const from = file("a", { db: store(table("t", rows)) })
+    const to = { ...file("b", { db: store(table("t", rows)) }), keyId: "fedcba9876543210" }
+    expect(diff(from, to)).toMatchObject({ certain: false, stores: [{ tables: [] }] })
+  })
+
+  test("missing or repeated primary key values are uncertain and matched by value", () => {
+    const d = run(
+      { db: store(table("t", [{ id: 1, v: "x" }, { id: 1, v: "y" }])) },
+      { db: store(table("t", [{ id: 1, v: "x" }, { id: 1, v: "z" }])) },
+    )
+    expect(only(d)).toMatchObject({ certain: false, inserted: [{ row: { v: "z" } }], deleted: [{ row: { v: "y" } }] })
+  })
+
+  test("a column named __proto__ is compared like any other", () => {
+    const row = (v: string) => JSON.parse(`{"id": 1, "__proto__": "${v}"}`) as Row
+    const fields = [field("id"), field("__proto__")]
+    const d = run({ db: store(table("t", [row("a")], { fields })) }, { db: store(table("t", [row("b")], { fields })) })
+    expect(only(d).updated[0]!.changed).toEqual([{ field: "__proto__", before: "a", after: "b" }])
+  })
+
+  test("a partial table that kept its rows reports row changes but stays uncertain", () => {
+    const partial = (rows: Row[]) =>
+      table("t", rows, { status: "partial", reasons: ["columns of unsupported types are not captured: p (point)"] })
+    const d = run({ db: store(partial([{ id: 1 }])) }, { db: store(partial([{ id: 1 }, { id: 2 }])) })
+    expect(only(d)).toMatchObject({ certain: false, inserted: [{ key: { id: 2 } }] })
+  })
+
+  test("a reference that matches only case-insensitively is unknown, never missing", () => {
+    const d = run(
+      {
+        db: store(
+          table("parent", [{ id: "UPPER" }]),
+          table("child", [], { foreignKeys: [{ columns: ["parent_id"], table: "parent", references: ["id"] }] }),
+        ),
+      },
+      {
+        db: store(
+          table("parent", [{ id: "UPPER" }]),
+          table("child", [{ id: 1, parent_id: "upper" }], {
+            foreignKeys: [{ columns: ["parent_id"], table: "parent", references: ["id"] }],
+          }),
+        ),
+      },
+    )
+    const child = d.stores[0]!.tables.find((t) => t.name === "child")!
+    expect(child.inserted[0]!.related).toMatchObject([{ table: "parent", state: "unknown" }])
   })
 })

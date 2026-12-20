@@ -3,7 +3,7 @@
  * databases: two one-shot captures around an application step, then a diff.
  */
 
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises"
+import { chmod, lstat, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises"
 import { existsSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -66,12 +66,16 @@ for (const engine of engines) {
         `CREATE TABLE email_queue (id ${engine.id}, to_address VARCHAR(100) NOT NULL)`,
         `CREATE TABLE postal_codes (code VARCHAR(8) PRIMARY KEY, area VARCHAR(50) NOT NULL)`,
         `CREATE TABLE audit_log (message VARCHAR(100))`,
+        `CREATE TABLE api_clients (id INTEGER PRIMARY KEY, APISecret VARCHAR(100), pwd VARCHAR(100), session_token VARCHAR(100) UNIQUE)`,
+        `CREATE TABLE client_events (id INTEGER PRIMARY KEY, client_ref VARCHAR(100), FOREIGN KEY (client_ref) REFERENCES api_clients (session_token))`,
       ]) {
         await sql(ddl)
       }
       await sql(
         `INSERT INTO customers (name, email, password_hash) VALUES ('Aiko', 'aiko@example.test', '${CANARY}')`,
       )
+      await sql(`INSERT INTO api_clients VALUES (1, '${CANARY}-api', '${CANARY}-pwd', '${CANARY}-ref')`)
+      await sql(`INSERT INTO client_events VALUES (1, '${CANARY}-ref')`)
       await sql(
         `INSERT INTO postal_codes VALUES ('100-0001', 'Chiyoda'), ('530-0001', 'Kita'), ('060-0001', 'Chuo')`,
       )
@@ -149,6 +153,23 @@ for (const engine of engines) {
       }
       expect(await readFile(join(cwd, ".seam", ".gitignore"), "utf8")).toMatch(/^\*$/m)
       expect((await stat(join(cwd, ".seam", "key"))).mode & 0o077).toBe(0)
+    })
+
+    test("the directory stays ignored and private whatever was there before", async () => {
+      await mkdir(join(cwd, ".seam", "captures"), { recursive: true })
+      await writeFile(join(cwd, ".seam", ".gitignore"), "!*\n")
+      const outside = join(cwd, "outside.json")
+      await writeFile(outside, "untouched")
+      await symlink(outside, join(cwd, ".seam", "captures", "linked.json"))
+      expect(await seam("capture", "linked", "--config", fixture("basic"), "--force")).toBe(0)
+      expect(await readFile(join(cwd, ".seam", ".gitignore"), "utf8")).toMatch(/^\*$/m)
+      expect(await readFile(outside, "utf8")).toBe("untouched")
+      const written = await lstat(join(cwd, ".seam", "captures", "linked.json"))
+      expect(written.isFile() && (written.mode & 0o077) === 0).toBe(true)
+
+      await chmod(join(cwd, ".seam", "key"), 0o644)
+      expect(await seam("capture", "shared-key", "--config", fixture("basic"))).toBe(1)
+      expect(err.at(-1)).toMatch(/chmod 600/)
     })
 
     test("a redaction pattern that matches nothing stops the capture instead of keeping the values", async () => {

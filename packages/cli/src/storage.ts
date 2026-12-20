@@ -3,13 +3,14 @@
  * itself in git, holds the redaction key, and nothing in it is uploaded.
  */
 
-import { randomBytes } from "node:crypto"
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { createHmac, randomBytes } from "node:crypto"
+import { lstat, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { existsSync } from "node:fs"
 import { join } from "node:path"
 import type { CaptureFile } from "./model.js"
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/
+const IGNORE = "# Seam captures and keys stay local.\n*\n"
 
 export function checkName(name: string | undefined): string {
   if (!name || !NAME.test(name) || name.endsWith(".json")) {
@@ -18,6 +19,15 @@ export function checkName(name: string | undefined): string {
     )
   }
   return name
+}
+
+/** A non-secret name for a key, so captures digested with different keys are never compared. */
+export const keyId = (key: Buffer): string =>
+  createHmac("sha256", key).update("seam key id").digest("hex").slice(0, 16)
+
+async function plainDirectory(path: string): Promise<void> {
+  await mkdir(path, { recursive: true, mode: 0o700 })
+  if (!(await lstat(path)).isDirectory()) throw new Error(`[seam] ${path} must be a directory, not a link`)
 }
 
 export class Storage {
@@ -29,11 +39,11 @@ export class Storage {
     this.captures = join(this.root, "captures")
   }
 
-  /** Creates the directory, ignored by git, with a private redaction key. */
+  /** Creates the directory and makes git ignore all of it, whatever was there before. */
   async prepare(): Promise<void> {
-    await mkdir(this.captures, { recursive: true })
-    const ignore = join(this.root, ".gitignore")
-    if (!existsSync(ignore)) await writeFile(ignore, "# Seam captures and keys stay local.\n*\n")
+    await plainDirectory(this.root)
+    await plainDirectory(this.captures)
+    await this.replace(join(this.root, ".gitignore"), IGNORE)
   }
 
   /** The key for redaction digests. Captures compared together must share it. */
@@ -44,6 +54,10 @@ export class Storage {
       await writeFile(file, randomBytes(32).toString("hex"), { flag: "wx", mode: 0o600 })
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
+    }
+    const info = await lstat(file)
+    if (!info.isFile() || (info.mode & 0o077) !== 0) {
+      throw new Error(`[seam] ${file} must be a regular file that only its owner can read (chmod 600)`)
     }
     const text = (await readFile(file, "utf8")).trim()
     if (!/^[0-9a-f]{64}$/.test(text)) throw new Error(`[seam] ${file} is not a Seam key`)
@@ -61,15 +75,23 @@ export class Storage {
   async write(file: CaptureFile, force: boolean): Promise<string> {
     await this.prepare()
     const path = this.path(file.name)
+    if (!force && existsSync(path)) {
+      throw new Error(`[seam] capture "${file.name}" already exists; use --force to replace it`)
+    }
+    await this.replace(path, `${JSON.stringify(file)}\n`)
+    return path
+  }
+
+  /** Writes a new private file and renames it over `path`, which replaces a link instead of following it. */
+  private async replace(path: string, text: string): Promise<void> {
+    const temporary = `${path}.${randomBytes(6).toString("hex")}.tmp`
+    await writeFile(temporary, text, { flag: "wx", mode: 0o600 })
     try {
-      await writeFile(path, `${JSON.stringify(file)}\n`, { flag: force ? "w" : "wx", mode: 0o600 })
+      await rename(temporary, path)
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "EEXIST") {
-        throw new Error(`[seam] capture "${file.name}" already exists; use --force to replace it`)
-      }
+      await rm(temporary, { force: true })
       throw error
     }
-    return path
   }
 
   async read(name: string): Promise<CaptureFile> {

@@ -5,7 +5,7 @@ configure and shows the net changes between any two captures, so you can
 declare the part you care about as a Seam manifest.
 
 ```sh
-npm install -D @withseam/cli@0.2.0
+npm install -D @withseam/cli@0.2.0 @withseam/core@0.2.0 @withseam/sql@0.2.0 'pg@^8.23.1'
 npx seam capture before
 # operate the application
 npx seam capture after

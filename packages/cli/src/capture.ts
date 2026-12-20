@@ -9,6 +9,7 @@ import { createSandbox, createSeam, defineManifest, type StoreAdapter } from "@w
 import type { CaptureOptions, SqlCapture } from "@withseam/sql"
 import { canonical, encode, type Encoded } from "./codec.js"
 import { matches, type CaptureSettings, type LoadedConfig } from "./config.js"
+import { keyId } from "./storage.js"
 import type { CaptureFile, Row, StoreCapture, TableCapture } from "./model.js"
 
 const MAX_ROWS = 100_000
@@ -21,20 +22,18 @@ interface Capturable extends StoreAdapter {
 const capturable = (store: StoreAdapter): store is Capturable =>
   typeof (store as Partial<Capturable>).capture === "function"
 
-/** Column names that hold credentials. Their values are never stored. */
-const SECRET_WORDS = new Set(["password", "passwd", "pass", "secret", "token", "salt", "credential", "credentials"])
+/**
+ * Column names that suggest credentials. Their values are never stored. The
+ * match is deliberately broad: a needless digest costs less than a leak.
+ */
+const SECRET_PARTS = ["password", "passwd", "passphrase", "pwd", "secret", "token", "salt", "credential", "apikey", "privatekey", "accesskey", "signingkey"]
 
-function secretName(column: string): boolean {
-  const words = column
-    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter(Boolean)
-  return words.some(
-    (w, i) =>
-      SECRET_WORDS.has(w) ||
-      w === "apikey" ||
-      (w === "key" && (words[i - 1] === "api" || words[i - 1] === "private")),
+export function secretName(column: string): boolean {
+  const lower = column.toLowerCase()
+  const joined = lower.replace(/[^a-z0-9]/g, "")
+  return (
+    SECRET_PARTS.some((part) => joined.includes(part)) ||
+    lower.split(/[^a-z0-9]+/).includes("pass")
   )
 }
 
@@ -53,10 +52,12 @@ export async function capture(
       throw new Error(`[seam] capture.stores names "${store}", which is not a configured store`)
     }
   }
-  const stores: Record<string, StoreCapture> = {}
+  const entries: [string, StoreCapture][] = []
   for (const storeName of Object.keys(sandbox.stores).sort()) {
-    stores[storeName] = await captureStore(storeName, sandbox.stores[storeName]!, settings, key)
+    entries.push([storeName, await captureStore(storeName, sandbox.stores[storeName]!, settings, key)])
   }
+  // fromEntries defines every name as data, "__proto__" included.
+  const stores: Record<string, StoreCapture> = Object.fromEntries(entries)
   // A misspelled pattern would silently keep values that were meant to be hidden.
   const tables = Object.entries(stores).flatMap(([store, s]) =>
     s.status === "captured" ? s.tables.map((t) => ({ store, t })) : [],
@@ -71,7 +72,7 @@ export async function capture(
       throw new Error(`[seam] capture.digest ${String(pattern)} matches no captured table; nothing was saved`)
     }
   }
-  return { format: "seam-capture/1", name, createdAt: createdAt.toISOString(), stores }
+  return { format: "seam-capture/1", name, createdAt: createdAt.toISOString(), keyId: keyId(key), stores }
 }
 
 async function captureStore(
@@ -98,14 +99,37 @@ async function captureStore(
   const hmac = (value: Encoded) => ({
     $hmac: createHmac("sha256", key).update(canonical(value)).digest("hex"),
   })
+  const redactions = new Map(
+    read.tables.map((table) => [
+      table.name,
+      new Set(
+        table.fields
+          .map((f) => f.name)
+          .filter(
+            (field) =>
+              secretName(field) || (settings.redact ?? []).some((p) => matches(p, [store, table.name, field])),
+          ),
+      ),
+    ]),
+  )
+  // A column that refers to a redacted column holds the same value, so it is redacted too.
+  for (let changed = true; changed; ) {
+    changed = false
+    for (const table of read.tables) {
+      const own = redactions.get(table.name)!
+      for (const fk of table.foreignKeys) {
+        const target = redactions.get(fk.table)
+        fk.columns.forEach((column, i) => {
+          if (target?.has(fk.references[i]!) && !own.has(column)) {
+            own.add(column)
+            changed = true
+          }
+        })
+      }
+    }
+  }
   const tables = read.tables.map((table): TableCapture => {
-    const redacted = table.fields
-      .map((f) => f.name)
-      .filter(
-        (field) =>
-          secretName(field) ||
-          (settings.redact ?? []).some((p) => matches(p, [store, table.name, field])),
-      )
+    const redacted = table.fields.map((f) => f.name).filter((f) => redactions.get(table.name)!.has(f))
     const digest = (settings.digest ?? []).some((p) => matches(p, [store, table.name]))
     const base = {
       name: table.name,
@@ -126,14 +150,15 @@ async function captureStore(
         reasons: ['a column named "$row" cannot be kept beside the row digest; no rows are kept', ...table.reasons],
       }
     }
-    let rows = table.rows.map((record): Row => {
-      const row: Record<string, Encoded> = {}
-      for (const [field, value] of Object.entries(record)) {
-        const encoded = encode(value)
-        row[field] = redacted.includes(field) ? hmac(encoded) : encoded
-      }
-      return row
-    })
+    let rows = table.rows.map(
+      (record): Row =>
+        Object.fromEntries(
+          Object.entries(record).map(([field, value]) => {
+            const encoded = encode(value)
+            return [field, redacted.includes(field) ? hmac(encoded) : encoded]
+          }),
+        ),
+    )
     if (digest) {
       rows = rows.map((row) => ({
         ...Object.fromEntries(table.primaryKey.map((k) => [k, row[k]!])),
@@ -160,6 +185,7 @@ async function captureStore(
     system: read.system,
     endpoint: read.endpoint,
     names: read.names,
+    namespace: read.namespace,
     consistency: read.consistency,
     startedAt: read.startedAt.toString(),
     endedAt: read.endedAt.toString(),

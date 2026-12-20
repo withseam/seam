@@ -1,13 +1,14 @@
 /**
  * `seam diff`: the net changes between two captures. Endpoints only: no
- * transient changes, order or cause. Anything that was not read completely
- * makes the result uncertain; it is never reported as "no change".
+ * transient changes, order or cause. Anything that was not read or compared
+ * completely makes the result uncertain; it is never reported as "no change".
  */
 
 import { canonical, type Encoded } from "./codec.js"
 import type { CaptureFile, Row, StoreCapture, TableCapture } from "./model.js"
 
-export type RelatedState = "unchanged" | "inserted" | "updated" | "deleted" | "missing" | "unknown"
+/** `unknown`: the referenced row could not be found or compared with certainty. */
+export type RelatedState = "unchanged" | "inserted" | "updated" | "deleted" | "unknown"
 
 export interface Related {
   readonly via: readonly string[]
@@ -32,7 +33,7 @@ export interface Updated {
 
 export interface TableDiff {
   readonly name: string
-  /** False when either side was not read completely; changes shown are then a lower bound. */
+  /** False when the table could not be compared completely; changes shown are then a lower bound. */
   readonly certain: boolean
   readonly excluded: boolean
   readonly notes: readonly string[]
@@ -65,7 +66,9 @@ type Captured = Extract<StoreCapture, { status: "captured" }>
 
 export function diff(from: CaptureFile, to: CaptureFile): Diff {
   const names = [...new Set([...Object.keys(from.stores), ...Object.keys(to.stores)])].sort()
-  const stores = names.map((name) => diffStore(name, from.stores[name], to.stores[name], from, to))
+  const stores = names.map((name) =>
+    diffStore(name, own(from.stores, name), own(to.stores, name), from, to),
+  )
   return {
     format: "seam-diff/1",
     from: from.name,
@@ -74,6 +77,9 @@ export function diff(from: CaptureFile, to: CaptureFile): Diff {
     stores,
   }
 }
+
+const own = <T>(record: { readonly [key: string]: T }, key: string): T | undefined =>
+  Object.hasOwn(record, key) ? record[key] : undefined
 
 function diffStore(
   name: string,
@@ -93,40 +99,65 @@ function diffStore(
     const excluded = a?.status === "excluded" && b?.status === "excluded"
     return { name, certain: excluded, excluded, notes, tables: [] }
   }
-  if (canonical(a.names) !== canonical(b.names) || a.system !== b.system) {
-    notes.push(
-      `different targets: ${a.system} ${a.names.join(", ")} and ${b.system} ${b.names.join(", ")}`,
-    )
+  const identity = (s: Captured) => `${s.system} ${s.endpoint} ${s.names.join(", ")} (${s.namespace})`
+  if (identity(a) !== identity(b)) {
+    notes.push(`different targets, rows are not compared: ${identity(a)} and ${identity(b)}`)
   }
-  const tableNames = [...new Set([...a.tables, ...b.tables].map((t) => t.name))].sort()
-  const tables = tableNames.map((t) => diffTable(a, b, t))
-  return {
-    name,
-    certain: notes.length === 0 && tables.every((t) => t.certain),
-    excluded: false,
-    notes,
+  if (from.keyId !== to.keyId) {
+    notes.push("captured with different redaction keys (.seam/key), rows are not compared")
+  }
+  const times = {
     from: { startedAt: a.startedAt, endedAt: a.endedAt },
     to: { startedAt: b.startedAt, endedAt: b.endedAt },
-    tables,
   }
+  if (notes.length) return { name, certain: false, excluded: false, notes, ...times, tables: [] }
+  const tableNames = [...new Set([...a.tables, ...b.tables].map((t) => t.name))].sort()
+  const tables = tableNames.map((t) =>
+    diffTable(
+      t,
+      a.tables.find((x) => x.name === t),
+      b.tables.find((x) => x.name === t),
+    ),
+  )
+  return { name, certain: tables.every((t) => t.certain), excluded: false, notes, ...times, tables }
 }
 
 const keyOf = (row: Row, fields: readonly string[]): Row =>
-  Object.fromEntries(fields.map((f) => [f, row[f] ?? null]))
+  Object.fromEntries(fields.map((f) => [f, own(row, f) ?? null]))
 
-function diffTable(a: Captured, b: Captured, name: string): TableDiff {
-  const before = a.tables.find((t) => t.name === name)
-  const after = b.tables.find((t) => t.name === name)
+const describe = (t: TableCapture) =>
+  `${t.status}${t.reasons.length ? ` (${t.reasons.join("; ")})` : ""}`
+
+/** Every schema fact a capture records, so that any change to it is noticed. */
+function schemaNotes(a: TableCapture, b: TableCapture): string[] {
   const notes: string[] = []
+  const fields = (t: TableCapture) =>
+    new Map(t.fields.map((f) => [f.name, canonical([f.type, f.dbType, f.nullable, f.generated])]))
+  const fa = fields(a)
+  const fb = fields(b)
+  const added = [...fb.keys()].filter((f) => !fa.has(f))
+  const removed = [...fa.keys()].filter((f) => !fb.has(f))
+  const altered = [...fa.keys()].filter((f) => fb.has(f) && fa.get(f) !== fb.get(f))
+  if (added.length) notes.push(`columns added: ${added.join(", ")}`)
+  if (removed.length) notes.push(`columns removed: ${removed.join(", ")}`)
+  if (altered.length) notes.push(`columns changed: ${altered.join(", ")}`)
+  if (canonical(a.primaryKey) !== canonical(b.primaryKey)) notes.push("primary key changed")
+  const set = (lists: readonly Encoded[]) => canonical(lists.map((l) => canonical(l)).sort())
+  if (set(a.uniqueKeys) !== set(b.uniqueKeys)) notes.push("unique keys changed")
+  if (set(a.foreignKeys as unknown as Encoded[]) !== set(b.foreignKeys as unknown as Encoded[])) {
+    notes.push("foreign keys changed")
+  }
+  return notes
+}
+
+function diffTable(name: string, before: TableCapture | undefined, after: TableCapture | undefined): TableDiff {
   const empty = { inserted: [], updated: [], deleted: [], unchanged: null }
   if (!before || !after) {
-    notes.push(before ? "dropped" : "created")
     const only = (before ?? after)!
+    const notes = [before ? "dropped" : "created"]
     if (only.status === "excluded") return { name, certain: true, excluded: true, notes, ...empty }
-    if (!only.rows) {
-      notes.push(...only.reasons)
-      return { name, certain: false, excluded: false, notes, ...empty }
-    }
+    if (only.status !== "complete") notes.push(describe(only))
+    if (!only.rows) return { name, certain: false, excluded: false, notes, ...empty }
     const rows = only.rows.map((row) => ({
       key: only.primaryKey.length ? keyOf(row, only.primaryKey) : null,
       row,
@@ -136,44 +167,50 @@ function diffTable(a: Captured, b: Captured, name: string): TableDiff {
       name,
       certain: only.status === "complete",
       excluded: false,
-      notes: [...notes, ...only.reasons],
+      notes,
       ...empty,
       unchanged: 0,
       ...(before ? { deleted: rows } : { inserted: rows }),
     }
   }
-  if (before.status === "excluded" || after.status === "excluded") {
-    return { name, certain: true, excluded: true, notes: ["excluded"], ...empty }
+  if (before.status === "excluded" && after.status === "excluded") {
+    return { name, certain: true, excluded: true, notes: [], ...empty }
   }
-  for (const [label, t] of [
-    ["before", before],
-    ["after", after],
-  ] as const) {
-    if (t.status !== "complete") notes.push(`${label}: ${t.status}${t.reasons.length ? ` (${t.reasons.join("; ")})` : ""}`)
-  }
-  const fieldsA = new Map(before.fields.map((f) => [f.name, canonical([f.type, f.dbType])]))
-  const fieldsB = new Map(after.fields.map((f) => [f.name, canonical([f.type, f.dbType])]))
-  const added = [...fieldsB.keys()].filter((f) => !fieldsA.has(f))
-  const removed = [...fieldsA.keys()].filter((f) => !fieldsB.has(f))
-  const retyped = [...fieldsA.keys()].filter((f) => fieldsB.has(f) && fieldsA.get(f) !== fieldsB.get(f))
-  if (added.length) notes.push(`columns added: ${added.join(", ")}`)
-  if (removed.length) notes.push(`columns removed: ${removed.join(", ")}`)
-  if (retyped.length) notes.push(`column types changed: ${retyped.join(", ")}`)
-  let certain = notes.length === 0
+  const notes: string[] = []
+  if (before.status !== "complete") notes.push(`before: ${describe(before)}`)
+  if (after.status !== "complete") notes.push(`after: ${describe(after)}`)
+  notes.push(...schemaNotes(before, after))
   if (before.digest !== after.digest || canonical(before.redacted) !== canonical(after.redacted)) {
     notes.push("captured with different redaction or digest settings; rows are not compared")
     return { name, certain: false, excluded: false, notes, ...empty }
   }
   if (!before.rows || !after.rows) return { name, certain: false, excluded: false, notes, ...empty }
+  let certain = notes.length === 0
 
+  const typesB = new Map(after.fields.map((f) => [f.name, canonical([f.type, f.dbType])]))
   const common = before.digest
     ? ["$row"]
-    : before.fields.map((f) => f.name).filter((f) => fieldsB.has(f) && !retyped.includes(f))
-  const key = canonical(before.primaryKey) === canonical(after.primaryKey) ? before.primaryKey : []
-  if (key.length === 0 && before.primaryKey.length) {
-    notes.push("primary key changed; rows are compared as a whole")
-    certain = false
+    : before.fields
+        .filter((f) => f.type !== null && typesB.get(f.name) === canonical([f.type, f.dbType]))
+        .map((f) => f.name)
+  let key = canonical(before.primaryKey) === canonical(after.primaryKey) ? before.primaryKey : []
+  const usable = (rows: readonly Row[]) => {
+    const seen = new Set<string>()
+    for (const row of rows) {
+      const k = keyOf(row, key)
+      if (Object.values(k).some((v) => v === null)) return false
+      const text = canonical(k)
+      if (seen.has(text)) return false
+      seen.add(text)
+    }
+    return true
   }
+  if (key.length && !(usable(before.rows) && usable(after.rows))) {
+    notes.push("primary key values are missing or repeated; rows are matched by value")
+    certain = false
+    key = []
+  }
+
   if (key.length === 0) {
     const count = (rows: readonly Row[]) => {
       const counts = new Map<string, { row: Row; n: number }>()
@@ -199,12 +236,13 @@ function diffTable(a: Captured, b: Captured, name: string): TableDiff {
       const m = cb.get(text)?.n ?? 0
       for (let i = m; i < n; i++) deleted.push({ key: null, row, related: [] })
     }
-    if (inserted.length || deleted.length) notes.push("no primary key: rows are matched by value")
+    if (before.primaryKey.length === 0 && (inserted.length || deleted.length)) {
+      notes.push("no primary key: rows are matched by value")
+    }
     return { name, certain, excluded: false, notes, inserted, updated: [], deleted, unchanged }
   }
 
-  const index = (rows: readonly Row[]) =>
-    new Map(rows.map((row) => [canonical(keyOf(row, key)), row]))
+  const index = (rows: readonly Row[]) => new Map(rows.map((row) => [canonical(keyOf(row, key)), row]))
   const ia = index(before.rows)
   const ib = index(after.rows)
   const inserted: Inserted[] = []
@@ -218,8 +256,8 @@ function diffTable(a: Captured, b: Captured, name: string): TableDiff {
       continue
     }
     const changed = common
-      .filter((f) => canonical(old[f] ?? null) !== canonical(row[f] ?? null))
-      .map((field) => ({ field, before: old[field] ?? null, after: row[field] ?? null }))
+      .filter((f) => canonical(own(old, f) ?? null) !== canonical(own(row, f) ?? null))
+      .map((field) => ({ field, before: own(old, field) ?? null, after: own(row, field) ?? null }))
     if (changed.length === 0) {
       unchanged++
       continue
@@ -236,9 +274,10 @@ export function withRelated(result: Diff, from: CaptureFile, to: CaptureFile): D
   return {
     ...result,
     stores: result.stores.map((store) => {
-      const a = from.stores[store.name]
-      const b = to.stores[store.name]
+      const a = own(from.stores, store.name)
+      const b = own(to.stores, store.name)
       if (a?.status !== "captured" || b?.status !== "captured") return store
+      const compared = new Map(store.tables.map((t) => [t.name, t]))
       const states = new Map<string, Map<string, RelatedState>>()
       for (const t of store.tables) {
         const m = new Map<string, RelatedState>()
@@ -248,30 +287,25 @@ export function withRelated(result: Diff, from: CaptureFile, to: CaptureFile): D
         states.set(t.name, m)
       }
       const relate = (capture: Captured, table: string, row: Row): Related[] => {
-        const own = capture.tables.find((t) => t.name === table)
-        return (own?.foreignKeys ?? []).flatMap((fk): Related[] => {
-          const values = fk.columns.map((c) => row[c] ?? null)
+        const source = capture.tables.find((t) => t.name === table)
+        return (source?.foreignKeys ?? []).flatMap((fk): Related[] => {
+          const values = fk.columns.map((c) => own(row, c) ?? null)
           if (values.some((v) => v === null)) return []
-          const target = capture.tables.find((t) => t.name === fk.table)
           const key: Row = Object.fromEntries(fk.references.map((r, i) => [r, values[i]!]))
-          if (!target?.rows || target.digest) {
-            return [{ via: fk.columns, table: fk.table, key, state: "unknown" }]
-          }
+          const unknown: Related = { via: fk.columns, table: fk.table, key, state: "unknown" }
+          const target = capture.tables.find((t) => t.name === fk.table)
+          const diffed = compared.get(fk.table)
+          const redactedAlike = fk.columns.every(
+            (c, i) => source!.redacted.includes(c) === target?.redacted.includes(fk.references[i]!),
+          )
+          if (!target?.rows || target.digest || !redactedAlike || !diffed?.certain) return [unknown]
+          // Byte equality only: a database may match references case- or accent-insensitively.
           const text = canonical(key)
-          const found = target.rows.find((r) => canonical(keyOf(r, fk.references)) === text)
-          if (!found) {
-            return [
-              {
-                via: fk.columns,
-                table: fk.table,
-                key,
-                state: target.status === "complete" ? "missing" : "unknown",
-              },
-            ]
-          }
-          const pk = canonical(keyOf(found, target.primaryKey))
+          const found = target.rows.filter((r) => canonical(keyOf(r, fk.references)) === text)
+          if (found.length !== 1 || target.primaryKey.length === 0) return [unknown]
+          const pk = canonical(keyOf(found[0]!, target.primaryKey))
           const state = states.get(fk.table)?.get(pk) ?? "unchanged"
-          return [{ via: fk.columns, table: fk.table, key, state, row: found }]
+          return [{ ...unknown, state, row: found[0]! }]
         })
       }
       return {
@@ -280,9 +314,9 @@ export function withRelated(result: Diff, from: CaptureFile, to: CaptureFile): D
           ...t,
           inserted: t.inserted.map((r) => ({ ...r, related: relate(b, t.name, r.row) })),
           updated: t.updated.map((r) => {
-            const row = b.tables.find((x) => x.name === t.name)?.rows?.find(
-              (x) => canonical(keyOf(x, Object.keys(r.key))) === canonical(r.key),
-            )
+            const row = b.tables
+              .find((x) => x.name === t.name)
+              ?.rows?.find((x) => canonical(keyOf(x, Object.keys(r.key))) === canonical(r.key))
             return { ...r, related: row ? relate(b, t.name, row) : [] }
           }),
           deleted: t.deleted.map((r) => ({ ...r, related: relate(a, t.name, r.row) })),
