@@ -11,7 +11,7 @@
     "./runtime-bridge": "./src/runtime-bridge.ts"
   },
   "devDependencies": {
-    "playwright": "1.66.0",
+    "playwright": "1.66.1",
     "@withseam/core": "workspace:*"
   },
   "peerDependencies": {
